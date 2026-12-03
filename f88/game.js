@@ -780,6 +780,8 @@
   // 熱源：氷（角の丸い四角）・マグの底（輪）・タオル（こすってにじませる）
   // ------------------------------------------------------------------
   // 返り値：触れる前の、まん中あたりの平均温度（溶け方・消しゴムの判定に使う）
+  // iceWarm / iceCells：氷のふちを含めて、色が出ていたセルの数（消しゴムの判定）
+  let iceCells = 0, iceWarm = 0;
   function applyIce(px, py, hs, rot, amt, T) {
     const e = hs * 0.4;
     const R = (hs + e) * 1.42;
@@ -791,6 +793,7 @@
     const cr = Math.cos(rot), sr = Math.sin(rot);
     const rr = hs * 0.32;
     let sum = 0, n = 0;
+    iceCells = 0; iceWarm = 0;
     for (let y = y0; y <= y1; y++) {
       const dy = (y - gyc) * ch;
       const row = y * gw;
@@ -803,6 +806,7 @@
         const i = row + x;
         if (d < -hs * 0.3) { sum += U[i]; n++; }
         const c = d <= 0 ? 1 : 1 - smooth01(d / e);
+        if (c > 0.2) { iceCells++; if (U[i] > 0.3) iceWarm++; }
         let k = amt * c;
         if (k > 1) k = 1;
         U[i] += k * (T - U[i]);
@@ -852,7 +856,7 @@
   }
 
   // タオル：動かした向きに色を引きずってにじませる。ぬれていると冷たい筋が残る
-  // 返り値：こする前のまん中あたりの平均温度
+  // 返り値：こする前に色が出ていたセルの割合（まん中あたり）
   function towelWipe(px, py, mvx, mvy, r, wet, dt) {
     const gxc = px / cw - 0.5, gyc = py / ch - 0.5;
     const sh = Math.min(r * 0.5, Math.hypot(mvx, mvy));
@@ -883,7 +887,7 @@
         if (d2 >= 1) continue;
         const c = 1 - smooth01((Math.sqrt(d2) - 0.45) / 0.55);
         const i = row + x;
-        if (d2 < 0.3) { sum += TMP[i]; n++; }
+        if (d2 < 0.5) { n++; if (TMP[i] > 0.25) sum++; }
         // 上流（動いてきた方）の色を引きずる
         let fxp = x - sx, fyp = y - sy;
         fxp = clamp(fxp, cx0, cx1 - 0.001); fyp = clamp(fyp, cy0, cy1 - 0.001);
@@ -1123,7 +1127,7 @@
         if (s > 0.06) {
           const w = s > 0.7 ? 0.88 : 0.88 * smooth01((s - 0.06) / 0.64);
           const t = THR[i] * 9;
-          const r0 = 104 + t * 28, g0 = 102 - t * 10, b0 = 134 + t * 14;
+          const r0 = 128 + t * 30, g0 = 126 - t * 12, b0 = 156 + t * 14;
           const r = unR(col), g = unG(col), b = unB(col);
           col = pack((r + (r0 - r) * w) | 0, (g + (g0 - g) * w) | 0, (b + (b0 - b) * w) | 0);
         }
@@ -1375,18 +1379,20 @@
       releaseHand(p.hand);
     } else if (p.mode === 'pending') {
       quickTaps++;
-      if (unlocked && handCount < 2 && hands.length < 4) {
+      const dtt = now - tapLog.t;
+      const near = Math.hypot(p.sx - tapLog.x, p.sy - tapLog.y) < fingerR * 2.8;
+      if (unlocked && handCount < 2 && hands.length < 4 && !(near && dtt < 1.05)) {
         const hnd = placeHand(p.sx, p.sy);
         if (hnd) releaseHand(hnd);
+        tapLog.t = -1e9;
       } else {
         // たたき方：同じ所を、間をあけて → リズム。すごく速く → 連打
-        const dtt = now - tapLog.t;
-        const near = Math.hypot(p.sx - tapLog.x, p.sy - tapLog.y) < fingerR * 2.8;
         if (near && dtt < 0.26) { tapLog.combo++; tapLog.rhythm = 0; }
         else if (near && dtt < 1.05) { tapLog.rhythm++; tapLog.combo = 0; }
         else { tapLog.rhythm = 0; tapLog.combo = 0; }
         tapLog.x = p.sx; tapLog.y = p.sy; tapLog.t = now;
         const combo = tapLog.combo;
+        if (combo >= 3) rubSrcAt = now;
         const T = FINGER_T + Math.min(1.1, combo * 0.13);
         taps.push({ x: p.x, y: p.y, T, until: Math.max(now + 0.05, p.t0 + TAP_MIN) + Math.min(0.25, combo * 0.03) });
         if (tapLog.rhythm >= 2 && wetAt(p.sx + sheet.x, p.sy + sheet.y) < 0.3) {
@@ -1672,6 +1678,7 @@
       if (p.mode === 'drag') {
         if (p.speed > 520) p.rubE = Math.min(1.5, p.rubE + dt * (p.speed / 1000) * 0.5);
         else p.rubE = Math.max(0, p.rubE - dt * 0.8);
+        if (p.rubE > 0.3) rubSrcAt = now;
       }
       const T = FINGER_T + 0.8 * Math.min(1, p.rubE);
       const path = p.path;
@@ -1722,8 +1729,8 @@
         ic.size -= dt * 0.006;
         if (onSheetPt(ic.x, ic.y)) {
           // 持ったまま滑らせる：消しゴムのように色を消す
-          const avg = applyIce(ic.x - sheet.x, ic.y - sheet.y, half, ic.rot, ICE_H * 0.85 * dt, T);
-          if (avg > 0.32) { ic.eraseT += dt; if (ic.eraseT > 0.35) discover('eraser', ic.x, ic.y); }
+          applyIce(ic.x - sheet.x, ic.y - sheet.y, half, ic.rot, ICE_H * 0.85 * dt, T);
+          if (iceCells && iceWarm / iceCells > 0.12) { ic.eraseT += dt; if (ic.eraseT > 0.3) discover('eraser', ic.x, ic.y); }
           ic.size -= dt * 0.01;
         }
       } else if (ic.state === 'sheet') {
@@ -1811,8 +1818,8 @@
       towel.rot += clamp(mvx * 0.002, -0.05, 0.05);
       const moving = mv > 0.4;
       if (moving && onSheetPt(towel.x, towel.y, -towelR * 0.4)) {
-        const avg = towelWipe(towel.x - sheet.x, towel.y - sheet.y, mvx, mvy, towelR, towel.wet, dt);
-        if (avg > 0.3 && mv > 1.5) {
+        const warmFrac = towelWipe(towel.x - sheet.x, towel.y - sheet.y, mvx, mvy, towelR, towel.wet, dt);
+        if (warmFrac > 0.2 && mv > 1.5) {
           if (towel.wet > 0.55) { wetStreakT += dt; if (wetStreakT > 0.3) discover('wetStreak', towel.x, towel.y); }
           else { smudgeT += dt; if (smudgeT > 0.45) discover('smudge', towel.x, towel.y); }
         }
@@ -1824,7 +1831,7 @@
         if (d < pd.r + towelR * 0.65 && pd.vol > 0) {
           const dv = Math.min(pd.vol, dt * (moving ? 1.3 : 0.35) * (1 - towel.wet * 0.8));
           pd.vol -= dv;
-          towel.wet = Math.min(1, towel.wet + dv * 0.5);
+          towel.wet = Math.min(1, towel.wet + dv * 1.25);
           if (pd.cocoa) towel.dirt = Math.min(1, towel.dirt + dv * 1.2);
         }
       }
@@ -1865,6 +1872,7 @@
           applyFinger(pd.x - sheet.x, pd.y - sheet.y, pd.r * 0.8, WATER_H * dt * k, WATER_T);
         }
       }
+      if (pd.onSheet && !pd.cocoa && pd.vol > 0.22) discover('puddle', pd.x, pd.y);
       // ほうっておいても、ゆっくり乾く
       pd.vol -= dt * 0.0032;
       let held = false;
@@ -1959,6 +1967,7 @@
   // ------------------------------------------------------------------
   // 失敗・直す・終わり方の見張り
   // ------------------------------------------------------------------
+  let rubSrcAt = -1e9; // 指で強くこすった・連打した時刻
   let rubHotT = 0, fixAcc = 0, lastCrystal = -1e9, lastSteam = -1e9;
   let hadMess = false, cleanT = 0, lastRainbow = -1e9, lastClean = -1e9;
   function watch(dt) {
@@ -1971,7 +1980,7 @@
         const spread = Math.min(handL * 0.25, Math.sqrt(sweep.hotN) * cw * 0.6);
         addSteam(hx2 + (rand() - 0.5) * spread, hy2 + (rand() - 0.5) * spread, 1);
       }
-      if (!nearMug) {
+      if (!nearMug && now - rubSrcAt < 1.5) {
         rubHotT += dt;
         if (rubHotT > 0.6) { discover('rub', hx2, hy2); }
         if (rubHotT > 0.6 && rubHotT - dt <= 0.6) audio.sizzle(0.6);
