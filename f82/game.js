@@ -677,8 +677,8 @@
   function startSnow() {
     phase = 'snow'; phaseT = 0;
     for (let k = 0; k < flyers.length; k++) { const f = flyers[k]; if (f.mode === 0) { f.mode = 2; f.fly = f.age + 9; } }
-    for (let k = 0; k < 150; k++) {
-      spawnCard(null, (rand() * 12) | 0, (rand() - 0.5) * G.sh * 0.3, G.sh * (0.02 + rand() * 0.08), 2, rand() * DW, -rand() * DH * 0.35);
+    for (let k = 0; k < 200; k++) {
+      spawnCard(null, (rand() * 12) | 0, (rand() - 0.5) * G.sh * 0.3, G.sh * (0.02 + rand() * 0.08), 2, rand() * DW, -rand() * DH * 0.5);
     }
     AU.laugh(0.7); AU.applause(5, 40); AU.woo(2, 0.02);
     leader.party = 5; phonesOn = false;
@@ -831,7 +831,10 @@
           else { startFall(c, e.d, false); onFallStart(c); }
         } else if (c.st === TILT) c.willFall = true;
         break;
-      case 'fix': fixCell(c, 0); break;
+      case 'fix': // あげている最中は自分では直さない（完成のときに穴として残る）
+        if (phase === 'raise') ev(now + 6 + rand() * 8, c, 'fix');
+        else fixCell(c, 0);
+        break;
       case 'pose0': if (c.st === DOWN && !c.inP) { c.pose = 0; drawCell(c); } break;
       case 'toss':
         if (c.st === UP || c.st === FALLEN) {
@@ -897,11 +900,13 @@
 
   // ---- 風（はらう・かぜぐもが吹く）。強さ・場所・そのときの状態で結果が変わる
   const streaks = [];
+  function holdAuto(sec) { if (phase === 'after') nextAutoT = Math.max(nextAutoT, now + sec); }
   function gust(ox, oy, dx, dy, s, width, kind) {
+    holdAuto(5);
     const g = { kind: kind, s: s, breeze: 0, lean: 0, fall: 0, blow: 0, hats: 0, ruffle: 0 };
     const L = Math.sqrt(dx * dx + dy * dy) || 1; dx /= L; dy /= L;
     const speed = 1.6 + 2.4 * s;
-    const len = width > 0 ? 0.55 + 2.6 * s : 99;
+    const len = width > 0 ? 0.5 + 1.5 * s : 99;
     let maxT = now;
     for (let i = 0; i < N; i++) {
       const c = cells[i];
@@ -932,7 +937,7 @@
       if (now - c.leanT < 2.5) e += 0.12; // まだぐらぐらしている
       if (e < 0.3) { if (!c.inP && !c.ret && c.col !== BACKC) { shimmer(c, 0.13); g.breeze++; } }
       else if (e < 0.64) {
-        const wf = e * (0.55 + 0.9 * c.rnd) > 0.5;
+        const wf = e * (0.4 + 0.8 * c.rnd) > 0.56; // 中くらいの風: 一部だけ倒れる
         startTilt(c, ds, e * 1.5, wf);
         if (wf) g.fall++; else g.lean++;
       } else { blowAway(c, ds, e); g.blow++; }
@@ -940,7 +945,7 @@
       if (e > 0.45) c.willFall = true;
     } else if (c.st === DOWN) {
       if (c.inP) return;
-      if (e > 0.4 && c.cap >= 0 && rand() < 0.8) { hatFly(c, ds, e); g.hats++; }
+      if (e > 0.4 && c.cap >= 0 && rand() < 0.8 && flyers.length < 150) { hatFly(c, ds, e); g.hats++; }
       else if (e > 0.12) { c.pose = ds > 0 ? 2 : 1; drawCell(c); ev(now + 0.5 + rand() * 0.6, c, 'pose0'); g.ruffle++; }
     } else if (c.st === FALLEN) {
       if (e > 0.5) { blowAway(c, ds, e); g.blow++; }
@@ -964,7 +969,8 @@
     const col = c.col;
     c.st = GONE; c.hold = false; c.ret = false; c.fallAt = now;
     drawCell(c);
-    spawnCard(c, col, ds * G.sh * (0.4 + e * 0.9), -G.sh * (0.5 + e * 0.9), 0);
+    // たくさん飛ぶ時は、飛ぶ紙をまばらに選んで画面全体に散らす（数の上限があるため）
+    if (flyers.length < FLY_MAX * 0.4 || rand() < 0.22) spawnCard(c, col, ds * G.sh * (0.4 + e * 0.9), -G.sh * (0.5 + e * 0.9), 0);
     ev(now + 12 + rand() * 4, c, 'fix');
     startsThisFrame++;
   }
@@ -1057,6 +1063,7 @@
   // ---- ひっぱる: 最前列のカードを抜くとドミノのように倒れる
   let domino = null;
   function pullCard(c, dxs) {
+    holdAuto(6);
     const col = c.col;
     c.st = GONE; c.hold = false; c.ret = false; c.fallAt = now;
     drawCell(c);
@@ -1144,6 +1151,7 @@
   }
   let lastOops = -99;
   function stomp(p, k) {
+    holdAuto(4);
     shakeT = now; shakeAmp = Math.min(4, 1 + (k - 3) * 0.8);
     AU.thud(0.22 + 0.04 * Math.min(k, 8));
     const R = 0.2 + 0.03 * Math.min(k, 10);
@@ -1247,7 +1255,7 @@
     const hold = rt() - cloud.t0;
     cloud.charging = false;
     if (cancel) return;
-    const s = clamp(0.14 + hold * 0.45, 0.14, 1);
+    const s = clamp(0.14 + hold * 0.42, 0.14, 1);
     cloud.blowT = now; cloud.blowS = s;
     AU.puff(s);
     gust(-G.A / 2 - 0.05, -0.05, 1, 0.12, s, 0, 'cloud');
@@ -1393,9 +1401,9 @@
     const h = P.hist, a = h[0], b = h[h.length - 1];
     let dx = b[0] - a[0], dy = b[1] - a[1];
     if (Math.abs(dx) + Math.abs(dy) < 1) { dx = P.x - P.x0; dy = P.y - P.y0; }
-    const s = clamp((v - 600) / 2000, 0.1, 1);
+    const s = clamp((v - 600) / 2400, 0.1, 1);
     const o = toNorm(a[0], a[1]);
-    gust(o.x, o.y, dx, dy, s, 0.2 + 0.25 * s, 'swipe');
+    gust(o.x, o.y, dx, dy, s, 0.15 + 0.2 * s, 'swipe');
   }
 
   fxC.addEventListener('pointerdown', function (e) {
