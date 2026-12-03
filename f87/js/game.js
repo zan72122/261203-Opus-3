@@ -7,10 +7,11 @@
     PL = F.PALLET;
   const A = F.audio;
   const cv = document.getElementById('c');
-  const ctx = cv.getContext('2d', { alpha: false });
+  let ctx = cv.getContext('2d', { alpha: false });
   const Q = new URLSearchParams(location.search);
   const DEBUG = Q.has('debug');
   const SPEED = parseFloat(Q.get('speed') || '1') || 1;
+  const NOADAPT = Q.has('noadapt');
 
   // ------------------------------------------------------------
   // 画面
@@ -21,7 +22,11 @@
   function resize() {
     const W = Math.max(200, window.innerWidth),
       H = Math.max(200, window.innerHeight);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2) * V.quality;
+    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // 画素数の上限（12.9インチ iPad などで重くなりすぎないように）
+    const budget = 4.2e6;
+    if (W * H * dpr * dpr > budget) dpr = Math.sqrt(budget / (W * H));
+    dpr *= V.quality;
     V.W = W;
     V.H = H;
     V.dpr = dpr;
@@ -53,6 +58,9 @@
     const g = C.bg.getContext('2d', { alpha: false });
     worldCtx(g, V.ds, V.ox * V.dpr, V.oy * V.dpr);
     F.renderRoom(g, V.vr);
+    C.vign = makeVignette();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.drawImage(C.vign, 0, 0, C.bg.width, C.bg.height);
     // 本体スプライト
     {
       const pts = [];
@@ -81,7 +89,6 @@
     C.soft = C.soft || F.makeSoftRect();
     C.dust = C.dust || makeDust();
     C.hand = makeHand();
-    C.vign = makeVignette();
     F.glowW = F.glowW || F.makeGlow('255,240,200');
     F.glowG = F.glowG || F.makeGlow('120,255,140');
     // 箱・ベール
@@ -90,6 +97,7 @@
     for (const s of G.stack) s.spr = F.buildCuboidSprite(BL, s.tex, s.slot.X0, s.slot.Y0, s.slot.Z0, V.ds);
     for (const p of G.pallets) p.spr = F.buildCuboidSprite(PL, C.pallet, p.X0, 0, p.Z0, V.ds);
     if (G.bale && G.bale.spr) G.bale.spr = F.buildCuboidSprite(BL, G.bale.tex, G.bale.X0, 0, B.Z0 - 92, V.ds);
+    G.pileDirty = true;
     G.buildMs = performance.now() - t0;
   }
 
@@ -114,8 +122,8 @@
     const g = c.getContext('2d');
     const gr = g.createRadialGradient(128, 80, 40, 128, 80, 160);
     gr.addColorStop(0, 'rgba(0,0,0,0)');
-    gr.addColorStop(0.7, 'rgba(10,8,5,0.12)');
-    gr.addColorStop(1, 'rgba(10,8,5,0.42)');
+    gr.addColorStop(0.7, 'rgba(10,8,5,0.1)');
+    gr.addColorStop(1, 'rgba(10,8,5,0.36)');
     g.fillStyle = gr;
     g.fillRect(0, 0, 256, 160);
     return c;
@@ -222,6 +230,7 @@
     pressStarted: false,
     firstTurnAt: null,
     frames: [],
+    speed: SPEED,
   };
   F.G = G;
 
@@ -354,6 +363,7 @@
       y += o.H;
     }
     G.order = G.order.filter((o) => o !== b);
+    G.pileDirty = true;
     b.state = 'fly';
     b.fT = 0;
     b.from = [b.X0, b.y, b.Z0];
@@ -684,7 +694,7 @@
       case 'opening': {
         G.pressure += (0.55 - G.pressure) * Math.min(1, dt * 3);
         const k = F.clamp(T / 1.1, 0, 1);
-        G.doorAngle = 1.75 * F.easeOutBack(k);
+        G.doorAngle = 1.62 * F.easeOutBack(k);
         if (T > 1.2) setPhase('tying');
         break;
       }
@@ -747,8 +757,8 @@
             bale.slot = slot;
             bale.path = [
               [bale.X0, 0, bale.Z0],
-              [bale.X0 + 10, slot.Y0 + 70, bale.Z0 - 25],
-              [slot.X0, slot.Y0 + 70, Math.min(slot.Z0, bale.Z0 + 20)],
+              [bale.X0 + 6, slot.Y0 + 95, bale.Z0 - 25],
+              [slot.X0, slot.Y0 + 85, Math.min(slot.Z0, bale.Z0 + 20)],
               [slot.X0, slot.Y0, slot.Z0],
             ];
             bale.pT = 0;
@@ -786,7 +796,7 @@
         break;
       }
       case 'resetting': {
-        G.doorAngle = 1.75 * (1 - F.easeInOut(F.clamp(T / 0.8, 0, 1)));
+        G.doorAngle = 1.62 * (1 - F.easeInOut(F.clamp(T / 0.8, 0, 1)));
         if (T > 0.8 && !G.rc1) {
           G.rc1 = true;
           A.clank(0.9);
@@ -853,6 +863,7 @@
         }
         if (all && T > 2) {
           G.order = F.sortPile(G.boxes);
+          G.pileDirty = true;
           G.stackLeaving = false;
           G.palletIn = 1;
           G.shutterClosing = 0;
@@ -977,6 +988,53 @@
     }
   }
 
+  // 山（静止中）は1枚にまとめて描く
+  function pileMoving() {
+    if (G.buildQueue.length) return true;
+    for (const b of G.order) {
+      if (b.state !== 'pile') continue;
+      if (b.y > b.restY + 0.01 || b.vy !== 0 || b.wiggle > 0 || !b.spr) return true;
+    }
+    return false;
+  }
+  function buildPileCache() {
+    G.pileDirty = false;
+    let mnx = 1e9,
+      mny = 1e9,
+      mxx = -1e9,
+      mxy = -1e9;
+    for (const b of G.order) {
+      if (b.state !== 'pile' || !b.spr) continue;
+      const s = b.spr;
+      mnx = Math.min(mnx, s.x - 12);
+      mny = Math.min(mny, s.y - 6);
+      mxx = Math.max(mxx, s.x + s.w + 12);
+      mxy = Math.max(mxy, s.y + s.h + 14);
+    }
+    if (mnx > mxx) {
+      C.pile = null;
+      return;
+    }
+    mnx = Math.max(mnx, V.vr.x0 - 20);
+    mxx = Math.min(mxx, V.vr.x1 + 20);
+    mny = Math.max(mny, V.vr.y0 - 20);
+    mxy = Math.min(mxy, V.vr.y1 + 20);
+    const ds = V.ds;
+    const w = Math.ceil((mxx - mnx) * ds),
+      h = Math.ceil((mxy - mny) * ds);
+    let c = C.pile && C.pile.c;
+    if (!c || c.width !== w || c.height !== h) c = F.canvas(w, h);
+    const g = c.getContext('2d');
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, w, h);
+    g.setTransform(ds, 0, 0, ds, -mnx * ds, -mny * ds);
+    const keep = ctx;
+    ctx = g;
+    for (const b of G.order) if (b.state === 'pile') drawPileBox(b);
+    ctx = keep;
+    C.pile = { c, x: mnx, y: mny, w: w / ds, h: h / ds };
+  }
+
   function flyPos(b) {
     const k = F.clamp(b.fT, 0, 1);
     const e = F.easeInOut(k);
@@ -1077,8 +1135,8 @@
 
   function drawBale(bale) {
     if (bale.Y0 < 3 || bale.state === 'carry' || bale.path) {
-      const sh = F.clamp(1 - bale.Y0 / 200, 0.2, 1);
-      drawBoxShadow(BL, bale.X0, 0, bale.Z0, 0.4 * sh);
+      const sh = F.clamp(1 - bale.Y0 / 160, 0.05, 1);
+      drawBoxShadow(BL, bale.X0, 0, bale.Z0, 0.4 * sh * sh);
     }
     F.drawSpriteAt(ctx, bale.spr, BL, bale.X0, bale.Y0, bale.Z0, 0, 1);
   }
@@ -1097,8 +1155,6 @@
 
     // シャッターと外光
     F.drawShutter(ctx, C.shutter, G.shutterOpen, G.outside);
-    // 日差し
-    F.drawSunbeam(ctx, G.warm, G.t);
 
     // パレットとベールの山
     const dx = G.stackDX;
@@ -1117,6 +1173,8 @@
         ctx.drawImage(s.spr.c, s.spr.x + so, s.spr.y - bounce, s.spr.w, s.spr.h);
       }
     }
+    // 日差し（午後の光。余韻で強く）
+    F.drawSunbeam(ctx, 0.35 + 0.65 * G.warm, G.t);
     // 運搬中のベール（操作盤より奥）
     const bale = G.bale;
     const baleBehind = bale && bale.path && bale.Z0 > B.Z0 - 14 && bale.X0 > B.X1 + 20;
@@ -1205,8 +1263,13 @@
           F.drawSpriteAt(ctx, b.spr, b, p[0], p[1], p[2], 0, 1, k);
         }
       }
-    } else {
+    } else if (pileMoving()) {
       for (const b of G.order) if (b.state === 'pile') drawPileBox(b);
+      G.pileDirty = true;
+    } else {
+      if (G.pileDirty || !C.pile) buildPileCache();
+      const P = C.pile;
+      if (P) ctx.drawImage(P.c, P.x, P.y, P.w, P.h);
     }
 
     // 運搬中のベール（手前）
@@ -1246,7 +1309,6 @@
       ctx.fillStyle = `rgba(255,150,60,${0.1 * G.warm})`;
       ctx.fillRect(0, 0, cv.width, cv.height);
     }
-    ctx.drawImage(C.vign, 0, 0, cv.width, cv.height);
     worldCtx(ctx, V.ds, V.ox * dpr, V.oy * dpr);
 
     // 波紋
@@ -1324,7 +1386,7 @@
   function frame(now) {
     const raw = now - last;
     last = now;
-    const dt = Math.min(0.05, raw / 1000) * SPEED;
+    const dt = Math.min(0.05, raw / 1000) * G.speed;
     update(dt);
     const r0 = performance.now();
     render();
@@ -1333,9 +1395,9 @@
     if (G.frames.length > 120) G.frames.shift();
     G.lastRender = rt;
     // 重いときは解像度を下げる
-    if (raw > 26 && raw < 200) slowT += raw / 1000;
-    else slowT = Math.max(0, slowT - raw / 3000);
-    if (slowT > 2.5 && V.quality > 0.6) {
+    if (G.t > 3 && !document.hidden && raw > 24 && raw < 200) slowT += raw / 1000;
+    else slowT = Math.max(0, slowT - raw / 2000);
+    if (!NOADAPT && slowT > 3 && V.quality > 0.6) {
       V.quality = Math.max(0.6, V.quality - 0.2);
       slowT = 0;
       resize();
@@ -1370,5 +1432,8 @@
       }
     },
     slots: SLOTS,
+    setSpeed(v) {
+      G.speed = v;
+    },
   };
 })();

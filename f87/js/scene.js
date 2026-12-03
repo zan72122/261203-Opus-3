@@ -112,9 +112,10 @@
         const rx = (rad * cam.f) / Z,
           ry = (rx * cam.H) / Z;
         const dark = r() < 0.65;
-        ctx.fillStyle = dark ? `rgba(40,38,34,${F.rr(r, 0.015, 0.05)})` : `rgba(255,252,240,${F.rr(r, 0.015, 0.045)})`;
+        const near = F.clamp((Z - 150) / 350, 0.25, 1);
+        ctx.fillStyle = dark ? `rgba(40,38,34,${F.rr(r, 0.015, 0.05) * near})` : `rgba(255,252,240,${F.rr(r, 0.015, 0.045) * near})`;
         ctx.beginPath();
-        ctx.ellipse(sx, sy, rx, Math.max(0.5, ry), 0, 0, Math.PI * 2);
+        ctx.ellipse(sx, sy, rx * F.rr(r, 1, 2.2), Math.max(0.5, ry), 0, 0, Math.PI * 2);
         ctx.fill();
       }
       // 細かい粒
@@ -677,7 +678,7 @@
   F.drawSunbeam = function (ctx, k, t) {
     if (k <= 0.01) return;
     const X = R.rightX;
-    const dir = [-1.0, -0.62, -0.38];
+    const dir = [-0.5, -1, -0.34];
     const corners = [
       [X, 360, 700],
       [X, 360, 780],
@@ -696,8 +697,8 @@
     const bot = fl.map((p) => F.P(p[0], p[1], p[2]));
     const hull = [top[0], top[1], bot[1], bot[2], bot[3], top[3]];
     const g = ctx.createLinearGradient(top[0][0], top[0][1], bot[3][0], bot[3][1]);
-    g.addColorStop(0, `rgba(255,214,150,${0.2 * k})`);
-    g.addColorStop(1, `rgba(255,190,120,${0.03 * k})`);
+    g.addColorStop(0, `rgba(255,214,150,${0.16 * k})`);
+    g.addColorStop(1, `rgba(255,190,120,${0.05 * k})`);
     ctx.fillStyle = g;
     F.poly(ctx, [top[1], top[0], top[3], bot[3], bot[0], bot[1]]);
     ctx.fill();

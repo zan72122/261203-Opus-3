@@ -7,13 +7,14 @@
   const B = (F.BALER = { X0: 90, X1: 210, Z0: 480, D: 100, H: 290 });
   B.W = B.X1 - B.X0;
   // 開口部（ローカル）
-  B.up = { x0: 17, x1: 103, y0: 86, y1: 178 }; // 投入口
+  B.up = { x0: 17, x1: 103, y0: 80, y1: 178 }; // 投入口
   B.lo = { x0: 17, x1: 103, y0: 8, y1: 72 }; // 取出し扉の内側
   B.inner = { x0: 17, x1: 103, back: 88 }; // 室内（奥行き）
   B.platenTop = 166; // 待機時の押し板の下面
   B.baleH = 55;
   B.floorY = 8;
   B.gateTravel = 88;
+  B.gateY0 = 78;
 
   const BLUE = [38, 96, 170];
   const STEEL = [150, 155, 158];
@@ -318,10 +319,10 @@
       steel(g, 106, 7, 120, 268, BLUE);
       // ガイドレール（ゲート用）
       for (const gx of [13, 104]) {
-        steel(g, gx, 84, gx + 3, 272, STEEL, { bevel: 0.4 });
+        steel(g, gx, 78, gx + 3, 272, STEEL, { bevel: 0.4 });
       }
       // 中桟
-      steel(g, 14, 72, 106, 86, BLUE);
+      steel(g, 14, 72, 106, 80, BLUE);
       // 上部カバー
       steel(g, 14, 178, 106, 268, BLUE);
       // 上部カバーの補強線
@@ -331,8 +332,8 @@
       g.fillRect(14, 221.4, 92, 0.6);
       // 開口部の縁（奥行きの見える内側の縁）
       g.fillStyle = 'rgba(10,15,25,0.55)';
-      g.fillRect(14, 86, 3, 92);
-      g.fillRect(103, 86, 3, 92);
+      g.fillRect(14, 80, 3, 98);
+      g.fillRect(103, 80, 3, 98);
       g.fillRect(14, 175, 92, 3);
       g.fillStyle = 'rgba(10,15,25,0.55)';
       g.fillRect(14, 8, 3, 64);
@@ -349,11 +350,11 @@
       // 使い込み
       wear(g, r, 0, 8, 14, 268, 40);
       wear(g, r, 106, 8, 120, 268, 40);
-      wear(g, r, 14, 72, 106, 86, 30);
+      wear(g, r, 14, 72, 106, 80, 24);
       wear(g, r, 14, 178, 106, 268, 40);
       // 中桟の上にたまった紙くず
       g.fillStyle = 'rgba(205,170,120,0.8)';
-      for (let i = 0; i < 26; i++) g.fillRect(F.rr(r, 15, 104), 85.4, F.rr(r, 0.5, 2.5), F.rr(r, 0.3, 0.8));
+      for (let i = 0; i < 26; i++) g.fillRect(F.rr(r, 15, 104), 79.4, F.rr(r, 0.5, 2.5), F.rr(r, 0.3, 0.8));
       // 下部の汚れ
       const gd = g.createLinearGradient(0, 0, 0, 40);
       gd.addColorStop(0, 'rgba(15,12,8,0.4)');
@@ -433,7 +434,7 @@
   // ------------------------------------------------------------
   F.makeGateTex = function (res) {
     const W = 92,
-      H = 96;
+      H = 102;
     const c = F.canvas(W * res, H * res);
     const g = c.getContext('2d');
     g.scale(res, res);
@@ -450,7 +451,7 @@
     for (let x = 9; x < W - 6; x += 7.4) bar(x, 4, 1.8, H - 14, true);
     // 枠
     bar(0, 0, W, 4.5, false);
-    bar(0, 44, W, 3.2, false);
+    bar(0, 47, W, 3.2, false);
     bar(0, 0, 4.5, H, true);
     bar(W - 4.5, 0, 4.5, H, true);
     // 下の黄黒帯（上下反転なしの y下向き座標）
@@ -511,24 +512,24 @@
     g.strokeRect(8, 7, W - 22, H - 14);
     g.strokeStyle = 'rgba(255,255,255,0.18)';
     g.strokeRect(8.6, 7.6, W - 22, H - 14);
-    // 蝶番
+    // 蝶番（右側）
     for (const hy of [10, H - 18]) {
-      const hg = g.createLinearGradient(0, 0, 5, 0);
-      hg.addColorStop(0, '#3c4248');
-      hg.addColorStop(0.4, '#aab0b6');
-      hg.addColorStop(1, '#4a5056');
+      const hg = g.createLinearGradient(W - 4, 0, W + 1, 0);
+      hg.addColorStop(0, '#4a5056');
+      hg.addColorStop(0.6, '#aab0b6');
+      hg.addColorStop(1, '#3c4248');
       g.fillStyle = hg;
-      g.fillRect(-1, hy, 5, 8);
+      g.fillRect(W - 4, hy, 5, 8);
       g.fillStyle = '#5f666c';
-      g.fillRect(3, hy + 1, 9, 6);
+      g.fillRect(W - 12, hy + 1, 9, 6);
       g.fillStyle = '#c3c8cc';
       g.beginPath();
-      g.arc(7, hy + 4, 0.8, 0, Math.PI * 2);
+      g.arc(W - 7, hy + 4, 0.8, 0, Math.PI * 2);
       g.fill();
     }
-    // ロックハンドル
+    // ロックハンドル（左側）
     {
-      const hx = W - 9,
+      const hx = 9,
         hy = H / 2;
       g.fillStyle = '#3a3f44';
       g.fillRect(hx - 3, hy - 9, 6, 18);
@@ -549,7 +550,7 @@
     }
     // 注意ステッカー（上下反転していない y下向き座標）
     g.save();
-    g.translate(18, 40);
+    g.translate(W - 30, 40);
     g.scale(1, -1);
     crushSticker(g, 0, -16, 13, 16);
     g.restore();
@@ -572,27 +573,27 @@
     return { out: c, inn: ci, W, H };
   };
 
-  // 扉：ヒンジは正面ローカル x=14（左）。angle 0=閉 → 1.8rad ほど開く
+  // 扉：ヒンジは正面ローカル x=106（右）。angle 0=閉 → 約1.65rad まで開く
   F.drawDoor = function (ctx, tex, angle, ds) {
     const W = tex.W,
       H = tex.H;
-    const Xh = B.X0 + 14,
+    const Xh = B.X0 + 106,
       Zh = B.Z0 - 1.5;
     const y0 = 6,
       y1 = y0 + H;
     if (angle < 0.002) {
       const s = F.sc(Zh);
-      ctx.drawImage(tex.out, F.px(Xh, Zh), F.py(y1, Zh), W * s, H * s);
+      ctx.drawImage(tex.out, F.px(Xh - W, Zh), F.py(y1, Zh), W * s, H * s);
       return;
     }
     const ca = Math.cos(angle),
       sa = Math.sin(angle);
-    const pt = (u) => [Xh + u * ca, Zh - u * sa];
+    const pt = (u) => [Xh - u * ca, Zh - u * sa];
     const pa = pt(0),
       pb = pt(W);
     const xa = F.px(pa[0], pa[1]),
       xb = F.px(pb[0], pb[1]);
-    const outside = xb > xa;
+    const outside = xb < xa;
     const img = outside ? tex.out : tex.inn;
     const n = F.clamp(Math.ceil((Math.abs(xb - xa) * ds) / 1.5), 2, 50);
     for (let i = 0; i < n; i++) {
@@ -606,11 +607,11 @@
       const top = F.py(y1, zm),
         bot = F.py(y0, zm);
       const l = Math.min(x0, x1);
-      const sx = outside ? (img.width * i) / n : img.width * (1 - (i + 1) / n);
+      const sx = outside ? img.width * (1 - (i + 1) / n) : (img.width * i) / n;
       ctx.drawImage(img, sx, 0, img.width / n, img.height, l - 0.3, top, Math.abs(x1 - x0) + 0.6, bot - top);
     }
     // 陰影（角度で暗く）
-    const shade = outside ? F.clamp(angle / 1.6, 0, 1) * 0.35 : 0.25;
+    const shade = outside ? F.clamp(angle / 1.3, 0, 1) * 0.3 : 0.18;
     ctx.fillStyle = `rgba(0,0,0,${shade})`;
     F.poly(ctx, [F.P(pa[0], y1, pa[1]), F.P(pb[0], y1, pb[1]), F.P(pb[0], y0, pb[1]), F.P(pa[0], y0, pa[1])]);
     ctx.fill();
@@ -619,13 +620,15 @@
       e1 = F.P(pb[0], y0, pb[1]);
     ctx.fillStyle = '#26303a';
     ctx.fillRect(e0[0] - 1.2, e0[1], 2.4, e1[1] - e0[1]);
+    ctx.fillStyle = 'rgba(255,255,255,0.25)';
+    ctx.fillRect(e0[0] - 1.2, e0[1], 0.8, e1[1] - e0[1]);
   };
 
   // ゲート描画 open:0..1
   F.drawGate = function (ctx, tex, open) {
     const Zg = B.Z0 - 3;
     const s = F.sc(Zg);
-    const y0 = 84 + open * B.gateTravel;
+    const y0 = 78 + open * B.gateTravel;
     const x = F.px(B.X0 + 14, Zg),
       y = F.py(y0 + tex.H, Zg);
     ctx.drawImage(tex.c, x, y, tex.W * s, tex.H * s);

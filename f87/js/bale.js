@@ -6,98 +6,111 @@
   F.BALE = { W: 86, D: 78, H: 55 };
   F.PALLET = { W: 98, D: 86, H: 13 };
 
-  const INKS = [
-    [232, 128, 30],
-    [200, 40, 38],
-    [38, 92, 160],
-    [40, 128, 72],
-    [236, 196, 40],
-    [226, 220, 205],
-    [110, 50, 120],
+  const BROWNS = [
+    [150, 112, 72],
+    [170, 128, 84],
+    [186, 145, 98],
+    [132, 98, 62],
+    [196, 160, 112],
+    [160, 122, 80],
   ];
-
-  // 層の色を作る（中に入った箱の色を反映）
-  function layerColor(r, src) {
+  function pieceColor(r, src) {
     const p = r();
-    if (src.length && p < 0.8) {
+    if (p < 0.06) return [214, 208, 194].map((v) => v * F.rr(r, 0.8, 1));
+    if (p < 0.1 && src.length) {
       const b = F.pick(r, src);
-      if (b.ink && r() < 0.28) return b.ink.map((v) => v * F.rr(r, 0.7, 0.95));
-      return b.base.map((v) => v * F.rr(r, 0.72, 1.08));
+      if (b.ink) return F.mix(b.ink, [170, 130, 90], 0.3).map((v) => v * F.rr(r, 0.75, 0.95));
     }
-    if (p < 0.9) return F.pick(r, INKS).map((v) => v * F.rr(r, 0.7, 0.9));
-    return [180, 140, 95].map((v) => v * F.rr(r, 0.7, 1.05));
+    if (p < 0.6 && src.length) return F.pick(r, src).base.map((v) => v * F.rr(r, 0.68, 1.0));
+    return F.pick(r, BROWNS).map((v) => v * F.rr(r, 0.85, 1.08));
   }
 
+  // 圧縮された段ボールの断面：板の切れ端が層になって重なる
   function layers(g, r, w, h, src, k) {
-    // 下から積む（y下向き）
-    let y = h;
+    g.fillStyle = F.col([70, 50, 30], k);
+    g.fillRect(0, 0, w, h);
+    let y = h + 0.5;
     while (y > -1) {
-      const t = F.rr(r, 0.7, 2.6);
-      const c = layerColor(r, src);
+      const t = F.rr(r, 0.55, 1.9);
       const y2 = y - t;
-      g.beginPath();
-      g.moveTo(-1, y + 0.3);
-      let x = -1;
-      const pts = [];
-      while (x < w + 1) {
-        pts.push([x, y2 + F.rr(r, -0.45, 0.45)]);
-        x += F.rr(r, 1.5, 4);
-      }
-      pts.push([w + 1, y2 + F.rr(r, -0.4, 0.4)]);
-      for (const p of pts) g.lineTo(p[0], p[1]);
-      g.lineTo(w + 1, y + 0.3);
-      g.closePath();
-      g.fillStyle = F.col(c, k);
-      g.fill();
-      // 上端のハイライトと下の影
-      g.strokeStyle = 'rgba(255,240,210,0.22)';
-      g.lineWidth = 0.18;
-      g.beginPath();
-      pts.forEach((p, i) => (i ? g.lineTo(p[0], p[1] + 0.15) : g.moveTo(p[0], p[1] + 0.15)));
-      g.stroke();
-      g.strokeStyle = 'rgba(25,15,5,0.5)';
-      g.lineWidth = 0.22;
-      g.beginPath();
-      pts.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])));
-      g.stroke();
-      // 段ボールの断面（波）
-      if (t > 1.3 && r() < 0.45) {
-        const x0 = F.rr(r, 0, w * 0.7),
-          x1 = Math.min(w, x0 + F.rr(r, 8, 30));
-        const ym = (y + y2) / 2;
-        g.strokeStyle = F.col(c, k * 0.72, 0.8);
-        g.lineWidth = 0.16;
+      let x = -2;
+      while (x < w + 2) {
+        const len = F.rr(r, 5, 34);
+        const c = pieceColor(r, src);
+        const lift = F.rr(r, -0.25, 0.25);
+        const x2 = x + len;
         g.beginPath();
-        for (let xx = x0; xx < x1; xx += 0.55) {
-          g.moveTo(xx, ym + 0.35);
-          g.quadraticCurveTo(xx + 0.27, ym - 0.45, xx + 0.55, ym + 0.35);
-        }
+        g.moveTo(x, y + 0.1);
+        g.lineTo(x + F.rr(r, 0, 0.8), y2 + lift + F.rr(r, -0.2, 0.3));
+        const mx = (x + x2) / 2;
+        g.quadraticCurveTo(mx, y2 + lift - F.rr(r, 0, 0.5), x2 - F.rr(r, 0, 0.8), y2 + lift + F.rr(r, -0.2, 0.3));
+        g.lineTo(x2, y + 0.1);
+        g.closePath();
+        g.fillStyle = F.col(c, k);
+        g.fill();
+        // 上の縁の明るさ（折れた板の角）
+        g.strokeStyle = 'rgba(255,235,200,0.22)';
+        g.lineWidth = 0.14;
+        g.beginPath();
+        g.moveTo(x + 0.5, y2 + lift + 0.2);
+        g.quadraticCurveTo(mx, y2 + lift - 0.2, x2 - 0.5, y2 + lift + 0.2);
         g.stroke();
+        // 段ボールの波（断面）
+        if (t > 1.1 && r() < 0.3) {
+          const ym = (y + y2) / 2;
+          g.strokeStyle = F.col(c, k * 0.7, 0.7);
+          g.lineWidth = 0.13;
+          g.beginPath();
+          for (let xx = x + 0.6; xx < x2 - 0.6; xx += 0.5) {
+            g.moveTo(xx, ym + 0.3);
+            g.quadraticCurveTo(xx + 0.25, ym - 0.38, xx + 0.5, ym + 0.3);
+          }
+          g.stroke();
+        }
+        x = x2 + (r() < 0.25 ? F.rr(r, 0.2, 0.8) : 0);
       }
-      // はみ出した切れ端
-      if (r() < 0.12) {
-        const xx = F.rr(r, 2, w - 6);
-        g.fillStyle = F.col(c, k * 1.12);
+      // 層の間の影
+      g.fillStyle = 'rgba(25,15,5,0.35)';
+      g.fillRect(0, y2 - 0.12, w, 0.2);
+      // はみ出した耳
+      if (r() < 0.18) {
+        const side = r() < 0.5;
+        const c = pieceColor(r, src);
+        g.fillStyle = F.col(c, k * 1.05);
+        const xx = side ? 0 : w;
         g.beginPath();
         g.moveTo(xx, y2);
-        g.lineTo(xx + F.rr(r, 2, 5), y2 - F.rr(r, 0.4, 1.5));
-        g.lineTo(xx + F.rr(r, 3, 7), y2 + 0.2);
+        g.lineTo(xx + (side ? -1 : 1) * F.rr(r, 0.6, 1.6), y2 + t * 0.3);
+        g.lineTo(xx, y);
         g.closePath();
         g.fill();
       }
       y = y2;
     }
-    // 圧の陰（中央が少し暗い）
+    // しわ（縦方向の細かい折れ）
+    g.strokeStyle = 'rgba(30,18,8,0.12)';
+    g.lineWidth = 0.2;
+    for (let i = 0; i < 18; i++) {
+      const x = F.rr(r, 0, w),
+        y0 = F.rr(r, 0, h),
+        l = F.rr(r, 2, 8);
+      g.beginPath();
+      g.moveTo(x, y0);
+      g.lineTo(x + F.rr(r, -1, 1), y0 + l);
+      g.stroke();
+    }
+    // 圧の陰（端が暗い）
     const gr = g.createLinearGradient(0, 0, w, 0);
-    gr.addColorStop(0, 'rgba(0,0,0,0.18)');
-    gr.addColorStop(0.15, 'rgba(0,0,0,0)');
-    gr.addColorStop(0.85, 'rgba(0,0,0,0)');
-    gr.addColorStop(1, 'rgba(0,0,0,0.2)');
+    gr.addColorStop(0, 'rgba(0,0,0,0.22)');
+    gr.addColorStop(0.12, 'rgba(0,0,0,0)');
+    gr.addColorStop(0.88, 'rgba(0,0,0,0)');
+    gr.addColorStop(1, 'rgba(0,0,0,0.24)');
     g.fillStyle = gr;
     g.fillRect(0, 0, w, h);
     const gv = g.createLinearGradient(0, 0, 0, h);
-    gv.addColorStop(0, 'rgba(255,240,210,0.08)');
-    gv.addColorStop(1, 'rgba(0,0,0,0.18)');
+    gv.addColorStop(0, 'rgba(255,240,210,0.1)');
+    gv.addColorStop(0.5, 'rgba(0,0,0,0)');
+    gv.addColorStop(1, 'rgba(0,0,0,0.22)');
     g.fillStyle = gv;
     g.fillRect(0, 0, w, h);
   }
@@ -149,8 +162,8 @@
         // 上面：平らに潰れた段ボールの重なり
         g.fillStyle = F.col([150, 112, 72], k);
         g.fillRect(0, 0, w, h);
-        for (let i = 0; i < 26; i++) {
-          const c2 = layerColor(r, src);
+        for (let i = 0; i < 30; i++) {
+          const c2 = pieceColor(r, src);
           const cx = F.rr(r, -5, w + 5),
             cy = F.rr(r, -5, h + 5);
           const ww = F.rr(r, 14, 40),

@@ -595,6 +595,14 @@
     g.setTransform(ds, 0, 0, ds, -mnx * ds, -mny * ds);
     const tex = F.makeBoxTex(b, texRes);
     F.drawBox3D(g, b, tex, b.X0, b.restY, b.Z0, ds);
+    // 位置による明るさ（奥・左・低い所ほど暗い）
+    const dk = F.clamp((b.Z0 - 330) / 360, 0, 1) * 0.16 + F.clamp((-b.X0 - 250) / 500, 0, 1) * 0.1 + (b.restY < 60 && b.Z0 > 480 ? 0.06 : 0) - F.clamp((b.restY - 150) / 200, 0, 1) * 0.05;
+    if (dk > 0.005) {
+      g.globalCompositeOperation = 'source-atop';
+      g.fillStyle = `rgba(28,20,12,${dk})`;
+      g.fillRect(mnx, mny, mxx - mnx, mxy - mny);
+      g.globalCompositeOperation = 'source-over';
+    }
     b.spr = {
       c,
       x: mnx,
@@ -620,7 +628,7 @@
       { z: 432, depth: 74, lv: [2, 3], hmax: 150, big: 0.3 },
       { z: 346, depth: 74, lv: [1, 2], hmax: 100, big: 0 },
       { z: 282, depth: 50, lv: [1, 2], hmax: 90, big: 0, right: 720 },
-      { z: 300, depth: 50, lv: [1, 2], hmax: 80, big: 0, from: 255, to: 470 },
+      { z: 296, depth: 50, lv: [1, 2], hmax: 80, big: 0, from: 214, to: 400 },
     ];
     const boxes = [];
     const stacks = [];
