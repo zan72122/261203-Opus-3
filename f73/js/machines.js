@@ -64,10 +64,12 @@
   // ---------------- reel segment (custom draw) ----------------
   function makeReelSeg(z0, z1, st, endA, endB) {
     const cx = 4.0, cy = 1.42, R = 0.64;
-    const p = { v: [], f: [], bias: 0.25, cLocal: [cx, cy, (z0 + z1) / 2] };
+    const p = { v: [], f: [], bias: 0.25, cLocal: [cx, cy, (z0 + z1) / 2], hdr: true };
     const W = [0, 0, 0], W2 = [0, 0, 0];
+    const LP = [0, 0, 0];
     function pr(inst, lx, ly, lz, out) {
-      F.xLocal(inst, [lx, ly, lz], out);
+      LP[0] = lx; LP[1] = ly; LP[2] = lz;
+      F.xLocalH(inst, LP, out);
       const dz = out[2] - cam.z;
       const s = cam.f / dz;
       return [cam.cx + (out[0] - cam.x) * s, cam.yH - (out[1] - cam.y) * s, s];
@@ -164,9 +166,10 @@
 
   // ---------------- combine ----------------
   M.makeCombine = function () {
-    const st = { reelRot: 0, wheelRot: 0, augerRot: 0, swing: 0, fill: 0.05, lights: 0, beacon: 0, beaconOn: true, operatorWave: 0, augerSpin: 0 };
+    const st = { reelRot: 0, wheelRot: 0, augerRot: 0, swing: 0, fill: 0.05, lights: 0, beacon: 0, beaconOn: true, operatorWave: 0, augerSpin: 0, hdrA: 0, reelOn: 1, pose: '', poseT: 0, clock: 0 };
     const parts = [];
     const add = (p) => (parts.push(p), p);
+    const addH = (p) => ((p.hdr = true), parts.push(p), p);
 
     // lower body / threshing housing (two sections)
     const bf = add(F.box(-1.6, 0.9, 0.62, 2.6, -1.05, 1.05, RED, { shadow: true, bias: 0 }));
@@ -253,7 +256,8 @@
       const head = F.xLocal(inst, [1.05, 3.38, 0], []);
       const dz = head[2] - cam.z;
       const s = cam.f / dz;
-      const X = cam.cx + (head[0] - cam.x) * s, Y = cam.yH - (head[1] - cam.y) * s;
+      const bob = st.pose === 'dance' ? Math.sin(st.clock * 6) * 0.06 : 0;
+      const X = cam.cx + (head[0] - cam.x) * s + bob * s, Y = cam.yH - (head[1] - cam.y) * s - Math.abs(bob) * 0.5 * s;
       const lit = F.light.amb[0] + F.light.sun[0] * 0.3;
       ctx.fillStyle = F.rgb([40 * lit, 70 * lit, 120 * lit]); // shirt
       ctx.beginPath();
@@ -269,20 +273,33 @@
       ctx.beginPath();
       ctx.arc(X, Y - 0.03 * s, 0.115 * s, Math.PI, 0);
       ctx.fill();
-      if (st.operatorWave > 0) {
-        const w = Math.sin(st.operatorWave * 14) * 0.5;
+      const arm = (sx, sy, ex, ey) => {
         ctx.strokeStyle = F.rgb([40 * lit, 70 * lit, 120 * lit]);
         ctx.lineWidth = 0.08 * s;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        const sx = X + (inst.th > 1.5 && inst.th < 4.7 ? -0.18 : 0.18) * s;
-        ctx.moveTo(sx, Y + 0.25 * s);
-        ctx.lineTo(sx + Math.sin(w) * 0.3 * s, Y - 0.05 * s);
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(ex, ey);
         ctx.stroke();
         ctx.fillStyle = F.rgb([200 * lit, 160 * lit, 130 * lit]);
         ctx.beginPath();
-        ctx.arc(sx + Math.sin(w) * 0.3 * s, Y - 0.08 * s, 0.05 * s, 0, 6.3);
+        ctx.arc(ex, ey, 0.05 * s, 0, 6.3);
         ctx.fill();
+      };
+      const side = inst.th > 1.5 && inst.th < 4.7 ? -1 : 1;
+      if (st.pose === 'oops') {
+        // hand on the cap: "oh dear"
+        arm(X + side * 0.18 * s, Y + 0.25 * s, X + side * 0.06 * s, Y - 0.12 * s);
+      } else if (st.pose === 'thumb') {
+        arm(X + side * 0.18 * s, Y + 0.25 * s, X + side * 0.26 * s, Y - 0.16 * s);
+      } else if (st.pose === 'dance') {
+        const b = Math.sin(st.clock * 12);
+        arm(X - 0.18 * s, Y + 0.25 * s, X - (0.3 + 0.08 * b) * s, Y - 0.1 * s);
+        arm(X + 0.18 * s, Y + 0.25 * s, X + (0.3 - 0.08 * b) * s, Y - 0.1 * s);
+      } else if (st.operatorWave > 0) {
+        const w = Math.sin(st.operatorWave * 14) * 0.5;
+        const sx = X + side * 0.18 * s;
+        arm(sx, Y + 0.25 * s, sx + Math.sin(w) * 0.3 * s, Y - 0.05 * s);
       }
     };
     const roof = add(F.box(0.12, 2.16, 3.84, 3.98, -0.96, 0.96, WHITE, { shadow: true, bias: 1.0 }));
@@ -303,7 +320,7 @@
       add(F.box(1.8, 1.86, 3.5, 3.54, zz * 0.86, zz * 1.05, BLACK, { bias: 0.8 }));
     }
     // feeder house
-    const fh = add(F.hexa([
+    const fh = addH(F.hexa([
       [0.9, 0.95, -0.7], [2.45, 0.42, -0.7], [2.45, 1.3, -0.7], [0.9, 1.95, -0.7],
       [0.9, 0.95, 0.7], [2.45, 0.42, 0.7], [2.45, 1.3, 0.7], [0.9, 1.95, 0.7],
     ], RED, { shadow: true, bias: 0 }));
@@ -314,7 +331,7 @@
     // lift cylinders
     for (const zz of [-0.78, 0.78]) {
       add({ v: [], f: [], bias: 0.05, cLocal: [1.2, 1.0, zz], custom: (ctx, inst) => {
-        const a = F.xLocal(inst, [0.7, 0.7, zz], []), b = F.xLocal(inst, [1.7, 1.15, zz], []);
+        const a = F.xLocal(inst, [0.7, 0.7, zz], []), b = F.xLocalH(inst, [1.7, 1.15, zz], []);
         const sa = cam.f / (a[2] - cam.z), sb = cam.f / (b[2] - cam.z);
         ctx.strokeStyle = F.shade(STEEL, [0, 1, 0]);
         ctx.lineWidth = Math.max(1, 0.1 * sa);
@@ -327,15 +344,15 @@
     // header: back wall, pan, auger, cutter bar split into 3 along z
     const segs = [[-4.1, -1.4], [-1.4, 1.4], [1.4, 4.1]];
     for (const [za, zb] of segs) {
-      const bw = add(F.box(2.4, 2.58, 0.18, 1.38, za, zb, RED, { shadow: true, bias: 0 }));
+      const bw = addH(F.box(2.4, 2.58, 0.18, 1.38, za, zb, RED, { shadow: true, bias: 0 }));
       F.addDec(bw, 'nx', { p: F.faceRect(bw.bb, 'nx', za, zb, 1.2, 1.28), c: RED_D });
-      add(F.hexa([
+      addH(F.hexa([
         [2.58, 0.12, za], [4.05, 0.08, za], [4.05, 0.16, za], [2.58, 0.22, za],
         [2.58, 0.12, zb], [4.05, 0.08, zb], [4.05, 0.16, zb], [2.58, 0.22, zb],
       ], [150, 150, 146], { shadow: true, bias: -0.15 }));
-      const aug = add(F.cyl('z', 2.95, 0.5, (za + zb) / 2, 0.27, (zb - za) / 2 - 0.02, 10, [RED, RED_D], { bias: 0.02 }));
+      const aug = addH(F.cyl('z', 2.95, 0.5, (za + zb) / 2, 0.27, (zb - za) / 2 - 0.02, 10, [RED, RED_D], { bias: 0.02 }));
       aug.spin = true;
-      const cb = add(F.box(4.0, 4.2, 0.07, 0.15, za, zb, DGREY, { bias: 0.05 }));
+      const cb = addH(F.box(4.0, 4.2, 0.07, 0.15, za, zb, DGREY, { bias: 0.05 }));
       // knife guards (teeth)
       const teeth = [];
       for (let z = za + 0.04; z < zb - 0.04; z += 0.076) teeth.push([z]);
@@ -344,7 +361,7 @@
     // end plates with crop dividers
     for (const zz of [-4.1, 4.1]) {
       const z0 = zz < 0 ? zz - 0.06 : zz, z1 = zz < 0 ? zz : zz + 0.06;
-      const ep = add(F.prism([[2.4, 0.1], [4.1, 0.07], [4.85, 0.2], [4.3, 0.6], [3.4, 1.18], [2.4, 1.4]], z0, z1, RED, { shadow: true, bias: 0.12 }));
+      const ep = addH(F.prism([[2.4, 0.1], [4.1, 0.07], [4.85, 0.2], [4.3, 0.6], [3.4, 1.18], [2.4, 1.4]], z0, z1, RED, { shadow: true, bias: 0.12 }));
       const outer = zz < 0 ? 'nz' : 'pz', zo = zz < 0 ? z0 - 0.006 : z1 + 0.006;
       F.addDec(ep, outer, { p: [[2.45, 0.1, zo], [4.1, 0.08, zo], [4.3, 0.2, zo], [2.45, 0.24, zo]], c: [70, 70, 72] });
       F.addDec(ep, outer, { p: [[2.6, 0.95, zo], [2.85, 0.95, zo], [2.85, 1.12, zo], [2.6, 1.12, zo]], c: [245, 150, 30] });
@@ -354,6 +371,8 @@
     add(makeReelSeg(-3.95, -1.35, st, true, false));
     add(makeReelSeg(-1.35, 1.35, st, true, true));
     add(makeReelSeg(1.35, 3.95, st, false, true));
+    // slot for something stuck in the header (a stone): drawn by whoever sets st.stuckDraw
+    add({ v: [], f: [], bias: 0.4, cLocal: [4.3, 0.4, 0], hdr: true, custom: (ctx, inst) => { if (st.stuckDraw) st.stuckDraw(ctx, inst); } });
     // wheels
     const wheels = [
       makeWheel(0, 0.88, 0.68, 1.5, true, 22),
@@ -468,14 +487,17 @@
     const inst = { model: model, x: 0, y: 0, z: 0, th: 0, st: st, k: M.CK };
     inst.update = function (dt, speed) {
       st.wheelRot -= (speed * dt) / (0.88 * M.CK);
-      st.reelRot += dt * (0.9 + 1.25 * speed) * -1;
+      st.reelRot += dt * (0.9 + 1.25 * speed) * -1 * st.reelOn;
       st.beacon += dt;
+      st.clock += dt;
+      if (st.poseT > 0) { st.poseT -= dt; if (st.poseT <= 0) st.pose = ''; }
       if (st.operatorWave > 0) st.operatorWave = Math.max(0, st.operatorWave - dt);
       for (const w of wheels) w.update(st.wheelRot * (0.88 / w.wheel.r));
       for (const p of parts) if (p.spin) {
         const c = p.cyl;
         st.augerSpin += dt * 0.0;
-        F.cylVerts('z', c.cx, c.cy, c.cz, c.r, c.h, c.n, st.wheelRot * 3, p.v);
+        st.augerRot += dt * 3 * st.reelOn;
+        F.cylVerts('z', c.cx, c.cy, c.cz, c.r, c.h, c.n, st.augerRot, p.v);
       }
       updateAuger();
       updateHeap();
@@ -489,7 +511,7 @@
     const BLUE = [44, 92, 160], BLUE_D = [32, 66, 120];
     const parts = [];
     const add = (p) => (parts.push(p), p);
-    const st = { wheelRot: 0, fill: 0 };
+    const st = { wheelRot: 0, fill: 0, wave: 0 };
     // tractor (reference: rear axle at x=0)
     add(F.box(0.2, 3.1, 0.75, 1.75, -0.48, 0.48, BLUE, { shadow: true }));
     const grille = add(F.box(3.1, 3.25, 0.8, 1.7, -0.45, 0.45, [40, 40, 44], { shadow: true }));
@@ -514,6 +536,16 @@
       ctx.beginPath();
       ctx.arc(X, Y, 0.1 * s, 0, 6.3);
       ctx.fill();
+      if (st.wave > 0) {
+        const w = Math.sin(st.wave * 14) * 0.5;
+        ctx.strokeStyle = F.rgb([170 * lit, 60 * lit, 50 * lit]);
+        ctx.lineWidth = 0.08 * s;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(X + 0.15 * s, Y + 0.22 * s);
+        ctx.lineTo(X + 0.15 * s + Math.sin(w) * 0.28 * s, Y - 0.08 * s);
+        ctx.stroke();
+      }
     };
     add(F.box(-0.95, 0.75, 2.85, 2.97, -0.82, 0.82, WHITE, { shadow: true, bias: 0.8 }));
     add(F.cyl('y', 2.5, 2.15, -0.3, 0.06, 0.45, 6, BLACK, { bias: 0.6 }));

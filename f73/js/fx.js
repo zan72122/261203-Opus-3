@@ -12,12 +12,16 @@
     P.length = 0;
     birds.length = 0;
     flock.active = false;
+    fws.length = 0;
+    flies.length = 0;
   };
 
   X.add = function (type, x, y, z, vx, vy, vz, life, size, extra) {
     if (P.length >= MAXP) {
-      // recycle the oldest small particle
-      P.splice(0, 1);
+      // recycle the oldest particle that has no callback waiting
+      let j = 0;
+      while (j < P.length - 1 && (P[j].onDone || P[j].onLand)) j++;
+      P.splice(j, 1);
     }
     const p = { t: type, x: x, y: y, z: z, vx: vx, vy: vy, vz: vz, life: life, max: life, size: size, k: (Math.random() * 3) | 0, r: Math.random() };
     if (extra) Object.assign(p, extra);
@@ -31,6 +35,7 @@
       const p = P[i];
       p.life -= dt;
       if (p.life <= 0) {
+        if (p.onDone) { const cb = p.onDone; p.onDone = null; cb(p); }
         P.splice(i, 1);
         continue;
       }
@@ -48,13 +53,24 @@
         p.vy -= 7 * dt;
         p.vx *= 1 - dt * 1.5;
         p.vz *= 1 - dt * 1.5;
-      } else if (p.t === 'grain') {
+      } else if (p.t === 'grain' || p.t === 'ear' || p.t === 'rock') {
         p.vy -= 9.8 * dt;
+        if (p.t === 'ear') p.spin += dt * p.vs;
+      } else if (p.t === 'arc') {
+        // flies from a to b along a parabola, then calls back
+        const f = 1 - p.life / p.max;
+        p.x = p.ax + (p.bx - p.ax) * f;
+        p.z = p.az + (p.bz - p.az) * f;
+        p.y = p.ay + (p.by - p.ay) * f + p.h * 4 * f * (1 - f);
+        continue;
+      } else if (p.t === 'spark') {
+        p.vy *= 1 - dt * 2;
       }
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
-      if (p.y < 0.02 && p.t !== 'dust' && p.t !== 'smoke') {
+      if (p.y < 0.02 && p.t !== 'dust' && p.t !== 'smoke' && p.t !== 'spark') {
+        if (p.onLand) { const cb = p.onLand; p.onLand = null; cb(p); p.life = 0.001; }
         if (p.t === 'grain' || p.floorY !== undefined) { p.life = Math.min(p.life, 0.05); }
         p.y = 0.02;
         p.vx = p.vy = p.vz = 0;
@@ -113,7 +129,101 @@
         ctx.fillStyle = grainCol;
         const w = Math.max(1, 0.045 * s);
         ctx.fillRect(sx, sy, w, w * 1.3);
+      } else if (p.t === 'ear') {
+        X.drawEar(ctx, sx, sy, s, p.spin, lit);
+      } else if (p.t === 'rock') {
+        ctx.fillStyle = F.rgb([150 * lit, 146 * lit, 140 * lit]);
+        ctx.beginPath();
+        ctx.ellipse(sx, sy, p.size * s, p.size * s * 0.8, 0, 0, 6.3);
+        ctx.fill();
+      } else if (p.t === 'arc') {
+        if (p.k === 'grain') {
+          ctx.fillStyle = grainCol;
+          const w = Math.max(1.5, 0.06 * s);
+          for (let j = 0; j < 3; j++) ctx.fillRect(sx + (j - 1) * w * 1.3, sy + ((j * 7) % 3) * w * 0.5, w, w * 1.3);
+        } else if (p.k === 'ear') {
+          X.drawEar(ctx, sx, sy, s, p.r * 6 + p.life * 8, lit);
+        } else if (p.k === 'rock') {
+          X.drawRock(ctx, sx, sy, p.size * s, lit);
+        } else if (p.k === 'straw') {
+          ctx.strokeStyle = chaffCol;
+          ctx.lineWidth = Math.max(1, 0.03 * s);
+          ctx.beginPath();
+          const a = p.r * 6 + p.life * 9, L = 0.3 * s;
+          ctx.moveTo(sx - Math.cos(a) * L, sy - Math.sin(a) * L * 0.5);
+          ctx.lineTo(sx + Math.cos(a) * L, sy + Math.sin(a) * L * 0.5);
+          ctx.stroke();
+        }
       }
+    }
+    // twinkles on top (additive)
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < P.length; i++) {
+      const p = P[i];
+      if (p.t !== 'spark') continue;
+      const dz = p.z - cam.z;
+      if (dz < 1) continue;
+      const s = cam.f / dz;
+      const sx = cam.cx + (p.x - cam.x) * s, sy = cam.yH - (p.y - cam.y) * s;
+      const f = p.life / p.max;
+      const r = Math.max(3, p.size * s) * (0.4 + 0.6 * Math.sin(f * Math.PI));
+      ctx.globalAlpha = Math.min(1, f * 2);
+      X.drawTwinkle(ctx, sx, sy, r, p.col || 'rgb(255,236,150)');
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  };
+
+  // 4-point sparkle
+  X.drawTwinkle = function (ctx, x, y, r, col) {
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.moveTo(x, y - r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.quadraticCurveTo(x, y, x, y + r);
+    ctx.quadraticCurveTo(x, y, x - r, y);
+    ctx.quadraticCurveTo(x, y, x, y - r);
+    ctx.fill();
+  };
+  // a single wheat ear (lying or tumbling)
+  X.drawEar = function (ctx, sx, sy, s, ang, lit) {
+    const L = 0.13 * s, Wd = Math.max(1.2, 0.028 * s);
+    const c = Math.cos(ang), sn = Math.sin(ang) * 0.6;
+    ctx.strokeStyle = F.rgb([190 * lit, 150 * lit, 70 * lit]);
+    ctx.lineWidth = Math.max(1, 0.01 * s);
+    ctx.beginPath();
+    ctx.moveTo(sx - c * L * 1.2, sy - sn * L * 1.2);
+    ctx.lineTo(sx, sy);
+    ctx.stroke();
+    ctx.fillStyle = F.rgb([226 * lit, 178 * lit, 84 * lit]);
+    ctx.beginPath();
+    ctx.ellipse(sx + c * L * 0.5, sy + sn * L * 0.5, L * 0.55, Wd, Math.atan2(sn, c), 0, 6.3);
+    ctx.fill();
+  };
+  X.drawRock = function (ctx, sx, sy, r, lit) {
+    ctx.fillStyle = F.rgb([142 * lit, 138 * lit, 132 * lit]);
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, r, r * 0.82, 0, 0, 6.3);
+    ctx.fill();
+    ctx.fillStyle = F.rgb([186 * lit, 182 * lit, 176 * lit]);
+    ctx.beginPath();
+    ctx.ellipse(sx - r * 0.25, sy - r * 0.3, r * 0.45, r * 0.3, -0.3, 0, 6.3);
+    ctx.fill();
+  };
+  // fly something from a to b in an arc
+  X.arc = function (kind, a, b, h, T, onDone, size) {
+    const p = X.add('arc', a[0], a[1], a[2], 0, 0, 0, T, size || 0.2);
+    p.k = kind;
+    p.ax = a[0]; p.ay = a[1]; p.az = a[2];
+    p.bx = b[0]; p.by = b[1]; p.bz = b[2];
+    p.h = h;
+    p.onDone = onDone;
+    return p;
+  };
+  X.sparks = function (x, y, z, n, spread, col) {
+    for (let i = 0; i < n; i++) {
+      const p = X.add('spark', x + (Math.random() - 0.5) * spread, y + Math.random() * spread * 0.5, z + (Math.random() - 0.5) * spread * 0.4, (Math.random() - 0.5) * 1.2, 0.8 + Math.random() * 1.4, (Math.random() - 0.5) * 0.6, 0.6 + Math.random() * 0.5, 0.16 + Math.random() * 0.1);
+      if (col) p.col = col;
     }
   };
 
@@ -181,6 +291,15 @@
         b.y += (ty - b.y) * Math.min(1, dt * 2.5);
         b.z += (tz - b.z) * Math.min(1, dt * 2.5);
         b.dir = Math.cos(b.ph) < 0 ? 1 : -1;
+      } else if (b.kind === 'sparrow') {
+        updSparrow(b, dt, i);
+      } else if (b.kind === 'bfly') {
+        b.life -= dt;
+        b.ph += dt;
+        b.x += (Math.sin(b.ph * 1.3 + b.seed) * 1.2 + b.vx) * dt;
+        b.z += (Math.cos(b.ph * 0.9 + b.seed) * 0.8) * dt;
+        b.y = Math.max(0.3, b.y + (0.25 + Math.sin(b.ph * 2.1 + b.seed) * 0.9) * dt);
+        if (b.life <= 0) birds.splice(i, 1);
       } else if (b.kind === 'lark') {
         b.life -= dt;
         b.x += b.vx * dt;
@@ -195,6 +314,230 @@
       flock.t += dt;
       if (flock.t > 40) flock.active = false;
     }
+  };
+
+  // ---------------- sparrows: fly in, hop & peck, fly away ----------------
+  // target: {x, z, eat(dt) -> bool still food}
+  X.addSparrow = function (x, z, eat) {
+    const side = Math.random() < 0.5 ? -1 : 1;
+    const b = { kind: 'sparrow', st: 'in', x: x + side * (14 + Math.random() * 8), y: 7 + Math.random() * 4, z: z + 6 + Math.random() * 6, tx: x + (Math.random() - 0.5) * 1.2, tz: z + (Math.random() - 0.5) * 0.8, flap: Math.random() * 6, t: 0, eat: eat, hopT: 0.5, peck: 0, dir: -side };
+    b.sx = b.x; b.sy = b.y; b.sz = b.z;
+    b.T = 1.6 + Math.random() * 0.8;
+    birds.push(b);
+    return b;
+  };
+  X.scare = function (x, z, r) {
+    for (const b of birds) if (b.kind === 'sparrow' && b.st === 'ground' && Math.hypot(b.x - x, b.z - z) < r) { b.st = 'out'; b.t = 0; }
+  };
+  X.sparrowCount = function () {
+    let n = 0;
+    for (const b of birds) if (b.kind === 'sparrow') n++;
+    return n;
+  };
+  function updSparrow(b, dt, i) {
+    b.t += dt;
+    if (b.st === 'in') {
+      const f = Math.min(1, b.t / b.T);
+      const e = 1 - (1 - f) * (1 - f);
+      b.x = b.sx + (b.tx - b.sx) * e;
+      b.z = b.sz + (b.tz - b.sz) * e;
+      b.y = b.sy * (1 - e) + Math.sin(f * Math.PI) * 1.5;
+      b.dir = b.tx > b.sx ? 1 : -1;
+      if (f >= 1) { b.st = 'ground'; b.t = 0; b.y = 0; }
+    } else if (b.st === 'ground') {
+      b.hopT -= dt;
+      b.peck = Math.max(0, b.peck - dt * 3);
+      if (b.hopT < 0) {
+        if (Math.random() < 0.6) b.peck = 1;
+        else {
+          b.dir = Math.random() < 0.5 ? -1 : 1;
+          b.hx = b.x + b.dir * (0.15 + Math.random() * 0.25);
+          b.hz = b.z + (Math.random() - 0.5) * 0.2;
+          b.hop = 0.25;
+        }
+        b.hopT = 0.35 + Math.random() * 0.7;
+      }
+      if (b.hop > 0) {
+        b.hop -= dt;
+        b.x += (b.hx - b.x) * Math.min(1, dt * 10);
+        b.z += (b.hz - b.z) * Math.min(1, dt * 10);
+        b.y = Math.sin(Math.max(0, b.hop) / 0.25 * Math.PI) * 0.12;
+      } else b.y = 0;
+      if (b.eat && !b.eat(dt, b)) { b.st = 'out'; b.t = 0; }
+      if (b.t > 40) { b.st = 'out'; b.t = 0; }
+    } else {
+      b.y += dt * 3.5;
+      b.x += b.dir * dt * 6;
+      b.z += dt * 3;
+      if (b.t > 4) birds.splice(i, 1);
+    }
+  }
+  function drawSparrowPerched(ctx, sx, sy, sz, dir, peck, lit) {
+    const body = F.rgb([140 * lit, 104 * lit, 70 * lit]);
+    const belly = F.rgb([214 * lit, 196 * lit, 170 * lit]);
+    const head = F.rgb([120 * lit, 76 * lit, 50 * lit]);
+    const d = dir;
+    const pk = peck * 0.5;
+    // tail
+    ctx.fillStyle = head;
+    ctx.beginPath();
+    ctx.moveTo(sx - d * sz * 0.25, sy - sz * 0.32);
+    ctx.lineTo(sx - d * sz * 0.62, sy - sz * 0.52);
+    ctx.lineTo(sx - d * sz * 0.58, sy - sz * 0.38);
+    ctx.closePath();
+    ctx.fill();
+    // body
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.ellipse(sx, sy - sz * 0.34, sz * 0.34, sz * 0.24, d * (0.15 + pk), 0, 6.3);
+    ctx.fill();
+    ctx.fillStyle = belly;
+    ctx.beginPath();
+    ctx.ellipse(sx + d * sz * 0.06, sy - sz * 0.26, sz * 0.2, sz * 0.13, d * 0.2, 0, 6.3);
+    ctx.fill();
+    // head
+    const hx = sx + d * sz * (0.3 + pk * 0.25), hy = sy - sz * (0.56 - pk * 0.4);
+    ctx.fillStyle = head;
+    ctx.beginPath();
+    ctx.arc(hx, hy, sz * 0.17, 0, 6.3);
+    ctx.fill();
+    ctx.fillStyle = belly;
+    ctx.beginPath();
+    ctx.arc(hx + d * sz * 0.04, hy + sz * 0.07, sz * 0.09, 0, 6.3);
+    ctx.fill();
+    ctx.fillStyle = 'rgb(30,26,24)';
+    ctx.beginPath();
+    ctx.arc(hx + d * sz * 0.08, hy - sz * 0.03, Math.max(0.8, sz * 0.035), 0, 6.3);
+    ctx.fill();
+    ctx.fillStyle = F.rgb([90 * lit, 80 * lit, 60 * lit]);
+    ctx.beginPath();
+    ctx.moveTo(hx + d * sz * 0.15, hy - sz * 0.03);
+    ctx.lineTo(hx + d * sz * 0.27, hy + sz * 0.01);
+    ctx.lineTo(hx + d * sz * 0.15, hy + sz * 0.05);
+    ctx.fill();
+    // legs
+    ctx.strokeStyle = 'rgb(110,80,60)';
+    ctx.lineWidth = Math.max(0.7, sz * 0.03);
+    ctx.beginPath();
+    ctx.moveTo(sx - sz * 0.05, sy - sz * 0.14);
+    ctx.lineTo(sx - sz * 0.06, sy);
+    ctx.moveTo(sx + sz * 0.07, sy - sz * 0.14);
+    ctx.lineTo(sx + sz * 0.08, sy);
+    ctx.stroke();
+  }
+  // perched sparrows are drawn with the field (depth-sorted); flying ones with the other birds
+  X.groundBirds = function () {
+    const out = [];
+    for (const b of birds) if (b.kind === 'sparrow' && b.st === 'ground') out.push(b);
+    return out;
+  };
+  X.drawGroundBird = function (ctx, b) {
+    const dz = b.z - cam.z;
+    if (dz < 1) return;
+    const s = cam.f / dz;
+    const sx = cam.cx + (b.x - cam.x) * s, sy = cam.yH - (b.y - cam.y) * s;
+    if (sx < -30 || sx > cam.W + 30 || sy < -30 || sy > cam.H + 30) return;
+    const lit = F.light.amb[0] * 0.8 + F.light.sun[0] * 0.5;
+    drawSparrowPerched(ctx, sx, sy, Math.max(5, 0.3 * s), b.dir, b.peck, lit);
+  };
+
+  // ---------------- butterflies (meadow) ----------------
+  const BCOL = ['rgb(250,250,240)', 'rgb(250,226,90)', 'rgb(190,210,250)', 'rgb(250,200,120)'];
+  X.addButterfly = function (x, z) {
+    birds.push({ kind: 'bfly', x: x, y: 0.4, z: z, ph: Math.random() * 6, seed: Math.random() * 6, vx: (Math.random() - 0.5) * 1.5, life: 6 + Math.random() * 4, col: BCOL[(Math.random() * BCOL.length) | 0], flap: 0 });
+  };
+  function drawButterfly(ctx, sx, sy, sz, flap, col) {
+    const w = 0.35 + 0.65 * Math.abs(Math.sin(flap));
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.ellipse(sx - sz * 0.32 * w, sy - sz * 0.1, sz * 0.32 * w, sz * 0.3, 0.3, 0, 6.3);
+    ctx.ellipse(sx + sz * 0.32 * w, sy - sz * 0.1, sz * 0.32 * w, sz * 0.3, -0.3, 0, 6.3);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(sx - sz * 0.22 * w, sy + sz * 0.18, sz * 0.2 * w, sz * 0.18, -0.3, 0, 6.3);
+    ctx.ellipse(sx + sz * 0.22 * w, sy + sz * 0.18, sz * 0.2 * w, sz * 0.18, 0.3, 0, 6.3);
+    ctx.fill();
+    ctx.fillStyle = 'rgb(60,50,50)';
+    ctx.fillRect(sx - Math.max(0.6, sz * 0.04), sy - sz * 0.3, Math.max(1.2, sz * 0.08), sz * 0.6);
+  }
+
+  // ---------------- fireworks (ending) & fireflies (night) ----------------
+  const fws = [];
+  const FWC = [[255, 150, 170], [255, 220, 120], [150, 220, 255], [190, 255, 170], [230, 170, 255]];
+  X.firework = function (x, y, z) {
+    const col = FWC[(Math.random() * FWC.length) | 0];
+    const col2 = FWC[(Math.random() * FWC.length) | 0];
+    const n = 28;
+    const parts = [];
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2, e = (Math.random() - 0.5) * 1.2;
+      const sp = 6 + Math.random() * 1.5;
+      parts.push([Math.cos(a) * Math.cos(e) * sp, Math.sin(e) * sp + Math.sin(a) * 1.5, Math.sin(a) * Math.cos(e) * sp * 0.6, i % 3 ? col : col2]);
+    }
+    fws.push({ x: x, y: y, z: z, t: 0, parts: parts, rise: 1.2 });
+  };
+  const flies = [];
+  X.addFireflies = function (n, x0, x1, z0, z1) {
+    for (let i = 0; i < n; i++) flies.push({ x: x0 + Math.random() * (x1 - x0), y: 0.5 + Math.random() * 1.6, z: z0 + Math.random() * (z1 - z0), ph: Math.random() * 6, sp: 0.6 + Math.random() * 0.8 });
+  };
+  X.updateSky = function (dt) {
+    for (let i = fws.length - 1; i >= 0; i--) {
+      const f = fws[i];
+      f.t += dt;
+      if (f.t > f.rise + 2.6) fws.splice(i, 1);
+    }
+    for (const q of flies) {
+      q.ph += dt * q.sp;
+      q.x += Math.sin(q.ph * 1.3) * dt * 0.4;
+      q.y += Math.cos(q.ph * 0.9) * dt * 0.15;
+      q.z += Math.sin(q.ph * 0.7 + 1) * dt * 0.3;
+    }
+  };
+  X.drawSky = function (ctx) {
+    if (!fws.length && !flies.length) return;
+    ctx.globalCompositeOperation = 'lighter';
+    for (const f of fws) {
+      const dz = f.z - cam.z;
+      if (dz < 5) continue;
+      const s = cam.f / dz;
+      if (f.t < f.rise) {
+        // rising trail
+        const y = f.y - 14 * (1 - f.t / f.rise);
+        ctx.globalAlpha = 0.7;
+        ctx.fillStyle = 'rgb(255,230,190)';
+        const X0 = cam.cx + (f.x - cam.x) * s, Y0 = cam.yH - (y - cam.y) * s;
+        ctx.fillRect(X0 - 1, Y0, 2, 8);
+        continue;
+      }
+      const tt = f.t - f.rise;
+      const k = Math.max(0, 1 - tt / 2.6);
+      for (const p of f.parts) {
+        const fall = 2.2 * tt * tt;
+        const ox = p[0] * (1 - Math.exp(-tt * 2.2)) / 1.4, oy = p[1] * (1 - Math.exp(-tt * 2.2)) / 1.4 - fall, oz = p[2] * (1 - Math.exp(-tt * 2.2)) / 1.4;
+        const z = f.z + oz;
+        const ss = cam.f / (z - cam.z);
+        const X1 = cam.cx + (f.x + ox - cam.x) * ss, Y1 = cam.yH - (f.y + oy - cam.y) * ss;
+        ctx.globalAlpha = k * (0.6 + 0.4 * Math.sin(tt * 20 + p[0]));
+        ctx.fillStyle = F.rgb(p[3]);
+        const r = Math.max(1.5, 0.35 * ss) * (0.6 + 0.4 * k);
+        ctx.beginPath();
+        ctx.arc(X1, Y1, r, 0, 6.3);
+        ctx.fill();
+      }
+    }
+    for (const q of flies) {
+      const dz = q.z - cam.z;
+      if (dz < 1) continue;
+      const s = cam.f / dz;
+      const b = Math.max(0, Math.sin(q.ph * 3));
+      if (b < 0.05) continue;
+      const X1 = cam.cx + (q.x - cam.x) * s, Y1 = cam.yH - (q.y - cam.y) * s;
+      const r = Math.max(4, 0.5 * s);
+      ctx.globalAlpha = 0.8 * b;
+      ctx.drawImage(F.tex.glow, X1 - r, Y1 - r, r * 2, r * 2);
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
   };
 
   // side-view bird silhouette: swept wings that flap, small body, (forked) tail
@@ -251,6 +594,15 @@
       const s = cam.f / dz;
       const sx = cam.cx + (b.x - cam.x) * s, sy = cam.yH - (b.y - cam.y) * s;
       if (sx < -30 || sx > cam.W + 30 || sy < -30 || sy > cam.H + 30) continue;
+      if (b.kind === 'sparrow') {
+        if (b.st === 'ground') continue;
+        drawBird(ctx, sx, sy, Math.max(5, 0.36 * s), b.flap, b.dir || 1, 'rgb(130,96,66)', false);
+        continue;
+      }
+      if (b.kind === 'bfly') {
+        drawButterfly(ctx, sx, sy, Math.max(5, 0.3 * s), b.flap * 1.6, b.col);
+        continue;
+      }
       const size = Math.max(4, (b.kind === 'lark' ? 0.32 : 0.36) * s);
       drawBird(ctx, sx, sy, size, b.flap, b.dir || 1, b.kind === 'lark' ? 'rgb(96,78,58)' : dark, b.kind === 'swallow');
     }

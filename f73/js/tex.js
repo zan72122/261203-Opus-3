@@ -210,6 +210,50 @@
     return c;
   }
 
+  // ----- flattened (lodged) wheat: 16 m x 0.5 m, stalks lying over with their ears -----
+  T.FLAT = { L: 16, H: 0.5, iw: 16 * PPM, ih: Math.round(0.5 * PPM), imgs: [] };
+  function makeFlat(seed) {
+    const W = T.FLAT.iw, H = T.FLAT.ih;
+    const c = F.canvas(W, H);
+    const g = c.getContext('2d');
+    const R = F.rng(seed);
+    const gr = g.createLinearGradient(0, H * 0.45, 0, H);
+    gr.addColorStop(0, 'rgba(170,128,58,0)');
+    gr.addColorStop(0.35, 'rgb(164,124,56)');
+    gr.addColorStop(1, 'rgb(118,90,46)');
+    g.fillStyle = gr;
+    g.fillRect(0, H * 0.45, W, H * 0.55);
+    g.lineCap = 'round';
+    for (let i = 0; i < 1900; i++) {
+      const x = R() * W;
+      const y0 = H - 2 - R() * 6;
+      const dir = R() < 0.82 ? 1 : -1;
+      const len = (0.5 + R() * 0.4) * PPM;
+      const a = 0.12 + R() * 0.35; // nearly flat
+      const tx = x + Math.cos(a) * len * dir, ty = y0 - Math.sin(a) * len;
+      const k = 0.75 + R() * 0.4;
+      g.strokeStyle = 'rgb(' + Math.min(255, (200 * k) | 0) + ',' + Math.min(255, (156 * k) | 0) + ',' + ((70 * k) | 0) + ')';
+      g.lineWidth = 1 + R() * 0.8;
+      g.beginPath();
+      g.moveTo(x, y0);
+      g.quadraticCurveTo(x + (tx - x) * 0.5, y0 - Math.sin(a) * len * 0.75, tx, ty);
+      g.stroke();
+      if (R() < 0.6) {
+        // ear at the tip, drooping on
+        const ang = dir > 0 ? -a * 0.4 : Math.PI + a * 0.4;
+        const el = (0.07 + R() * 0.03) * PPM;
+        const ex = tx + Math.cos(ang) * el, ey = ty - Math.sin(-ang) * 0 + Math.sin(ang) * el;
+        g.strokeStyle = 'rgb(' + Math.min(255, (226 * k) | 0) + ',' + Math.min(255, (178 * k) | 0) + ',' + ((82 * k) | 0) + ')';
+        g.lineWidth = 3.2;
+        g.beginPath();
+        g.moveTo(tx, ty);
+        g.lineTo(ex, ey);
+        g.stroke();
+      }
+    }
+    return c;
+  }
+
   // ----- gravel road strip: 8 m x 0.1 m (seen nearly flat) -----
   T.GRAVEL = { L: 8, H: 0.1, iw: 8 * PPM, ih: Math.round(0.1 * PPM), imgs: [] };
   function makeGravel(seed) {
@@ -408,6 +452,8 @@
     T.STUB.imgs.push(makeStubble(1, 91));
     T.WROW.imgs.push(makeWindrow(5, 1));
     T.WROW.imgs.push(makeWindrow(9, 0.7));
+    T.FLAT.imgs.push(makeFlat(61));
+    T.FLAT.imgs.push(makeFlat(67));
     T.GRAVEL.imgs.push(makeGravel(51));
     T.GRAVEL.imgs.push(makeGravel(52));
     T.GRASS.imgs.push(makeGrass(31));
