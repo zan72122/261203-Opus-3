@@ -1501,7 +1501,7 @@
     if (!S.turn) setAud('oh', 2.5);
   }
   function topple(o, sgn) {
-    o.st = 'down'; o.sliding = false; o.tiltTgt = sgn * (o.lie || PI / 2) * (o.tall ? 1 : 1);
+    o.st = 'down'; o.sliding = false; o.tiltTgt = sgn * (o.lie || PI / 2);
     SND.thunk(o.tall ? 0.7 : 1);
     PL(o.cx, 1, o.cz); award('fall', PX, PY); failEvent();
     if (S.turn) S.turn.fell++;
@@ -1522,7 +1522,7 @@
     for (const o of PROPS) {
       if (o.st !== 'hop' && (o.hopV || o.hop > 0)) { o.hopV -= 9.8 * dt; o.hop += o.hopV * dt; if (o.hop <= 0) { o.hop = 0; o.hopV = 0; } }
       o.shake *= Math.exp(-dt * 6);
-      if (o.fx) { o.fxT += dt; if (o.fxT > 3.2) o.fx = o.fx; }
+      if (o.fx) o.fxT += dt;
       if (o.birdT != null) o.birdT += dt;
       if (o.k === 'lamp' || o.k === 'gpost') {
         if (o.light === 2) { o.lit = 0.8 + 0.6 * Math.sin(S.t * 4.5 + o.hx * 1.3); o.partyT -= dt; if (o.partyT <= 0) o.light = 1; }   // ゆっくり明滅（点滅はさせない）
@@ -2181,8 +2181,8 @@
     if (nf.f === 0) { if (net > 0) S.day++; else if (S.day > 0) S.day--; save(); }
     let q;
     if (fails > 0 || tr.fell) q = 'fail';
-    else if (tr.maxW > 1.25) q = 'dizzy';
-    else if (tr.dur > 22 || tr.maxW < 0.2) q = 'sleepy';
+    else if (tr.maxW > 0.85 && tr.tot > TAU * 1.4) q = 'dizzy';             // 速いままぐるぐる何回も
+    else if (tr.maxW < 0.2 || (tr.dur > 30 && tr.rhythm < 3)) q = 'sleepy';   // ゆっくりすぎ・だらだら長い
     else {
       let s = 2;
       if (tr.rhythm >= 3) s++;
@@ -2196,9 +2196,9 @@
   function stepTurn(dt) {
     const moving = Math.abs(S.omega) > 0.025 || S.grab || S.level > 0;
     if (moving) {
-      if (!S.turn) S.turn = { th0: S.pres ? S.pres.th : S.th, maxW: 0, dur: 0, rev: 0, jerk: 0, rhythm: 0, hand: 0, snapErr: -1, fell: 0 };
+      if (!S.turn) S.turn = { th0: S.pres ? S.pres.th : S.th, maxW: 0, dur: 0, rev: 0, tot: 0, jerk: 0, rhythm: 0, hand: 0, snapErr: -1, fell: 0 };
       const tr = S.turn;
-      tr.dur += dt; tr.maxW = Math.max(tr.maxW, Math.abs(S.omega));
+      tr.dur += dt; tr.maxW = Math.max(tr.maxW, Math.abs(S.omega)); tr.tot += Math.abs(S.omega) * dt;
       if (S.omega < 0) tr.rev += -S.omega * dt;
       if (S.grab) tr.hand = 1;
       S.restT = 0;
