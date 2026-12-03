@@ -142,7 +142,7 @@
     A2: () => ({ tx: 0.22, ty: 0.98, tz: 0.6, az: 0.44, el: 0.22, d: 2.75, fs: 1 }),
     D: () => ({ tx: 2.2, ty: 0.85, tz: 0.6, az: 1.0, el: 0.32, d: 4.5, fs: 1 }),
     D1: () => ({ tx: 0.05, ty: 0.62, tz: 0.45, az: 0.12, el: 0.42, d: 2.3, fs: 1 }),
-    Load: () => ({ tx: -2.45, ty: 1.1, tz: 0.6, az: 0.08, el: 0.3, d: 5.0, fs: 1 }),
+    Load: () => ({ tx: -3.1, ty: 1.0, tz: 0.6, az: 0.25, el: 0.3, d: 5.6, fs: 1 }),
     P: () => ({ tx: 0.42, ty: 0.9, tz: 0.5, az: -0.3, el: 0.36, d: 2.9, fs: 1 }),
     Fix: () => ({ tx: 0.7, ty: 0.95, tz: 0.5, az: -0.5, el: 0.30, d: 3.2, fs: 1 })
   };
@@ -384,7 +384,7 @@
   }
   function wearKnife(dt, k) {
     const c = S.ctl;
-    const w = 0.0035 + Math.max(0, c.spd - 1.6) * 0.024 + (c.thick === 2 ? 0.004 : 0) + S.sheet.knotNow * 0.03;
+    const w = 0.0026 + Math.max(0, c.spd - 1.6) * 0.024 + (c.thick === 2 ? 0.004 : 0) + S.sheet.knotNow * 0.03;
     S.knife.sharp = Math.max(0, S.knife.sharp - dt * w * k);
   }
   function updateRough(dt) {
@@ -501,7 +501,7 @@
   }
 
   // ---------------------------------------------------------------- end of a log: result + celebration
-  const ORDER = ['daikon', 'cake', 'patch', 'stripe', 'polka', 'rewind', 'flame', 'birdseye', 'rough', 'fixed', 'great', 'plain'];
+  const ORDER = ['daikon', 'cake', 'patch', 'stripe', 'polka', 'rewind', 'fixed', 'flame', 'birdseye', 'rough', 'great', 'plain'];
   function finishRun() {
     const R = S.R, len = Math.max(1, R.len);
     const rf = R.rough / len, sf = R.sweet / len;
@@ -800,6 +800,8 @@
     if (ctl.dir < 0 && S.t - S.lastTouch > 10 && S.phase !== 'idle') flipDir();
     // knife sharpening animation
     const kn = S.knife;
+    // nobody around for a long while: the machine looks after its own blade
+    if (S.phase === 'peel' && kn.sharp < 0.4 && kn.hone < 0 && S.t - S.lastTouch > 40) { hone(); kn.honeN = 2; }
     if (kn.hone >= 0) {
       const prev = kn.hone;
       kn.hone += dt / 0.55;
