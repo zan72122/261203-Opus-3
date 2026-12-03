@@ -111,6 +111,31 @@ window.SND = (function () {
     gl.forEach((n, i) => tone(n, t + 0.1 + i * 0.05, { type: 'triangle', v: 0.07, r: 1.2 }));
     [1568, 2093, 2637].forEach((n, i) => bell(n, t + 1.4 + i * 0.25, 0.08));
   }
+  // ティンパニのロール（宮殿が来る直前の高まり）
+  function roll(dur) {
+    if (!ok()) return;
+    const t = ac.currentTime + 0.02;
+    const s = ac.createBufferSource(); s.buffer = noiseBuf; s.loop = true;
+    const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 140; f.Q.value = 1.4;
+    const am = ac.createGain(); am.gain.value = 0.5;
+    const lfo = ac.createOscillator(), lg = ac.createGain(); lfo.frequency.value = 17; lg.gain.value = 0.5;
+    lfo.connect(lg); lg.connect(am.gain);
+    const g = ac.createGain();
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.7, t + dur); g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.35);
+    s.connect(f); f.connect(am); am.connect(g); g.connect(master);
+    s.start(t); lfo.start(t); s.stop(t + dur + 0.4); lfo.stop(t + dur + 0.4);
+    tone(73, t, { type: 'sine', v: 0.12, a: dur, h: 0, r: 0.3 });
+  }
+  // 拍手（小さな雑音の粒をたくさん）
+  function applause(dur) {
+    if (!ok()) return;
+    const t0 = ac.currentTime + 0.05, n = Math.round(dur * 46);
+    for (let i = 0; i < n; i++) {
+      const u = Math.random(), t = t0 + u * dur;
+      const env = Math.min(1, u * 4) * (1 - u * 0.75);
+      noise(t, { type: 'bandpass', f: 900 + Math.random() * 1800, q: 1.2 + Math.random(), v: (0.05 + Math.random() * 0.07) * env, a: 0.002, r: 0.03 + Math.random() * 0.04 });
+    }
+  }
   const PENTA = [523.3, 587.3, 659.3, 784, 880, 1046.5, 1174.7, 1318.5];
   function chime() {
     if (!ok()) return;
@@ -153,5 +178,5 @@ window.SND = (function () {
     tick();
   }
   function suspend(s) { if (!ac) return; if (s) ac.suspend(); else ac.resume(); }
-  return { init, clap, rumbleStart, rumbleStop, clunk, fanfare, chime, pop, whoosh, musicBox, suspend, ready: ok };
+  return { init, clap, rumbleStart, rumbleStop, clunk, fanfare, chime, pop, whoosh, musicBox, roll, applause, suspend, ready: ok };
 })();

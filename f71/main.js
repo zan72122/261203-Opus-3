@@ -484,10 +484,12 @@
   function faceS(nx, ny, nz) { return 0.3 + 0.62 * Math.min(1.2, lam(nx, ny, nz) + Math.max(0, ny) * 0.55); }
 
   // ---------------- 書き割りの描画（縦の短冊で遠近をつける） ----------------
-  const SXa = new Float32Array(80), SYB = new Float32Array(80), SYT = new Float32Array(80);
+  const SMAX = 180, SXa = new Float32Array(SMAX + 1), SYB = new Float32Array(SMAX + 1), SYT = new Float32Array(SMAX + 1);
   function strips(ax, az, bx, bz, h) {
-    PL(ax, 0, az); const xa = PX; PL(bx, 0, bz); const xb = PX;
-    const n = clamp(Math.ceil(Math.abs(xb - xa) / (22 * SC)), 2, 72);
+    // 短冊の数：幅と、左右の高さの差（斜めの時に段差が出ないように）から決める
+    const ka = PL(ax, 0, az), xa = PX; const kb = PL(bx, 0, bz), xb = PX;
+    const dh = Math.abs(ka - kb) * h;
+    const n = clamp(Math.ceil(Math.max(Math.abs(xb - xa) / (22 * SC), dh / (1.2 * SC))), 2, SMAX);
     for (let i = 0; i <= n; i++) {
       const u = i / n, k = PL(ax + (bx - ax) * u, 0, az + (bz - az) * u);
       SXa[i] = PX; SYB[i] = PY; SYT[i] = PY - h * k;
@@ -1189,6 +1191,7 @@
         if (u < 0.75) mixState(LS.street, LS.change, sm((u - 0.06) / 0.36));
         else mixState(LS.change, LS.dark, sm((u - 0.75) / 0.25));
         rates.wash = 1.2;
+        if (u > 0.84 && !S.ev.roll) { S.ev.roll = 1; SND.roll(TURN_DUR * 0.16 + 0.5); }
         if (u >= 1) { S.phase = 'reveal'; S.revealT = 0; SND.rumbleStop(); }
         break;
       }
@@ -1204,6 +1207,7 @@
           rates.spot = 22; rates.wash = 1.1; rates.pal = 0.9; rates.stars = 0.8; rates.foot = 0.8;
           if (r > 0.75 && !S.ev.fan) { S.ev.fan = 1; SND.fanfare(); }
           if (r > 1.3 && !S.ev.conf) { S.ev.conf = 1; confetti(170, -5.5, 5.5); }
+          if (r > 2.2 && !S.ev.clap) { S.ev.clap = 1; SND.applause(4.5); }
         }
         if (r > 5) { S.phase = 'after'; S.afterT = 0; SND.musicBox(true); }
         break;
