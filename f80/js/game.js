@@ -17,6 +17,8 @@
   const camH = new F.Cam(PHI, PSI); // shelf
   const ROUNDS = 3;
   const HINT_DELAY = 2.2, AUTO_DELAY = 9.0;
+  // softened-sheet load while heated (big sag) and while draped over the molds (tented)
+  const LOAD_HOT = 50, LOAD_DRAPE = +(QS.get('drape') || 4);
 
   // ------------------------------------------------------------------ state
   const S = {
@@ -131,6 +133,7 @@
     camH.ox = hx0 + hw / 2 - (L.shelf.len / 2) * camH.cs * camH.s * 0 ;
     camH.oy = hy0 + hh / 2 + (shH / 2 - 0.3) * camH.s;
     buildScene();
+    if (S.phase === 'finale') F.Finale.resize(Wc, Hc, DPR);
   }
 
   function slotPos(i) {
@@ -260,7 +263,7 @@
     update(dt) {
       const t = U.clamp(S.pt / this.dur, 0, 1);
       S.heat = U.sstep(0, 0.7, t);
-      sheet.load = 50 * U.sstep(0.25, 0.95, t);
+      sheet.load = LOAD_HOT * U.sstep(0.25, 0.95, t);
       if (S.pt >= this.dur) {
         A.humStop();
         A.ding();
@@ -292,7 +295,7 @@
       const d = S.lowerDur || 1.3;
       const t = U.clamp(S.pt / d, 0, 1);
       S.frameZ = S.lowerFrom * (1 - U.easeInOut(t));
-      sheet.load = 50 + (12 - 50) * U.sstep(0.2, 0.9, t);
+      sheet.load = LOAD_HOT + (LOAD_DRAPE - LOAD_HOT) * U.sstep(0.2, 0.9, t);
       if (S.pt >= d) {
         S.frameZ = 0;
         A.thunk();
@@ -507,7 +510,7 @@
     if (S.drag.moved && S.phase === 'lowerWait') {
       const z = U.clamp(S.drag.z0 - Math.max(0, dy) / (camM.s * camM.cp), 0, G.frameUp);
       S.frameZ = z;
-      sheet.load = 12 + (50 - 12) * (z / G.frameUp);
+      sheet.load = LOAD_DRAPE + (LOAD_HOT - LOAD_DRAPE) * (z / G.frameUp);
       S.idle = 0;
       if (z <= 0.001) { S.drag = null; startLower(true); }
     }
@@ -873,6 +876,7 @@
     perf: () => perf,
     step: (sec, fps) => { fps = fps || 60; for (let i = 0; i < sec * fps; i++) update(1 / fps); draw(); },
     cams: { camM, camS, camH },
+    sheet: () => sheet,
   };
 
   layout();

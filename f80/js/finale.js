@@ -93,6 +93,19 @@
     st.ready = true;
   }
 
+  // screen rotated / resized while the finale is showing: lay the sill out again
+  Fi.resize = function (Wc, Hc, DPR) {
+    if (!st) return;
+    st.Wc = Wc;
+    st.Hc = Hc;
+    st.DPR = DPR;
+    if (st.ready) {
+      const hops = st.cups.map((c) => c.hop);
+      build();
+      st.cups.forEach((c, i) => { c.hop = hops[i] || 0; });
+    }
+  };
+
   Fi.covering = function () {
     return st && st.t > 1.2 && st.ready;
   };

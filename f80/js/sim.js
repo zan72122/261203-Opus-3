@@ -63,13 +63,13 @@
       for (let b = 1; b < NY - 1; b++) {
         let k = b * NX + 1;
         for (let a = 1; a < NX - 1; a++, k++) {
-          const vk = v[k];
-          if (vk > vm) vm = vk; else if (-vk > vm) vm = -vk;
-          let zk = z[k] + vk * h;
+          let zk = z[k] + v[k] * h;
           if (zk < ob[k]) {
             zk = ob[k];
             if (v[k] < 0) v[k] = 0;
           }
+          const vk = v[k];
+          if (vk > vm) vm = vk; else if (-vk > vm) vm = -vk;
           z[k] = zk;
         }
       }
