@@ -34,6 +34,47 @@
   }
   F.hazeAt = haze;
 
+  // lighting falloff: a work lamp over the lathe and a row of lamps along the line
+  F.LAMPX = 0.3; F.LAMPSTEP = 8;
+  F.spot = function (x, y, z) {
+    const dx = x - 0.35, dz = z - 0.55;
+    let s = 0.6 + 0.55 * Math.exp(-(dx * dx + dz * dz) / 7.0);
+    if (x > 3) {
+      let lx = (x - F.LAMPX) % F.LAMPSTEP; if (lx < 0) lx += F.LAMPSTEP;
+      const ddx = Math.min(lx, F.LAMPSTEP - lx);
+      s += 0.22 * Math.exp(-(ddx * ddx + dz * dz) / 10);
+    }
+    return s * (0.78 + 0.22 * Math.min(1, Math.max(0, y) / 1.4));
+  };
+  const GP = new Float64Array(2), GQ = new Float64Array(2);
+  // fill the current-path polygon pts (n verts) with a vertical light gradient
+  function fillLit(ctx, cam, arr, n, col, k, h) {
+    if (!F.polyPath(ctx, cam, arr, n)) return false;
+    let ymin = 1e9, ymax = -1e9, cx = 0, cy = 0, cz = 0;
+    for (let i = 0; i < n; i++) {
+      const y = arr[i * 3 + 1];
+      if (y < ymin) ymin = y; if (y > ymax) ymax = y;
+      cx += arr[i * 3]; cy += y; cz += arr[i * 3 + 2];
+    }
+    cx /= n; cy /= n; cz /= n;
+    if (ymax - ymin < 0.03) {
+      ctx.fillStyle = F.shade(col, k * F.spot(cx, cy, cz), h, F.HAZE);
+    } else {
+      const d1 = cam.proj(cx, ymax, cz, GP), d2 = cam.proj(cx, ymin, cz, GQ);
+      if (d1 <= cam.near || d2 <= cam.near || Math.abs(GP[1] - GQ[1]) < 1) {
+        ctx.fillStyle = F.shade(col, k * F.spot(cx, cy, cz), h, F.HAZE);
+      } else {
+        const g = ctx.createLinearGradient(GP[0], GP[1], GQ[0], GQ[1]);
+        g.addColorStop(0, F.shade(col, k * F.spot(cx, ymax, cz) * 1.07, h, F.HAZE));
+        g.addColorStop(1, F.shade(col, k * F.spot(cx, ymin, cz) * 0.8, h, F.HAZE));
+        ctx.fillStyle = g;
+      }
+    }
+    ctx.fill();
+    return true;
+  }
+  F.fillLit = fillLit;
+
   // generic extruded convex polygon along z. poly = [[x,y],...] CCW
   F.prism = function (ctx, cam, poly, z0, z1, col, opt) {
     const n = poly.length;
@@ -53,16 +94,22 @@
       pts[3] = b[0]; pts[4] = b[1]; pts[5] = z0;
       pts[6] = b[0]; pts[7] = b[1]; pts[8] = z1;
       pts[9] = a[0]; pts[10] = a[1]; pts[11] = z1;
-      F.fillPoly(ctx, cam, pts.subarray(0, 12), F.shade(col, lamb(nx, ny, 0) * k, h, F.HAZE));
+      fillLit(ctx, cam, pts, 4, col, lamb(nx, ny, 0) * k, h);
+      // catch-light on upward edges
+      if (ny > 0.7 && opt && opt.hi !== false) {
+        ctx.strokeStyle = 'rgba(255,240,220,' + (0.10 * (1 - h)).toFixed(3) + ')';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
     }
     // caps
     const front = cam.pz < z0, back = cam.pz > z1;
     if (front || back) {
       const z = front ? z0 : z1;
       for (let i = 0; i < n; i++) { pts[i * 3] = poly[i][0]; pts[i * 3 + 1] = poly[i][1]; pts[i * 3 + 2] = z; }
-      F.fillPoly(ctx, cam, pts.subarray(0, n * 3), F.shade(col, lamb(0, 0, front ? -1 : 1) * k * (opt && opt.capK ? opt.capK : 1), h, F.HAZE));
-      if (opt && opt.edge && front) {
-        ctx.strokeStyle = opt.edge; ctx.lineWidth = Math.max(1, cam.f * 0.0025 / Math.max(0.5, cam.depth(cxm, cym, z)));
+      if (fillLit(ctx, cam, pts, n, col, lamb(0, 0, front ? -1 : 1) * k * (opt && opt.capK ? opt.capK : 1), h)) {
+        ctx.strokeStyle = (opt && opt.edge) || 'rgba(0,0,0,0.18)';
+        ctx.lineWidth = Math.max(1, cam.f * 0.002 / Math.max(0.5, cam.depth(cxm, cym, z)));
         ctx.stroke();
       }
     }
@@ -71,8 +118,10 @@
     F.prism(ctx, cam, [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], z0, z1, col, opt);
   };
   // box along any axis but with y-up faces only (for x-long things like rails)
-  F.boxX = function (ctx, cam, x0, x1, y0, y1, z0, z1, col) {
+  F.boxX = function (ctx, cam, x0, x1, y0, y1, z0, z1, col0) {
     const h = haze(cam, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+    const sp = F.spot((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+    const col = [col0[0] * sp, col0[1] * sp, col0[2] * sp];
     // top
     if (cam.py > y1) {
       pts.set([x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1]);
@@ -100,6 +149,8 @@
   F.cylZ = function (ctx, cam, cx, cy, r, z0, z1, rot, col, opt) {
     const N = (opt && opt.n) || 28;
     const h = haze(cam, cx, cy, (z0 + z1) / 2);
+    const spt = F.spot(cx, cy, (z0 + z1) / 2);
+    col = [col[0] * spt, col[1] * spt, col[2] * spt];
     const knurl = opt && opt.knurl;
     const step = TAU / N;
     for (let i = 0; i < N; i++) {
@@ -245,6 +296,10 @@
       gg.addColorStop(1, F.rgb(F.HAZE[0], F.HAZE[1], F.HAZE[2], 0.0));
       ctx.fillStyle = gg; ctx.fill();
     }
+    // work-light pool and contact shadows on the floor
+    Scene.floorPool(ctx, cam, 0.4, 0.55, 3.2, 'rgba(255,214,160,0.13)');
+    Scene.footShadow(ctx, cam, -0.85, 0.47, -0.3, F.LZ + 0.3, 0.55);
+    Scene.footShadow(ctx, cam, 0.42, 0.8, -0.25, F.LZ + 0.25, 0.4);
     // floor joints
     ctx.strokeStyle = 'rgba(40,36,32,0.35)';
     ctx.lineWidth = 1;
@@ -273,6 +328,36 @@
     for (const s of Scene.stacks) {
       Scene.stack(ctx, cam, s);
     }
+  };
+
+  const tmpP = new Float64Array(2), tmpQ = new Float64Array(2), tmpR = new Float64Array(2);
+  Scene.floorPool = function (ctx, cam, x, z, r, color) {
+    if (cam.proj(x, 0, z, tmpP) <= cam.near) return;
+    cam.proj(x + r, 0, z, tmpQ); cam.proj(x, 0, z + r, tmpR);
+    const ax = Math.hypot(tmpQ[0] - tmpP[0], tmpQ[1] - tmpP[1]), az = Math.hypot(tmpR[0] - tmpP[0], tmpR[1] - tmpP[1]);
+    const rx = Math.max(ax, az), ry = Math.max(4, Math.min(ax, az) * 0.9 + Math.abs(tmpR[1] - tmpP[1]) * 0.4);
+    ctx.save();
+    ctx.translate(tmpP[0], tmpP[1]);
+    ctx.scale(1, ry / rx);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+    g.addColorStop(0, color); g.addColorStop(1, 'rgba(255,214,160,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(-rx, -rx, rx * 2, rx * 2);
+    ctx.restore();
+  };
+  // soft contact shadow for a rectangular footprint
+  Scene.footShadow = function (ctx, cam, x0, x1, z0, z1, a) {
+    const m = 0.18;
+    const c = [[x0 - m, z0 - m], [x1 + m, z0 - m], [x1 + m, z1 + m], [x0 - m, z1 + m]];
+    for (let i = 0; i < 4; i++) { pts[i * 3] = c[i][0]; pts[i * 3 + 1] = 0.001; pts[i * 3 + 2] = c[i][1]; }
+    if (!F.polyPath(ctx, cam, pts.subarray(0, 12))) return;
+    ctx.fillStyle = 'rgba(10,8,6,' + (a * 0.45).toFixed(3) + ')';
+    ctx.fill();
+    const c2 = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+    for (let i = 0; i < 4; i++) { pts[i * 3] = c2[i][0]; pts[i * 3 + 1] = 0.002; pts[i * 3 + 2] = c2[i][1]; }
+    if (!F.polyPath(ctx, cam, pts.subarray(0, 12))) return;
+    ctx.fillStyle = 'rgba(10,8,6,' + (a * 0.6).toFixed(3) + ')';
+    ctx.fill();
   };
 
   Scene.stack = function (ctx, cam, s) {
@@ -305,7 +390,7 @@
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (let i = 0; i < 10; i++) {
-      const x = -1.5 + i * 8, y = 6.6, z = 0.65;
+      const x = F.LAMPX + i * F.LAMPSTEP, y = 6.6, z = 0.65;
       const d = cam.proj(x, y, z, P);
       if (d <= cam.near) continue;
       const s = cam.f * 1.6 / d;
@@ -329,7 +414,7 @@
 
   Scene.drawLampBodies = function (ctx, cam) {
     for (let i = 0; i < 10; i++) {
-      const x = -1.5 + i * 8, y = 6.6, z = 0.65;
+      const x = F.LAMPX + i * F.LAMPSTEP, y = 6.6, z = 0.65;
       const d = cam.proj(x, y + 0.35, z, P);
       if (d <= cam.near) continue;
       cam.proj(x, 10, z, Q);
@@ -433,22 +518,11 @@
     }
   };
 
-  // waste bin under the knife
-  Scene.drawBinBack = function (ctx, cam) {
-    const b = F.BIN, z0 = -0.2, z1 = F.LZ + 0.2;
-    // interior back + floor (dark)
-    pts.set([b.x0, 0.05, z1, b.x1, 0.05, z1, b.x1, b.y1, z1, b.x0, b.y1, z1]);
-    F.fillPoly(ctx, cam, pts.subarray(0, 12), '#1d1c1a');
-    pts.set([b.x0, 0.05, z0, b.x1, 0.05, z0, b.x1, 0.05, z1, b.x0, 0.05, z1]);
-    F.fillPoly(ctx, cam, pts.subarray(0, 12), '#262421');
-    // right inner wall
-    pts.set([b.x1, 0.05, z0, b.x1, 0.05, z1, b.x1, b.y1, z1, b.x1, b.y1, z0]);
-    F.fillPoly(ctx, cam, pts.subarray(0, 12), '#2b2926');
-  };
-  Scene.drawBinFront = function (ctx, cam) {
-    const b = F.BIN, z0 = -0.2;
-    F.box(ctx, cam, b.x0, b.x1, 0, b.y1, z0 - 0.03, z0, [92, 98, 70]);
-    // rim
-    F.boxX(ctx, cam, b.x0 - 0.01, b.x1 + 0.01, b.y1, b.y1 + 0.025, z0 - 0.035, F.LZ + 0.23, [80, 86, 60]);
+  // waste bin under the knife (closed box with a dark opening on top)
+  Scene.drawBin = function (ctx, cam) {
+    const b = F.BIN, z0 = -0.22, z1 = F.LZ + 0.22;
+    F.box(ctx, cam, b.x0, b.x1, 0, b.y1, z0, z1, [86, 92, 66]);
+    pts.set([b.x0 + 0.025, b.y1 + 0.001, z0 + 0.025, b.x1 - 0.025, b.y1 + 0.001, z0 + 0.025, b.x1 - 0.025, b.y1 + 0.001, z1 - 0.025, b.x0 + 0.025, b.y1 + 0.001, z1 - 0.025]);
+    F.fillPoly(ctx, cam, pts.subarray(0, 12), '#1a1815');
   };
 })();

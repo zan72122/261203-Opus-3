@@ -9,7 +9,7 @@
     { // カラマツ風: reddish heartwood, strong latewood
       key: 'larch',
       sapE: [236, 214, 172], sapL: [196, 150, 98],
-      heartE: [210, 142, 96], heartL: [150, 80, 46],
+      heartE: [200, 154, 116], heartL: [152, 102, 70],
       heartFrac: 0.62, late: 0.34,
       barkO: [92, 66, 52], barkO2: [52, 38, 31], barkI: [158, 86, 52], barkT: 0.012,
       ringIn: 0.0078, ringOut: 0.0034, pith: [110, 62, 40], knotC: [96, 52, 30],
@@ -27,7 +27,7 @@
     { // スギ風: deep red-brown heartwood, fibrous red bark
       key: 'sugi',
       sapE: [240, 222, 186], sapL: [206, 168, 116],
-      heartE: [186, 100, 72], heartL: [132, 60, 42],
+      heartE: [186, 112, 84], heartL: [140, 72, 52],
       heartFrac: 0.72, late: 0.3,
       barkO: [128, 82, 58], barkO2: [80, 50, 38], barkI: [170, 104, 70], barkT: 0.010,
       ringIn: 0.0088, ringOut: 0.0040, pith: [100, 50, 36], knotC: [84, 40, 26],
@@ -64,6 +64,9 @@
       if (L.Rorig[i] > mx) mx = L.Rorig[i];
     }
     L.minR = mn; L.maxR = mx;
+    let mi = 9;
+    for (let i = 0; i < NR; i++) mi = Math.min(mi, L.Rorig[i] - L.bark[i] * 0.75);
+    L.minInner = mi;
 
     // ring wobble around the pith (LUT over angle)
     const wobH = F.makeHarm(rand, 1, 5, (k) => 0.028 / k);
@@ -285,20 +288,14 @@
 
   // ---------------------------------------------------------------------------
   // Veneer sheet texture: unrolled ribbon. u = material distance from leading edge, v = axial z.
-  F.SHEET_PX = 150; // texels per metre along the ribbon
-  F.SHEET_H = 192;  // texels across the width
+  // Tiles are TILE columns wide plus 1 texel of padding on each side (copied from the neighbours)
+  // so that the bilinear filter never sees transparent texels at a tile seam.
+  F.SHEET_PX = 200; // texels per metre along the ribbon
+  F.SHEET_H = 256;  // texels across the width
   F.SHEET_TILE = 1024;
 
   F.makeSheet = function (L) {
-    const S = {
-      L,
-      cols: 0,
-      maxCols: Math.ceil(110 * F.SHEET_PX),
-      r: null, phi: null,
-      avg: null,
-      tiles: [],
-      pend: [] // pending (r,phi) samples by column
-    };
+    const S = { L, cols: 0, maxCols: Math.ceil(100 * F.SHEET_PX), tiles: [] };
     S.r = new Float32Array(S.maxCols);
     S.phi = new Float32Array(S.maxCols);
     S.avg = new Uint8ClampedArray(S.maxCols * 3);
@@ -308,110 +305,127 @@
   function getTile(S, ti) {
     let t = S.tiles[ti];
     if (!t) {
-      const c = F.makeCanvas(F.SHEET_TILE, F.SHEET_H);
+      const c = F.makeCanvas(F.SHEET_TILE + 2, F.SHEET_H);
       t = S.tiles[ti] = { canvas: c, ctx: c.getContext('2d'), pattern: null, dirty: true };
     }
     return t;
   }
   F.sheetTile = getTile;
 
-  // append columns up to material length m (metres), with cut radius r and local angle phi interpolated
+  const colA = [0, 0, 0], colB = [0, 0, 0];
+  // compute one texel column (RGBA into d at stride 'stride', offset 'o0'); returns nothing, fills S.avg
+  function sheetColumn(S, uu, r, phi, d, stride, o0) {
+    const PX = F.SHEET_PX, H = F.SHEET_H, L = S.L, sp = L.sp, LZ = L.LZ;
+    const m = (uu + 0.5) / PX;
+    const Ro = F.logR(L, phi), bk = F.logBark(L, phi);
+    const barkDepth = r - (Ro - bk); // >0 -> bark on this part of the sheet
+    const e0 = 0.004 + 0.016 * F.fbm(m * 3.1, 1.7, L.seedN, 3) * F.fbm(m * 0.7, 9.1, L.seedN, 2) * 1.6;
+    const e1 = 0.004 + 0.016 * F.fbm(m * 3.3, 5.3, L.seedN, 3) * F.fbm(m * 0.6, 2.2, L.seedN, 2) * 1.6;
+    const dphi = 0.25 / (PX * Math.max(r, 0.02));
+    const dz = 0.25 * LZ / H;
+    const ca = Math.cos(phi - dphi), sa = Math.sin(phi - dphi), cb = Math.cos(phi + dphi), sb = Math.sin(phi + dphi);
+    const fsA = F.vnoise(m * 110, 0, L.seedN + 3);
+    let sr = 0, sg = 0, sb2 = 0, sn = 0;
+    for (let j = 0; j < H; j++) {
+      const z = ((j + 0.5) / H) * LZ;
+      const o = o0 + j * stride;
+      let a = 1;
+      if (z < e0 || z > LZ - e1) a = 0;
+      if (m < 0.35) { const tl = 0.03 + 0.3 * F.fbm(z * 5.0, 2.0, L.seedN + 11, 3); if (m < tl) a = 0; }
+      if (a > 0) {
+        for (let q = 0; q < L.splits.length; q++) {
+          const s = L.splits[q];
+          const dm = m - s.m;
+          if (dm > -0.01 && dm < 0.01) {
+            const zz = s.side ? LZ - z : z;
+            const w = s.w * (1 - zz / s.len);
+            if (zz < s.len && Math.abs(dm + 0.004 * Math.sin(zz * 40)) < w) a = 0;
+          }
+        }
+      }
+      if (a === 0) { d[o] = 0; d[o + 1] = 0; d[o + 2] = 0; d[o + 3] = 0; continue; }
+      let R, G, B;
+      const bz = barkDepth + (F.vnoise(z * 7, m * 4, L.seedN + 21) - 0.5) * 0.006;
+      if (bz > 0) {
+        const n2 = F.vnoise(z * 40, m * 30, L.seedN + 5);
+        F.barkAt(L, phi, bz > bk * 0.28 ? 0.2 : 0.9, n2, colA);
+        R = colA[0]; G = colA[1]; B = colA[2];
+      } else {
+        // 2x2 supersampled growth-ring colour (anti-aliased figure)
+        F.woodAt(L, r * ca, r * sa, z - dz, colA);
+        F.woodAt(L, r * cb, r * sb, z + dz, colB);
+        R = colA[0] + colB[0]; G = colA[1] + colB[1]; B = colA[2] + colB[2];
+        F.woodAt(L, r * ca, r * sa, z + dz, colA);
+        F.woodAt(L, r * cb, r * sb, z - dz, colB);
+        R = (R + colA[0] + colB[0]) * 0.25; G = (G + colA[1] + colB[1]) * 0.25; B = (B + colA[2] + colB[2]) * 0.25;
+        for (let q = 0; q < L.knots.length; q++) {
+          const kn = L.knots[q];
+          if (r > kn.rEnd || r < 0.075) continue;
+          let da = phi - kn.a; da -= Math.round(da / TAU) * TAU;
+          const ds = da * r;
+          const dzk = z - (kn.z + r * kn.slope);
+          const br = (0.004 + r * 0.07) * kn.size;
+          const q2 = (ds * ds * 0.55 + dzk * dzk) / (br * br);
+          if (q2 < 1.6) {
+            if (q2 < 1) {
+              const kr = Math.sqrt(q2);
+              const ring = 0.78 + 0.22 * Math.sin(kr * 18);
+              const kc = sp.knotC, dk = kn.dead ? 0.6 : 1;
+              let ke = Math.min(1, (1 - kr) * 6); // soft edge
+              const kR = kc[0] * ring * dk, kG = kc[1] * ring * dk, kB = kc[2] * ring * dk;
+              R += (kR - R) * ke; G += (kG - G) * ke; B += (kB - B) * ke;
+            } else {
+              const t = 1 - (q2 - 1) / 0.6;
+              R *= 1 - 0.14 * t; G *= 1 - 0.18 * t; B *= 1 - 0.2 * t;
+            }
+          }
+        }
+      }
+      // fibre streaks run across the ribbon (along the log axis)
+      const fs = 0.965 + 0.05 * F.vnoise(m * 110, z * 3.2, L.seedN + 3) + 0.02 * F.vnoise(m * 420, z * 9, L.seedN + 4) + 0.0 * fsA;
+      R *= fs; G *= fs; B *= fs;
+      d[o] = R; d[o + 1] = G; d[o + 2] = B; d[o + 3] = 255;
+      sr += R; sg += G; sb2 += B; sn++;
+    }
+    if (sn > 0) { S.avg[uu * 3] = sr / sn; S.avg[uu * 3 + 1] = sg / sn; S.avg[uu * 3 + 2] = sb2 / sn; }
+    else if (uu > 0) { S.avg[uu * 3] = S.avg[uu * 3 - 3]; S.avg[uu * 3 + 1] = S.avg[uu * 3 - 2]; S.avg[uu * 3 + 2] = S.avg[uu * 3 - 1]; }
+  }
+
+  let padImg = null;
+  // append columns up to material length m1 (metres); cut radius r and local angle phi are interpolated
   // between (r0,phi0) at m0 and (r1,phi1) at m1
   F.sheetAppend = function (S, m0, m1, r0, r1, phi0, phi1) {
-    const PX = F.SHEET_PX, H = F.SHEET_H, L = S.L, sp = L.sp, LZ = L.LZ;
+    const PX = F.SHEET_PX, H = F.SHEET_H, TILE = F.SHEET_TILE;
     const target = Math.min(S.maxCols, Math.floor(m1 * PX));
     if (target <= S.cols) return;
-    const start = S.cols;
-    // write in chunks that don't cross tile boundaries
-    let u = start;
-    const col = [0, 0, 0], bc = [0, 0, 0];
+    let u = S.cols;
     while (u < target) {
-      const ti = (u / F.SHEET_TILE) | 0;
-      const tEnd = Math.min(target, (ti + 1) * F.SHEET_TILE);
+      const ti = (u / TILE) | 0;
+      const tEnd = Math.min(target, (ti + 1) * TILE);
       const n = tEnd - u;
       const tile = getTile(S, ti);
       const img = tile.ctx.createImageData(n, H);
-      const d = img.data;
       for (let k = 0; k < n; k++) {
         const uu = u + k;
         const m = (uu + 0.5) / PX;
         const t = m1 > m0 ? F.clamp((m - m0) / (m1 - m0), 0, 1) : 1;
-        const r = r0 + (r1 - r0) * t;
-        const phi = phi0 + (phi1 - phi0) * t;
+        const r = r0 + (r1 - r0) * t, phi = phi0 + (phi1 - phi0) * t;
         S.r[uu] = r; S.phi[uu] = phi;
-        const cx = r * Math.cos(phi), cy = r * Math.sin(phi);
-        const Ro = F.logR(L, phi), bk = F.logBark(L, phi);
-        const barkDepth = r - (Ro - bk); // >0 -> bark on this part of the sheet
-        // ragged edges
-        const e0 = 0.004 + 0.016 * F.fbm(m * 3.1, 1.7, L.seedN, 3) * F.fbm(m * 0.7, 9.1, L.seedN, 2) * 1.6;
-        const e1 = 0.004 + 0.016 * F.fbm(m * 3.3, 5.3, L.seedN, 3) * F.fbm(m * 0.6, 2.2, L.seedN, 2) * 1.6;
-        let sr = 0, sg = 0, sb = 0, sa = 0;
-        for (let j = 0; j < H; j++) {
-          const z = ((j + 0.5) / H) * LZ;
-          const o = (j * n + k) * 4;
-          // alpha mask
-          let a = 1;
-          if (z < e0 || z > LZ - e1) a = 0;
-          if (m < 0.35) { // torn leading edge
-            const tl = 0.03 + 0.3 * F.fbm(z * 5.0, 2.0, L.seedN + 11, 3);
-            if (m < tl) a = 0;
-          }
-          if (a > 0) {
-            for (let q = 0; q < L.splits.length; q++) {
-              const s = L.splits[q];
-              const dm = m - s.m;
-              if (dm > -0.01 && dm < 0.01) {
-                const zz = s.side ? LZ - z : z;
-                const w = s.w * (1 - zz / s.len);
-                if (zz < s.len && Math.abs(dm + 0.004 * Math.sin(zz * 40)) < w) a = 0;
-              }
-            }
-          }
-          if (a === 0) { d[o + 3] = 0; continue; }
-          let R, G, B;
-          const bz = barkDepth + (F.vnoise(z * 7, m * 4, L.seedN + 21) - 0.5) * 0.006;
-          if (bz > 0) {
-            const n2 = F.vnoise(z * 40, m * 30, L.seedN + 5);
-            F.barkAt(L, phi, bz > bk * 0.28 ? 0.2 : 0.9, n2, bc);
-            R = bc[0]; G = bc[1]; B = bc[2];
-          } else {
-            F.woodAt(L, cx, cy, z, col);
-            R = col[0]; G = col[1]; B = col[2];
-            // knots
-            for (let q = 0; q < L.knots.length; q++) {
-              const kn = L.knots[q];
-              if (r > kn.rEnd) continue;
-              let da = phi - kn.a; da -= Math.round(da / TAU) * TAU;
-              const ds = da * r;
-              const dz = z - (kn.z + r * kn.slope);
-              const br = (0.004 + r * 0.07) * kn.size;
-              const q2 = (ds * ds * 0.55 + dz * dz) / (br * br);
-              if (q2 < 1.6) {
-                if (q2 < 1) {
-                  const kr = Math.sqrt(q2);
-                  const ring = 0.75 + 0.25 * Math.sin(kr * 18);
-                  const kc = sp.knotC;
-                  const dk = kn.dead ? 0.55 : 1;
-                  R = kc[0] * ring * dk; G = kc[1] * ring * dk; B = kc[2] * ring * dk;
-                  if (kn.dead && kr > 0.86) { R *= 0.4; G *= 0.4; B *= 0.4; }
-                } else { // grain swirl around the knot
-                  const s = 1 - (q2 - 1) / 0.6;
-                  R *= 1 - 0.18 * s; G *= 1 - 0.22 * s; B *= 1 - 0.25 * s;
-                }
-              }
-            }
-          }
-          // fibre streaks run across the ribbon (along the log axis)
-          const fs = 0.93 + 0.1 * F.vnoise(m * 110, z * 3.2, L.seedN + 3) + 0.04 * F.vnoise(m * 420, z * 9, L.seedN + 4);
-          R *= fs; G *= fs; B *= fs;
-          d[o] = R; d[o + 1] = G; d[o + 2] = B; d[o + 3] = 255;
-          sr += R; sg += G; sb += B; sa++;
-        }
-        if (sa > 0) { S.avg[uu * 3] = sr / sa; S.avg[uu * 3 + 1] = sg / sa; S.avg[uu * 3 + 2] = sb / sa; }
-        else if (uu > 0) { S.avg[uu * 3] = S.avg[uu * 3 - 3]; S.avg[uu * 3 + 1] = S.avg[uu * 3 - 2]; S.avg[uu * 3 + 2] = S.avg[uu * 3 - 1]; }
+        sheetColumn(S, uu, r, phi, img.data, n * 4, k * 4);
       }
-      tile.ctx.putImageData(img, u - ti * F.SHEET_TILE, 0);
+      tile.ctx.putImageData(img, u - ti * TILE + 1, 0);
       tile.dirty = true;
+      // padding copies across tile seams
+      if (!padImg) padImg = tile.ctx.createImageData(1, H);
+      if (u === ti * TILE && ti > 0) {
+        for (let j = 0; j < H; j++) for (let c = 0; c < 4; c++) padImg.data[j * 4 + c] = img.data[j * n * 4 + c];
+        const prev = getTile(S, ti - 1); prev.ctx.putImageData(padImg, TILE + 1, 0); prev.dirty = true;
+      }
+      if (tEnd === (ti + 1) * TILE) {
+        const k = n - 1;
+        for (let j = 0; j < H; j++) for (let c = 0; c < 4; c++) padImg.data[j * 4 + c] = img.data[(j * n + k) * 4 + c];
+        const nx = getTile(S, ti + 1); nx.ctx.putImageData(padImg, 0, 0); nx.dirty = true;
+      }
       u = tEnd;
     }
     S.cols = target;

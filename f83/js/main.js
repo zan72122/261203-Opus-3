@@ -21,7 +21,7 @@
   const KANG = (-35 * Math.PI) / 180, KDX = Math.cos(KANG), KDY = Math.sin(KANG);
   const L1 = 0.13;            // straight veneer channel length after the knife
   const PX = F.SHEET_PX, TILE = F.SHEET_TILE, TEXH = F.SHEET_H;
-  const DECK = { x0: -3.5, y0: 0.98, x1: -1.0, y1: 0.86 };
+  const DECK = { x0: -5.4, y0: 0.98, x1: -2.6, y1: 0.86 };
 
   // ---------------------------------------------------------------- state
   const S = {
@@ -64,6 +64,7 @@
     S.cutLen = 0; S.pLead = 0; S.pTail = 0; S.sheetOn = false; S.vSheet = 0;
     S.run = null;
     S.core = { y: 0, vy: 0, x: 0, vx: 0, rot: 0, st: 0 };
+    S.open = 0;
     S.peelAt = -1; S.finishAt = -1;
     S.camEvents = {};
   }
@@ -91,15 +92,16 @@
   let camFrom = null, camTo = null, camT0 = 0, camDur = 1;
   const KEYS = ['tx', 'ty', 'tz', 'az', 'el', 'd', 'fs'];
   const SHOTS = {
-    A: () => ({ tx: 0.16, ty: 0.98, tz: 0.55, az: 0.50, el: 0.25, d: 3.35, fs: 1 }),
-    B: () => ({ tx: 0.9, ty: 0.92, tz: 0.6, az: 0.66, el: 0.29, d: 3.9, fs: 1 }),
+    A: () => ({ tx: 0.38, ty: 0.93, tz: 0.45, az: 0.30, el: 0.21, d: 3.05, fs: 1 }),
+    B: () => ({ tx: 0.42, ty: 0.9, tz: 0.4, az: -0.42, el: 0.26, d: 2.5, fs: 1 }),
     follow: () => {
       const x = leadX();
       return { tx: F.clamp(x - 0.6, 1.2, 60), ty: 0.82, tz: 0.6, az: 0.86, el: 0.30, d: 3.6, fs: 1 };
     },
     C: () => ({ tx: 2.4, ty: 0.92, tz: 0.6, az: 0.74, el: 0.40, d: 6.2, fs: 1 }),
     A2: () => ({ tx: 0.22, ty: 0.98, tz: 0.6, az: 0.44, el: 0.22, d: 2.75, fs: 1 }),
-    D: () => ({ tx: 5.0, ty: 0.75, tz: 0.6, az: 0.80, el: 0.42, d: 9.5, fs: 1 }),
+    D: () => ({ tx: 2.2, ty: 0.85, tz: 0.6, az: 1.0, el: 0.32, d: 4.5, fs: 1 }),
+    D1: () => ({ tx: 0.05, ty: 0.62, tz: 0.45, az: 0.12, el: 0.42, d: 2.3, fs: 1 }),
     Load: () => ({ tx: -0.4, ty: 1.0, tz: 0.55, az: 0.50, el: 0.26, d: 4.2, fs: 1 })
   };
   function camGo(name, dur) {
@@ -108,7 +110,9 @@
     camT0 = S.t; camDur = dur;
     S.camShot = name;
   }
+  const camOverride = qs.has('cam') ? qs.get('cam').split(',').map(Number) : null;
   function camUpdate() {
+    if (camOverride) { const o = camOverride; Object.assign(camCur, { tx: o[0], ty: o[1], tz: o[2], az: o[3], el: o[4], d: o[5], fs: o[6] || 1 }); camTo = null; }
     if (camTo) {
       const k = camDur > 0 ? F.smoother((S.t - camT0) / camDur) : 1;
       const to = camTo();
@@ -178,8 +182,8 @@
       for (let i = 0; i < 8; i++) puffSteam(S.rk + 0.1, AY - 0.05, Math.random() * LZ, 1.2);
     }
     if (p === 'finish') { S.finishAt = S.t; S.vLast = S.vSheet; camGo('A2', 3.5); }
-    if (p === 'rest') { camGo('D', 9); }
-    if (p === 'reload') { camGo('Load', 4.5); S.core.st = 1; S.core.vy = 0; }
+    if (p === 'rest') { camGo('D1', 4); }
+    if (p === 'reload') { camGo('Load', 4.5); }
   }
 
   function effR(i) { const r = S.Rcur[i], o = S.log.Rorig[i]; return r < o ? r : o; }
@@ -230,6 +234,19 @@
     }
   }
 
+  function coreFall(dt) {
+    const c = S.core;
+    if (c.st !== 1) return;
+    c.vy -= 9.8 * dt; c.y += c.vy * dt;
+    const floorY = 0.535 + R_CORE - AY;
+    if (c.y < floorY) {
+      c.y = floorY;
+      if (c.vy < -0.5) snd.knock();
+      c.vy = -c.vy * 0.28;
+      if (Math.abs(c.vy) < 0.25) { c.vy = 0; c.st = 2; }
+    }
+  }
+
   function emitChip() {
     const run = S.run; S.run = null;
     if (!run || run.n < 1) return;
@@ -239,8 +256,8 @@
     let z = 0.02 + Math.random() * 0.1;
     const big = F.clamp(len * 4 + thick * 30, 0.1, 1);
     while (z < LZ - 0.05) {
-      const w = Math.min(LZ - 0.03 - z, 0.12 + Math.random() * 0.45);
-      if (S.chips.length < 90 && thick > 0.0015) spawnChip(len, w, thick, barkFrac, z + w / 2);
+      const w = Math.min(LZ - 0.03 - z, 0.07 + Math.random() * 0.26);
+      if (S.chips.length < 110 && thick > 0.0012) spawnChip(len, w, thick, barkFrac, z + w / 2);
       z += w + Math.random() * 0.06;
     }
     if (S.t - S.lastChipSnd > 0.05) { snd.chip(big); S.lastChipSnd = S.t; }
@@ -251,18 +268,18 @@
     const top = barkFrac > 0.35 ? F.mix3(sp.barkO, sp.barkO2, Math.random() * 0.6) : F.mix3(sp.sapE, sp.barkI, Math.random() * 0.4);
     const bot = barkFrac > 0.8 ? sp.barkI : F.mix3(sp.sapE, sp.sapL, Math.random() * 0.5);
     S.chips.push({
-      x: S.rk + 0.07 + Math.random() * 0.05, y: AY - 0.06 - Math.random() * 0.04, z: zc,
-      vx: 0.15 + Math.random() * 0.8, vy: -0.1 + Math.random() * 0.7, vz: (Math.random() - 0.5) * 0.3,
+      x: S.rk + KDX * L1 * (0.6 + Math.random() * 0.4), y: AY + KDY * L1 * (0.6 + Math.random() * 0.4), z: zc,
+      vx: 0.45 + Math.random() * 0.4, vy: -0.3 + Math.random() * 0.45, vz: (Math.random() - 0.5) * 0.25,
       a: Math.random() * TAU, b: Math.random() * 0.6, c: 0,
       wa: (Math.random() - 0.5) * 18, wb: (Math.random() - 0.5) * 8, wc: (Math.random() - 0.5) * 6,
-      len: Math.min(0.28, Math.max(0.03, len)), wid, thick: Math.max(0.003, thick), top, bot,
+      len: Math.min(0.16, Math.max(0.025, len)), wid, thick: Math.max(0.003, thick), top, bot,
       curl: 0.2 + Math.random() * 0.5, rest: false, life: 0
     });
   }
 
   function puffSteam(x, y, z, k) {
     if (S.steam.length > 70) return;
-    S.steam.push({ x, y, z, vx: 0.04 + Math.random() * 0.08, vy: 0.12 + Math.random() * 0.18, vz: (Math.random() - 0.5) * 0.05, r: 0.05 + Math.random() * 0.05, a: 0, amax: (0.05 + Math.random() * 0.06) * k, life: 0, max: 2.8 + Math.random() * 2.5 });
+    S.steam.push({ x, y, z, vx: 0.04 + Math.random() * 0.08, vy: 0.12 + Math.random() * 0.18, vz: (Math.random() - 0.5) * 0.05, r: 0.06 + Math.random() * 0.06, a: 0, amax: (0.09 + Math.random() * 0.1) * k, life: 0, max: 2.8 + Math.random() * 2.5 });
   }
 
   // ---------------------------------------------------------------- update
@@ -306,7 +323,7 @@
         // continuous once the knife is inside the whole outline
         let mn = 9;
         for (let i = 0; i < NR; i++) { const r = effR(i); if (r < mn) mn = r; }
-        if (mn >= S.rk - 1e-7) setPhase('peel');
+        if (mn >= S.rk - 1e-7 && S.rk <= L.minInner) setPhase('peel');
         break;
       }
       case 'peel': {
@@ -324,7 +341,6 @@
         S.omega *= Math.exp(-dt * 1.1);
         if (S.omega < 0.04) S.omega = 0;
         S.theta -= S.omega * dt;
-        S.rk += (R_CORE + 0.07 - S.rk) * Math.min(1, dt * 3);
         // tail rides out onto the conveyor and stops
         const target = path.pF + 0.35;
         let v = 0;
@@ -333,11 +349,19 @@
         S.pLead += v * dt;
         S.vSheet = v;
         cut = Math.min(0.4, v);
-        if (S.omega === 0 && v === 0 && S.pt > 3) setPhase('rest');
+        const c = S.core;
+        if (S.omega === 0 && S.pt > 2.2) {
+          // lathe opens: knife and rolls back off, the thin core drops onto the bed
+          S.open = Math.min(1, S.open + dt / 1.2);
+          if (c.st === 0 && S.open > 0.35) { c.st = 1; c.vy = 0; }
+        } else S.rk += (R_CORE + 0.03 - S.rk) * Math.min(1, dt * 3);
+        coreFall(dt);
+        if (c.st === 2 && v === 0) setPhase('rest');
         break;
       }
       case 'rest': {
-        S.cue = S.pt > 6 ? 1 : 0;
+        S.cue = S.pt > 12 ? 1 : 0;
+        if (S.pt > 6 && S.camShot === 'D1') camGo('D', 9);
         if (S.pt > (qs.has('restlen') ? parseFloat(qs.get('restlen')) : 50)) setPhase('reload');
         break;
       }
@@ -347,29 +371,24 @@
         const bv = Math.min(14, S.pt * 4);
         S.pTail += bv * dt; S.pLead += bv * dt; S.vSheet = bv;
         if (S.pTail > pMax()) S.sheetOn = false;
-        // knife & rolls open
-        S.rk += (L.maxR + 0.1 - S.rk) * Math.min(1, dt * 1.2);
-        // the core drops and rolls into the waste bin
+        // the core rolls off the bed into the waste bin
         const c = S.core;
-        if (c.st === 1 && S.pt > 0.5) {
-          c.vy -= 9.8 * dt; c.y += c.vy * dt;
-          const floorY = 0.5 + R_CORE - AY;
-          if (c.y < floorY) { c.y = floorY; if (c.vy < -0.6) snd.knock(); c.vy = -c.vy * 0.25; if (Math.abs(c.vy) < 0.2) { c.vy = 0; c.st = 2; } }
-        } else if (c.st === 2) {
-          c.vx = Math.min(1.2, c.vx + dt * 1.4); c.x += c.vx * dt; c.rot -= (c.vx / R_CORE) * dt;
-          if (c.x > F.BIN.x0 + 0.06) { c.st = 3; c.vy = 0; }
-        } else if (c.st === 3) {
+        if (c.st === 2 && S.pt > 0.4) c.st = 3;
+        if (c.st === 3) {
+          c.vx = Math.min(1.3, c.vx + dt * 1.6); c.x += c.vx * dt; c.rot -= (c.vx / R_CORE) * dt;
+          if (c.x > F.BIN.x0 + 0.04) { c.st = 4; c.vy = 0; }
+        } else if (c.st === 4) {
           c.vy -= 9.8 * dt; c.y += c.vy * dt; c.x += c.vx * 0.5 * dt;
-          if (c.y < -0.6) { c.st = 4; snd.land(1); }
+          if (AY + c.y < F.BIN.y1 - 0.05) { c.st = 5; snd.land(1); }
         }
         // next log rolls in
-        if (S.pt > 2.6) {
+        if (S.pt > 2.4) {
           const prev = S.load;
           S.load = Math.min(1, S.load + dt / 2.6);
           if (prev === 0) snd.rollIn();
         }
-        S.rB += (S.next.L.maxR + 0.06 - S.rB) * Math.min(1, dt * 2);
-        if (S.load >= 1 && S.pt > 5.6) {
+        if (S.load > 0.5) S.open = Math.max(0.4, S.open - dt * 0.5);
+        if (S.load >= 1 && S.pt > 5.4) {
           const pack = S.next;
           S.cycle++;
           S.next = null;
@@ -388,15 +407,18 @@
     // pre-build the next log texture in the background
     if (S.next && !S.next.face.done) S.next.face.step(10);
 
-    // rolls follow the log surface
-    const rollA = Math.PI - Math.atan2(RB_SP, S.rB + RB);
-    if (S.phase !== 'reload' && S.phase !== 'idle') {
+    // rolls follow the log surface (or open up when the lathe is released)
+    if (S.open > 0) {
+      const tgt = S.phase === 'reload' && S.next ? Math.max(0.2, S.next.L.maxR * S.load + 0.2 * (1 - S.load)) : 0.2;
+      S.rB += (tgt - S.rB) * Math.min(1, dt * 2.5);
+      S.rk += (0.24 * S.open + R_CORE * (1 - S.open) - S.rk) * Math.min(1, dt * 3);
+    } else if (S.phase !== 'reload' && S.phase !== 'idle') {
       const rTop = maxRadiusNear(Math.PI - 0.24, 0.08), rBot = maxRadiusNear(Math.PI + 0.24, 0.08);
       const want = Math.max(rTop, rBot, R_CORE);
       S.rB += (want - S.rB) * Math.min(1, dt * 14);
     }
     S.rollRot += ((S.omega * Math.max(S.rB, 0.05)) / RB) * dt;
-    S.rP = S.phase === 'idle' || S.phase === 'reload' ? S.rk + 0.03 : Math.max(S.rk, maxRadiusNear(0.2, 0.06));
+    S.rP = S.phase === 'idle' || S.phase === 'reload' || S.open > 0 ? S.rk + 0.03 : Math.max(S.rk, maxRadiusNear(0.2, 0.06));
     S.pRollRot += ((S.omega * S.rP) / RP) * dt;
 
     // belt
@@ -417,10 +439,11 @@
       c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt;
       c.a += c.wa * dt; c.b += c.wb * dt; c.c += c.wc * dt;
       const inBin = c.x > F.BIN.x0 && c.x < F.BIN.x1;
-      if (inBin && c.y < 0.32) { S.chips.splice(i, 1); continue; }
+      if (inBin && c.y < F.BIN.y1 + 0.01) { S.chips.splice(i, 1); if (Math.random() < 0.3) snd.land(0.5); continue; }
       if (c.x >= F.BIN.x1 && c.y < F.YC + 0.01 && c.y > F.YC - 0.1) { // landed on the conveyor
         c.y = F.YC + 0.01; c.vy = 0; c.vx = 0; c.wa = c.wb = c.wc = 0; c.rest = true; c.onBelt = true; snd.land(0.4);
       }
+      if (c.x < F.BIN.x0 && c.y < 0.51 && c.y > 0.4) { c.y = 0.51; c.vy = Math.abs(c.vy) * 0.2; c.vx = Math.max(c.vx, 0.25); }
       if (!inBin && c.y < 0.01) { c.y = 0.01; c.vy = 0; c.vx = 0; c.rest = true; }
       if (c.life > 6) S.chips.splice(i, 1);
     }
@@ -501,6 +524,7 @@
     // strips
     const sp = L.sp;
     const h = F.hazeAt(cam, cx, cy, (z0 + z1) / 2);
+    const spotL = F.spot(cx, cy + 0.2, (z0 + z1) / 2);
     for (let j = 0; j < FB; j++) {
       const i = j * step, i2 = ((j + 1) % FB) * step;
       const a0 = (i / NR) * TAU + th, a1 = a0 + (TAU / FB) * 1.15;
@@ -513,7 +537,7 @@
       const lphi = (i / NR) * TAU;
       const barkOn = !Rc || rad(i) > L.Rorig[i] - L.bark[i] * 0.55;
       let c;
-      let k = F.lamb(nx, ny, 0);
+      let k = F.lamb(nx, ny, 0) * spotL;
       if (barkOn) {
         const nn = F.vnoise(j * 0.9, 0.5, L.seedN + 9) * 0.6 + F.vnoise(j * 3.1, 2.5, L.seedN + 10) * 0.4;
         F.barkAt(L, lphi, 0.2, nn, bark3);
@@ -666,11 +690,16 @@
     let flatRun = -1;
     const flush = (a, b) => { // flat polygon from sample a..b
       if (b <= a) return;
-      const mm = S.pLead - (sp_[a] + sp_[b]) / 2;
-      const u = F.clamp(Math.floor(mm * PX), 0, Sh.cols - 1);
+      const ma = S.pLead - sp_[a], mb = S.pLead - sp_[b];
+      let r = 0, g = 0, bb = 0;
+      for (let q = 0; q < 6; q++) {
+        const u = F.clamp(Math.floor((mb + (ma - mb) * (q + 0.5) / 6) * PX), 0, Sh.cols - 1);
+        r += Sh.avg[u * 3]; g += Sh.avg[u * 3 + 1]; bb += Sh.avg[u * 3 + 2];
+      }
       const pp = pathAt((sp_[a] + sp_[b]) / 2);
       const hz = F.hazeAt(cam, pp.x, pp.y, LZ / 2);
-      const c = [Sh.avg[u * 3], Sh.avg[u * 3 + 1], Sh.avg[u * 3 + 2]];
+      const spf = F.spot(pp.x, pp.y, LZ / 2);
+      const c = [r / 6 * spf, g / 6 * spf, bb / 6 * spf];
       ctx.beginPath();
       for (let i = a; i <= b; i++) i === a ? ctx.moveTo(sx[i * 3], sy[i * 3]) : ctx.lineTo(sx[i * 3], sy[i * 3]);
       for (let i = b; i >= a; i--) ctx.lineTo(sx[i * 3 + 2], sy[i * 3 + 2]);
@@ -694,7 +723,7 @@
       const tile = Sh.tiles[ti];
       if (!tile) continue;
       if (tile.dirty || !tile.pattern) { tile.pattern = ctx.createPattern(tile.canvas, 'no-repeat'); tile.dirty = false; }
-      const ua = ma * PX - ti * TILE, ub = mb * PX - ti * TILE;
+      const ua = ma * PX - ti * TILE + 1, ub = mb * PX - ti * TILE + 1;
       for (let half = 0; half < 2; half++) {
         const k0 = half, k1 = half + 1;
         const Ax = sx[i * 3 + k0], Ay = sy[i * 3 + k0];
@@ -708,11 +737,14 @@
         const Dvx = ((Dx - Ax) + (Cx - Bx)) / 2 / dv, Dvy = ((Dy - Ay) + (Cy - By)) / 2 / dv;
         const Ox = (Ax + Bx + Cx + Dx) / 4 - ((ua + ub) / 2) * Dux - ((va + vb) / 2) * Dvx;
         const Oy = (Ay + By + Cy + Dy) / 4 - ((ua + ub) / 2) * Duy - ((va + vb) / 2) * Dvy;
-        // expand quad slightly along the path to hide seams
-        let ex = Bx - Ax, ey = By - Ay; const el = Math.hypot(ex, ey) || 1; ex = ex / el * 0.7 * scale; ey = ey / el * 0.7 * scale;
-        let fx = Cx - Dx, fy = Cy - Dy; const fl = Math.hypot(fx, fy) || 1; fx = fx / fl * 0.7 * scale; fy = fy / fl * 0.7 * scale;
+        // expand quad slightly (along the path, and across the centre line) to hide AA seams
+        const ov = 0.8 * scale;
+        let ex = Bx - Ax, ey = By - Ay; const el = Math.hypot(ex, ey) || 1; ex = ex / el * ov; ey = ey / el * ov;
+        let fx = Cx - Dx, fy = Cy - Dy; const fl = Math.hypot(fx, fy) || 1; fx = fx / fl * ov; fy = fy / fl * ov;
+        let gx = 0, gy = 0, hx = 0, hy = 0;
+        if (half === 0) { gx = Dx - Ax; gy = Dy - Ay; const gl = Math.hypot(gx, gy) || 1; gx = gx / gl * ov; gy = gy / gl * ov; hx = Cx - Bx; hy = Cy - By; const hl = Math.hypot(hx, hy) || 1; hx = hx / hl * ov; hy = hy / hl * ov; }
         ctx.beginPath();
-        ctx.moveTo(Ax - ex, Ay - ey); ctx.lineTo(Bx + ex, By + ey); ctx.lineTo(Cx + fx, Cy + fy); ctx.lineTo(Dx - fx, Dy - fy);
+        ctx.moveTo(Ax - ex, Ay - ey); ctx.lineTo(Bx + ex, By + ey); ctx.lineTo(Cx + fx + hx, Cy + fy + hy); ctx.lineTo(Dx - fx + gx, Dy - fy + gy);
         ctx.closePath();
         if (patOK) {
           tile.pattern.setTransform(new DOMMatrix([Dux, Duy, Dvx, Dvy, Ox, Oy]));
@@ -725,12 +757,12 @@
           ctx.restore();
         }
       }
-      // shading on the curved part
-      if (pa < path.pF + 0.02) {
+      // lighting overlay (curvature + lamp falloff)
+      {
         const pp = pathAt((pa + pb) / 2);
         const nx = -pp.ty, ny = pp.tx;
-        const k = F.lamb(nx, ny, 0);
-        const sh = F.clamp(0.98 - k, -0.2, 0.6);
+        const k = F.lamb(nx, ny, 0) * F.spot(pp.x, pp.y, LZ / 2) * 0.92;
+        const sh = F.clamp(1 - k, -0.25, 0.6);
         ctx.beginPath();
         ctx.moveTo(sx[i * 3], sy[i * 3]); ctx.lineTo(sx[i * 3 + 3], sy[i * 3 + 3]);
         ctx.lineTo(sx[i * 3 + 5], sy[i * 3 + 5]); ctx.lineTo(sx[i * 3 + 2], sy[i * 3 + 2]); ctx.closePath();
@@ -838,13 +870,12 @@
     // roll flanges on the bracket (rotation visible)
     for (const r of rp) F.cylZ(ctx, cam, r[0], r[1], 0.055, -0.255, -0.22, S.rollRot, C.steelDark, { n: 16, bolts: 4, cap: [120, 126, 132] });
     // left hydraulic cylinder pushing the bracket
-    F.rod(ctx, cam, -1.25, 0.8, -0.18, x - 0.14, 0.8, -0.18, 0.02, C.steel, true);
-    F.rod(ctx, cam, -1.6, 0.8, -0.18, -1.2, 0.8, -0.18, 0.045, [70, 90, 96], false);
-    F.box(ctx, cam, -1.72, -1.55, 0.0, 1.0, -0.3, -0.06, C.frame);
+    F.rod(ctx, cam, -0.98, 0.72, -0.18, x - 0.14, 0.72, -0.18, 0.018, C.steel, true);
+    F.rod(ctx, cam, -1.3, 0.72, -0.18, -0.95, 0.72, -0.18, 0.04, [70, 90, 96], false);
 
     // right carriage front plate (under the veneer channel)
     const Kx = S.rk, Ky = AY;
-    F.prism(ctx, cam, ccw([[Kx + 0.035, Ky - 0.05], [Kx + 0.2, Ky - 0.17], [Kx + 0.27, Ky - 0.17], [Kx + 0.27, 0.535], [Kx + 0.06, 0.535]]), -0.2, -0.11, C.frame, { edge: 'rgba(0,0,0,0.3)' });
+    F.prism(ctx, cam, ccw([[Kx + 0.07, Ky - 0.33], [Kx + 0.25, Ky - 0.33], [Kx + 0.25, 0.535], [Kx + 0.07, 0.535]]), -0.2, -0.11, C.frame, { edge: 'rgba(0,0,0,0.3)' });
     // pressure roll arm (front)
     const pr = pressRollPos();
     F.rod(ctx, cam, pr[0], pr[1], -0.09, Kx + 0.2, AY + 0.24, -0.09, 0.022, C.frameDark, false);
@@ -856,10 +887,11 @@
 
   function drawControlPanel() {
     const C = F.COL;
-    F.box(ctx, cam, -1.35, -1.25, 0, 1.0, -0.75, -0.65, [60, 62, 64]);
-    F.prism(ctx, cam, [[-1.5, 1.0], [-1.1, 1.0], [-1.1, 1.32], [-1.5, 1.32]], -0.8, -0.6, [212, 170, 50]);
+    const X = -2.3;
+    F.box(ctx, cam, X - 0.05, X + 0.05, 0, 1.0, -0.75, -0.65, [60, 62, 64]);
+    F.prism(ctx, cam, [[X - 0.2, 1.0], [X + 0.2, 1.0], [X + 0.2, 1.32], [X - 0.2, 1.32]], -0.8, -0.6, [176, 146, 52]);
     const on = S.phase !== 'idle' && S.phase !== 'rest';
-    const btns = [[-1.4, 1.2, on ? [90, 230, 110] : [40, 90, 50]], [-1.26, 1.2, [170, 40, 34]]];
+    const btns = [[X - 0.1, 1.2, on ? [90, 230, 110] : [40, 90, 50]], [X + 0.04, 1.2, [170, 40, 34]]];
     for (const b of btns) {
       const d = cam.proj(b[0], b[1], -0.805, P);
       if (d <= cam.near) continue;
@@ -868,7 +900,8 @@
       ctx.beginPath(); ctx.arc(P[0], P[1], r, 0, TAU); ctx.fill();
     }
     // beacon light on top
-    const d = cam.proj(-1.3, 1.42, -0.7, P);
+    F.rod(ctx, cam, X, 1.32, -0.7, X, 1.4, -0.7, 0.012, [60, 62, 64], false);
+    const d = cam.proj(X, 1.44, -0.7, P);
     if (d > cam.near) {
       const r = cam.f * 0.05 / d;
       ctx.fillStyle = on ? (Math.sin(S.t * 6) > 0 ? '#ffb43a' : '#9a5a18') : '#4a3a22';
@@ -904,16 +937,15 @@
       return [restP[0] + t * 0.05, restP[1] + t * 0.03, -(t * 0.05) / L.R0];
     }
     const t = F.smoother((k - 0.45) / 0.55);
-    const a = [restP[0] + 0.05, restP[1] + 0.03], c = [-0.7, AY + 0.75], b = [0, AY];
+    const a = [restP[0] + 0.05, restP[1] + 0.03], c = [-1.0, AY + 0.85], b = [0, AY];
     const u = 1 - t;
     return [u * u * a[0] + 2 * u * t * c[0] + t * t * b[0], u * u * a[1] + 2 * u * t * c[1] + t * t * b[1], -0.1 / L.R0 - t * 1.4];
   }
 
   // ---------------------------------------------------------------- drawing: particles
-  function drawChips(low) {
+  function drawChips() {
     const Cp = Math.cos, Sp = Math.sin;
     for (const c of S.chips) {
-      if (low !== (c.y < F.BIN.y1 && c.x > F.BIN.x0 && c.x < F.BIN.x1)) continue;
       const ca = Cp(c.a), sa = Sp(c.a), cb = Cp(c.b), sb = Sp(c.b);
       // local axes: u along chip length, v along width (z), rotated
       const ux = ca * cb, uy = sa * cb, uz = sb;
@@ -966,28 +998,31 @@
     F.Scene.drawShafts(ctx, cam, 0.35 + S.shafts);
     F.Scene.drawConveyorRailFar(ctx, cam);
     F.Scene.drawConveyor(ctx, cam, S.beltPos, W);
-    F.Scene.drawBinBack(ctx, cam);
-    drawChips(true);
+    F.Scene.drawBin(ctx, cam);
     drawMachineBack();
-    drawKnifeBeam();
-    drawSheet();
-    drawPressRollAndBeam();
-    // log (or falling core)
     const c = S.core;
-    if (c.st < 4) {
-      const lx = c.x, ly = AY + c.y;
-      drawLog(S.log, S.face, lx, ly, S.theta + c.rot, S.Rcur, true);
+    const showLog = c.st < 5;
+    const lx = c.x, ly = AY + c.y, lth = S.theta + c.rot;
+    const camRight = cam.px > 0.05;
+    if (camRight) {
+      // camera on the knife side: rolls are behind the log, knife/sheet in front of it
+      drawBackupRolls();
+      if (showLog) drawLog(S.log, S.face, lx, ly, lth, S.Rcur, true);
+      drawKnifeBeam();
+      drawChips();
+      drawSheet();
+      drawPressRollAndBeam();
+    } else {
+      drawKnifeBeam();
+      drawChips();
+      drawSheet();
+      drawPressRollAndBeam();
+      if (showLog) drawLog(S.log, S.face, lx, ly, lth, S.Rcur, true);
+      drawBackupRolls();
     }
-    drawBackupRolls();
-    if (c.st < 4) {
-      // redraw face over the rolls' back parts
-      const lx = c.x, ly = AY + c.y;
-      if (cam.pz < 0) drawFace(S.log, S.face, lx, ly, S.theta + c.rot, S.Rcur, 0);
-    }
-    F.Scene.drawBinFront(ctx, cam);
+    if (showLog && cam.pz < 0) drawFace(S.log, S.face, lx, ly, lth, S.Rcur, 0);
     drawMachineFront();
     F.Scene.drawConveyorRails(ctx, cam);
-    drawChips(false);
     drawDeck();
     drawControlPanel();
     drawSteam(steamSprite);
