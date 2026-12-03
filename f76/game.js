@@ -534,8 +534,8 @@ function persistSoon() { saveT = 1.0; }
 const TIGHT_PINCH = [0, 0.15, 0.3, 0.38, 0.48];
 const TIGHT_BLUR = [0.06, 0.05, 0.013, 0.005, 0.004];   // dye front softness (texture units)
 const TIGHT_BLEED = [0.1, 0.085, 0.022, 0.006, 0.003];  // streaks running past the band
-const TIGHT_RES = [0.4, 0.5, 0.84, 0.94, 0.97];         // strength of the white resist line
-const TIGHT_RESW = [0.6, 0.65, 1.0, 1.25, 2.1];         // width of the white resist line
+const TIGHT_RES = [0.25, 0.3, 0.84, 0.94, 0.97];         // strength of the white resist line
+const TIGHT_RESW = [1.6, 1.5, 1.0, 1.25, 2.1];         // width of the white resist line
 const MAX_BANDS = 10, MAX_DIPS = 6;
 const AUTO_N = [0.27, 0.49, 0.71, 0.93, 0.6, 0.38];
 const AUTO_F = [1.1, 0.88, 0.66, 0.44, 0.76, 0.98];
@@ -1734,7 +1734,7 @@ function classify() {
   const layered = nd >= 2 && R.bands.some(b => b.tiedAt > 0 && used.some(d => d.k >= b.tiedAt && d.mask.includes(b.id)));
   let kind, score = 0;
   if (!nd || st.white > 0.86) kind = 'white';
-  else if (leakMax > 0.5 || (st.white < 0.02 && ringsN > 0)) kind = 'gone';
+  else if (leakMax > 0.45 || (st.white < 0.02 && ringsN > 0 && !flips)) kind = 'gone';
   else if (fronts.length && tAvg < 1.7) kind = 'blur';
   else if (ringsN >= 7) kind = 'busy';
   else if (tiltMax > 0.22) kind = 'side';
