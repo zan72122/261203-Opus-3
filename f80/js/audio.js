@@ -213,4 +213,174 @@
     if (!ok()) return;
     noise(now(), 0.3, 0.06, 'highpass', 1800);
   };
+
+  // ---- vacuum pump: runs while the button is held (or for a short pulse per tap)
+  let pump = null;
+  A.pumpOn = function () {
+    if (!ok() || pump) return;
+    const t = now();
+    const o = A.ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(45, t);
+    o.frequency.exponentialRampToValueAtTime(140, t + 0.4);
+    const f = A.ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = 480;
+    const g = A.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.11, t + 0.12);
+    o.connect(f); f.connect(g); g.connect(master);
+    o.start(t);
+    pump = { o, g };
+    noise(t, 0.5, 0.16, 'bandpass', 2400, 500, 0.7);
+  };
+  A.pumpOff = function () {
+    if (!pump) return;
+    const t = now();
+    pump.g.gain.cancelScheduledValues(t);
+    pump.g.gain.setValueAtTime(pump.g.gain.value, t);
+    pump.g.gain.linearRampToValueAtTime(0.0001, t + 0.25);
+    pump.o.frequency.cancelScheduledValues(t);
+    pump.o.frequency.setValueAtTime(pump.o.frequency.value, t);
+    pump.o.frequency.exponentialRampToValueAtTime(40, t + 0.25);
+    pump.o.stop(t + 0.3);
+    pump = null;
+  };
+  A.pumpLoad = function (k) {
+    // pitch of the running pump: higher while it pulls air through a leak
+    if (!pump) return;
+    pump.o.frequency.setTargetAtTime(110 + 90 * k, now(), 0.1);
+  };
+  // the sheet snaps onto the molds
+  A.snap = function (k) {
+    if (!ok()) return;
+    const t = now();
+    tone(90, t, 0.35, 'sine', 0.4 * (k || 1), 45);
+    noise(t, 0.18, 0.18 * (k || 1), 'lowpass', 1500);
+  };
+  // soft rubbery bounce (pitch: 0 low/soft .. 1 high/stiff)
+  A.boing = function (pitch, vol) {
+    if (!ok()) return;
+    const t = now();
+    const f = 160 + 380 * (pitch || 0);
+    const o = A.ctx.createOscillator();
+    const g = A.ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(f * 0.6, t);
+    o.frequency.exponentialRampToValueAtTime(f * 1.5, t + 0.08);
+    o.frequency.exponentialRampToValueAtTime(f * 0.8, t + 0.22);
+    o.frequency.exponentialRampToValueAtTime(f, t + 0.4);
+    env(g, t, 0.01, vol || 0.28, 0.45);
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t + 0.5);
+  };
+  // little dent in warm plastic
+  A.pokon = function () {
+    if (!ok()) return;
+    const t = now();
+    tone(700, t, 0.08, 'triangle', 0.22, 380);
+    tone(1400, t + 0.01, 0.05, 'sine', 0.08, 900);
+  };
+  // air whistling through holes
+  A.whistle = function (dur) {
+    if (!ok()) return;
+    const t = now();
+    tone(1250, t, dur || 0.6, 'sine', 0.06, 1500);
+    noise(t, dur || 0.6, 0.1, 'bandpass', 2600, 3200, 9);
+  };
+  // air leaking past a missing clamp
+  A.hiss = function () {
+    if (!ok()) return;
+    noise(now(), 0.45, 0.12, 'highpass', 3500);
+  };
+  // warm sheet getting too hot under the lid: soft bubbles
+  A.bubble = function () {
+    if (!ok()) return;
+    const t = now();
+    for (let k = 0; k < 3; k++) tone(300 + Math.random() * 300, t + k * 0.09, 0.07, 'sine', 0.1, 700 + Math.random() * 300);
+  };
+  // a hole opens in the melting sheet
+  A.holePop = function () {
+    if (!ok()) return;
+    const t = now();
+    tone(900 + Math.random() * 400, t, 0.06, 'sine', 0.12, 300);
+  };
+  // the motor gets tired and stops
+  A.sputter = function () {
+    if (!ok()) return;
+    const t = now();
+    for (let k = 0; k < 3; k++) tone(110 - k * 18, t + k * 0.16, 0.12, 'sawtooth', 0.07, 60);
+    noise(t + 0.45, 0.4, 0.08, 'lowpass', 600);
+  };
+  A.knock = function (k) {
+    if (!ok()) return;
+    const t = now();
+    tone(520 + (k || 0) * 60, t, 0.09, 'triangle', 0.3, 300);
+    noise(t, 0.04, 0.12, 'bandpass', 1800, 0, 3);
+  };
+  A.restart = function () {
+    if (!ok()) return;
+    const t = now();
+    const o = A.ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(40, t);
+    o.frequency.exponentialRampToValueAtTime(160, t + 0.35);
+    o.frequency.exponentialRampToValueAtTime(70, t + 0.7);
+    const f = A.ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = 600;
+    const g = A.ctx.createGain();
+    env(g, t, 0.05, 0.12, 0.7);
+    o.connect(f); f.connect(g); g.connect(master);
+    o.start(t); o.stop(t + 0.8);
+    setTimeout(() => { A.note(4, 0.16); setTimeout(() => A.note(7, 0.16), 120); }, 600);
+  };
+  A.clack = function () {
+    if (!ok()) return;
+    const t = now();
+    tone(1600, t, 0.04, 'square', 0.06, 1100);
+    tone(240, t, 0.07, 'sine', 0.2, 120);
+  };
+  A.slam = function () {
+    if (!ok()) return;
+    const t = now();
+    tone(100, t, 0.35, 'sine', 0.55, 50);
+    noise(t, 0.25, 0.22, 'bandpass', 2200, 900, 2);
+    tone(1900, t + 0.02, 0.25, 'triangle', 0.05, 1700);
+  };
+  A.crumple = function () {
+    if (!ok()) return;
+    const t = now();
+    for (let k = 0; k < 5; k++) noise(t + k * 0.05 + Math.random() * 0.03, 0.05, 0.12, 'highpass', 2500 + Math.random() * 2000);
+  };
+  A.plop = function () {
+    if (!ok()) return;
+    const t = now();
+    tone(260, t, 0.18, 'sine', 0.3, 130);
+    noise(t, 0.08, 0.08, 'lowpass', 800);
+  };
+  A.swap = function () {
+    if (!ok()) return;
+    const t = now();
+    tone(420, t, 0.12, 'sine', 0.22, 900);
+    noise(t, 0.2, 0.08, 'bandpass', 1500, 4000, 1);
+    tone(1320, t + 0.12, 0.2, 'sine', 0.08);
+  };
+  A.nope = function () {
+    if (!ok()) return;
+    const t = now();
+    tone(330, t, 0.07, 'triangle', 0.12, 300);
+    tone(300, t + 0.09, 0.07, 'triangle', 0.1, 270);
+  };
+  A.click = function () {
+    if (!ok()) return;
+    tone(1300, now(), 0.03, 'square', 0.05, 900);
+  };
+  // quality jingle: 0 = so-so, 1 = good, 2 = great
+  A.fanfare = function (level) {
+    if (!ok()) return;
+    const seqs = [[2], [2, 4], [0, 2, 4, 7]];
+    const seq = seqs[Math.max(0, Math.min(2, level))];
+    seq.forEach((n, k) => setTimeout(() => A.note(n + 2, level === 2 ? 0.2 : 0.15), k * 110));
+  };
 })();
