@@ -528,9 +528,15 @@ function buildSprites() {
   freeCanvas(PUFF);
   PUFF = mkCanvas(96, 96);
   const pg = PUFF.getContext('2d');
-  for (const [cx, cy, rr, al] of [[48, 54, 30, 0.55], [34, 46, 20, 0.5], [62, 44, 22, 0.5], [48, 34, 20, 0.55], [52, 50, 14, 0.5]]) {
-    const q = pg.createRadialGradient(cx - rr * 0.3, cy - rr * 0.3, 1, cx, cy, rr);
-    q.addColorStop(0, `rgba(255,255,255,${al})`); q.addColorStop(0.6, `rgba(236,238,242,${al * 0.6})`); q.addColorStop(1, 'rgba(225,228,232,0)');
+  // a soft grey underside first, so the white puff still reads against the cream wall
+  for (const [cx, cy, rr] of [[48, 58, 32], [32, 50, 22], [64, 48, 24]]) {
+    const q = pg.createRadialGradient(cx, cy + 4, 2, cx, cy, rr);
+    q.addColorStop(0, 'rgba(150,158,170,0.35)'); q.addColorStop(0.7, 'rgba(160,168,180,0.18)'); q.addColorStop(1, 'rgba(170,176,186,0)');
+    pg.fillStyle = q; pg.beginPath(); pg.arc(cx, cy, rr, 0, TAU); pg.fill();
+  }
+  for (const [cx, cy, rr, al] of [[48, 52, 28, 0.6], [34, 44, 19, 0.55], [62, 42, 21, 0.55], [48, 32, 19, 0.6], [52, 48, 13, 0.5]]) {
+    const q = pg.createRadialGradient(cx - rr * 0.3, cy - rr * 0.35, 1, cx, cy, rr);
+    q.addColorStop(0, `rgba(255,255,255,${al})`); q.addColorStop(0.55, `rgba(232,235,240,${al * 0.7})`); q.addColorStop(1, 'rgba(200,205,214,0)');
     pg.fillStyle = q; pg.beginPath(); pg.arc(cx, cy, rr, 0, TAU); pg.fill();
   }
 }
@@ -808,7 +814,7 @@ const SPEED_COL = ['#7cc8ff', '#7be08a', '#ffd34d', '#ff8a4d'];
 const SPD = [
   { w: 1.35, v0: 190, acc: 330, vmax: 300, skip: 0, fly: 0, jx: 0.25, gap: 34, exitT: 0.22, pitch: 0.75 },
   { w: 2.4, v0: 300, acc: 650, vmax: 600, skip: 0, fly: 0, jx: 1.1, gap: 26, exitT: 0.13, pitch: 1 },
-  { w: 3.6, v0: 420, acc: 1000, vmax: 860, skip: 0.13, fly: 0, jx: 2.6, gap: 22, exitT: 0.1, pitch: 1.22 },
+  { w: 3.6, v0: 420, acc: 1000, vmax: 860, skip: 0.05, fly: 0, jx: 2.6, gap: 22, exitT: 0.1, pitch: 1.22 },
   { w: 5.4, v0: 560, acc: 1500, vmax: 1200, skip: 0.32, fly: 0.55, jx: 4.0, gap: 18, exitT: 0.08, pitch: 1.5 },
 ];
 // sticker board: everything that can happen, kept between visits
@@ -1753,7 +1759,7 @@ function finish() {
     if (ALL[e.t].junk) junk++;
     else { coins++; if (e.t !== i) wrong++; if (e.q === 0) slow++; }
   }));
-  const grade = wrong === 0 ? 3 : wrong <= 3 ? 2 : 1;
+  const grade = wrong === 0 ? 3 : wrong <= 6 ? 2 : 1;
   G.result = { wrong, junk, grade, rainbow: grade === 3 && slow >= coins * 0.7, starT: [-1, -1, -1], done: false, rbT: -1 };
 }
 
@@ -2965,5 +2971,9 @@ function where(k, i) {
     default: return null;
   }
 }
-window.__f78 = { G, perf, AU, LAY: () => LAY, HX, TYPES, ALL, where, nextAction, grabAt: (x, y) => { G.lastUser = G.t; grab({ x, y }, false); } };
+window.__f78 = {
+  G, perf, AU, LAY: () => LAY, HX, TYPES, ALL, where, nextAction,
+  grabAt: (x, y) => { G.lastUser = G.t; grab({ x, y }, false); },
+  fn: { grab, tapBowl, toggleSwitch, setSpeed, throwItem, pourTube, freeAcorn, pickScatter, tapTrack, knock, popPuff },
+};
 })();
