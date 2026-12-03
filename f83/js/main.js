@@ -12,6 +12,7 @@
 
   // ---------------------------------------------------------------- constants
   const FEED_PEEL = 0.0062;   // radial feed per revolution while peeling (visually exaggerated veneer)
+  const FEEDS = [0.0039, FEED_PEEL, 0.0105]; // thin / normal / thick
   const FEED_ROUND = 0.0095;  // feed per revolution while rounding up
   const V0 = 1.0;             // peripheral speed m/s
   const OMEGA_MAX = 15;
@@ -41,7 +42,18 @@
     cue: 0,
     camEvents: {},
     light: 1, shafts: 0,
-    startedAt: -1, peelAt: -1, finishAt: -1
+    startedAt: -1, peelAt: -1, finishAt: -1,
+    // ---- play state (operator console, failures, mischief) ----
+    ctl: { spdT: 1, spd: 1, thick: 1, dir: 1, rabbit: 0, turtle: 0, lastSpd: -9 },
+    halt: 0,                 // 0 running, 1 stopped with the red button, 2 broken (stalled)
+    brk: null,               // breakdown: fallen pressure roll etc.
+    knife: { sharp: 1, hone: -1, honeN: 0 },
+    stress: 0, strain: 0,    // sheet tear stress (thin) / motor strain (thick)
+    rough: 0,
+    pieces: [], att: null, bunch: null,
+    R: null, res: null, fx: [], choices: [], pick: 0,
+    lastTouch: -99, shake: 0, coughT: -9, squeakA: 0, revHint: 0,
+    knotScr: [], hit: { log: null, knife: null, roll: null, deck: [], sheet: [], bunch: null, motor: null }
   };
   window.__f83 = { S, perf: { frame: 0, avg: 16, draw: 0, q: 1 } };
 
@@ -67,7 +79,35 @@
     S.open = 0;
     S.peelAt = -1; S.finishAt = -1;
     S.camEvents = {};
+    S.pieces = []; S.att = null; S.bunch = null; S.stress = 0; S.strain = 0; S.rough = 0;
+    S.halt = 0; S.brk = null;
+    S.R = { item: S.log.kind, len: 0, rough: 0, sweet: 0, tears: 0, thickCh: 0, pops: 0, rewind: 0, breaks: 0, fixed: 0, stops: 0, revSpin: 0 };
+    S.res = null;
   }
+
+  // ---------------------------------------------------------------- items waiting on the deck
+  function makePack(sp, idx) {
+    const L = F.makeLog(seedBase * 31 + idx * 977 + 5, sp);
+    return { L, face: F.faceTexture(L, 512) };
+  }
+  let packIdx = 10;
+  function deckSlotX(k, R) { return DECK.x1 - 0.38 - k * 0.86 + (0.33 - R) * 0.5; }
+  function addChoice(kindHint) {
+    // keep one "funny" item (daikon / cake) on the deck, the rest are real logs of different species
+    const have = S.choices.map((c) => c.pack.L.sp.key);
+    let sp;
+    const hasSpecial = S.choices.some((c) => c.pack.L.kind !== 'wood');
+    if (!hasSpecial && kindHint !== 'wood') sp = (S.specialFlip = !S.specialFlip) ? F.SPECIAL.daikon : F.SPECIAL.cake;
+    else {
+      const cand = F.SPECIES.filter((q) => have.indexOf(q.key) < 0);
+      sp = cand.length ? cand[(packIdx * 7) % cand.length] : F.SPECIES[packIdx % 3];
+    }
+    const pack = makePack(sp, packIdx++);
+    const k = S.choices.length;
+    const x = deckSlotX(k + 0.6, pack.L.R0);
+    S.choices.push({ pack, x, rot: 0, vx: 0 });
+  }
+  function choicePos(c) { return [c.x, deckY(c.x) + c.pack.L.R0 + 0.035, c.rot]; }
 
   // ---------------------------------------------------------------- sizing
   let W = 0, H = 0, scale = 1, maxScale = 2;
