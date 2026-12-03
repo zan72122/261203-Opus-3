@@ -257,7 +257,7 @@
 
     m = Math.min(W, H);
     const portrait = H > W * 1.05;
-    Rs = clamp(m * 0.078, 20, 140);
+    Rs = clamp(Math.max(m * 0.078, Math.min(m * 0.1, Math.max(W, H) * 0.045)), 20, 140);
     sunX = W * 0.5;
     sunY = H * (portrait ? 0.33 : 0.355);
     horizonY = H * (portrait ? 0.72 : 0.70);
@@ -1038,8 +1038,8 @@
     // bloom over the bright crescent
     if (s.glare > 0.01) {
       const gx = sunX + s.lcx * R, gy = sunY + s.lcy * R;
-      const rad = R * (0.55 + 0.75 * s.glare);
-      ctx.globalAlpha = 0.35 * Math.pow(s.glare, 0.9);
+      const rad = R * (0.45 + 0.6 * s.glare);
+      ctx.globalAlpha = 0.26 * Math.pow(s.glare, 0.9);
       ctx.drawImage(spr.glareCore, gx - rad, gy - rad, rad * 2, rad * 2);
     }
     // Baily's beads
@@ -1319,6 +1319,10 @@
       ctx.drawImage(spr.glowOrange, gx - rad, gy - rad, rad * 2, rad * 2);
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = g;
+      if (s.dist < 1 + RM + 0.3) { // the moon is pitch black through the filter
+        ctx.fillStyle = '#050302';
+        ctx.beginPath(); ctx.arc(sunX + s.mx * R, sunY + s.my * R, R * RM * 1.01, 0, TAU); ctx.fill();
+      }
       if (s.dist >= 1 + RM + 0.02) blitCentered(spr.sunFilter, sunX, sunY);
       else {
         updateVis(spr.visFilter, spr.sunFilter, s);
@@ -1424,7 +1428,7 @@
   }
 
   // -------------------------------------------------------------- audio
-  const Audio = (() => {
+  const Sound = (() => {
     let ac = null, master = null, windGain = null, padGain = null, sfx = null;
     let nextBird = 0, nextCricket = 0, lastGainSet = 0;
     function unlock() {
@@ -1532,7 +1536,8 @@
     }
     function suspend() { if (ac && ac.state === 'running') ac.suspend(); }
     function resume() { if (ac && ac.state !== 'running') ac.resume(); }
-    return { unlock, update, chime, suspend, resume };
+    function state() { return ac ? ac.state : 'none'; }
+    return { unlock, update, chime, suspend, resume, state };
   })();
 
   // -------------------------------------------------------------- input
@@ -1549,15 +1554,15 @@
   function start() {
     if (started) return;
     started = true; tl = 0; prevTl = 0;
-    Audio.chime('start');
+    Sound.chime('start');
   }
   function restart() {
     tl = 0; prevTl = 0;
-    Audio.chime('start');
+    Sound.chime('start');
   }
   function onDown(e) {
     e.preventDefault();
-    Audio.unlock();
+    Sound.unlock();
     ripples.push({ x: e.clientX, y: e.clientY, t0: clock });
     if (!started) { start(); consumed.add(e.pointerId); }
     else if (tl > T_END) { restart(); consumed.add(e.pointerId); }
@@ -1573,10 +1578,10 @@
   window.addEventListener('blur', () => { pointers.clear(); consumed.clear(); });
   document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
   document.addEventListener('gesturestart', (e) => e.preventDefault());
-  document.addEventListener('touchend', () => Audio.unlock(), { passive: true });
+  document.addEventListener('touchend', () => Sound.unlock(), { passive: true });
   document.addEventListener('contextmenu', (e) => e.preventDefault());
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) Audio.suspend(); else Audio.resume();
+    if (document.hidden) Sound.suspend(); else Sound.resume();
   });
 
   let resizeTimer = 0;
@@ -1587,7 +1592,7 @@
 
   // --------------------------------------------------------------- loop
   let lastNow = performance.now();
-  let perfAcc = 0, perfN = 0, renderMsAvg = 0;
+  let perfAcc = 0, perfN = 0, renderMsAvg = 0, qualDrops = 0;
   function frame(now) {
     requestAnimationFrame(frame);
     const rawDt = (now - lastNow) / 1000;
@@ -1605,8 +1610,8 @@
     compute(tl);
 
     // events
-    if (prevTl < tC2 && tl >= tC2) Audio.chime('c2');
-    if (prevTl < tC3 && tl >= tC3) Audio.chime('c3');
+    if (prevTl < tC2 && tl >= tC2) Sound.chime('c2');
+    if (prevTl < tC3 && tl >= tC3) Sound.chime('c3');
     prevTl = tl;
 
     // glasses
@@ -1623,17 +1628,18 @@
     // audio
     const birdsActive = (1 - smooth(tC2 - 14, tC2 - 6, tl) * (1 - smooth(tC3 + 4, tC3 + 12, tl))) * 0.8;
     const crickets = smooth(tC2 - 1, tC2 + 3, tl) * (1 - smooth(tC3 - 1, tC3 + 4, tl));
-    Audio.update(st, birdsActive, crickets, st.T);
+    Sound.update(st, birdsActive, crickets, st.T);
 
     const ms = performance.now() - t0;
     renderMsAvg = renderMsAvg * 0.95 + ms * 0.05;
     // adaptive quality: if frames are consistently slow, lower the resolution
     framesSinceLayout++;
-    if (framesSinceLayout > 40 && rawDt < 0.25) {
+    const calm = !started || tl < tC2 - 8 || tl > tC3 + 8;
+    if (framesSinceLayout > 40 && rawDt < 0.25 && calm && glassesAmt < 0.01) {
       perfAcc += rawDt; perfN++;
       if (perfN >= 120) {
         const avg = perfAcc / perfN;
-        if (avg > 1 / 40 && qual > 0.6) { qual *= 0.82; layout(); }
+        if (avg > 1 / 40 && qual > 0.6) { qual *= 0.82; layout(); qualDrops++; }
         perfAcc = 0; perfN = 0;
       }
     }
@@ -1715,7 +1721,7 @@
 
   // test hooks for headless checks
   window.__ecl = {
-    info: () => ({ tl, tC1, tC2, tC3, tC4, T_END, S, W, H, Rs, qual, renderMs: renderMsAvg, started, glassesAmt }),
+    info: () => ({ tl, tC1, tC2, tC3, tC4, T_END, S, W, H, Rs, qual, qualDrops, renderMs: renderMsAvg, started, glassesAmt, audio: Sound.state() }),
     setTime: (t) => { started = true; tl = t; prevTl = t; },
     press: (on) => { if (on) pointers.add(-1); else pointers.delete(-1); },
     // synchronous benchmark: render n frames and force rasterization each time
