@@ -215,7 +215,7 @@
   let qual = 1;
   let spr = {};            // sprites
   let land = { day: null, night: null };
-  let tree = {}, people = [], birds = [], houseWins = [], dapples = [], stars = [], planets = [];
+  let tree = {}, people = [], birds = [], houseWins = [], dapples = [], stars = [], planets = [], clouds = [];
   let horizonGrad = null;
   let framesSinceLayout = 0;
 
@@ -332,6 +332,17 @@
       { x: clamp(sunX - m * 0.36, 20, W - 20), y: clamp(sunY - m * 0.13, 20, horizonY - 20), r: 1.7, early: 0 }, // Jupiter
     ];
 
+    // a few low clouds near the horizon (day / dusk / totality versions)
+    clouds = [];
+    for (const [u, v, w, seed] of [[0.2, 0.075, 0.15, 11], [0.58, 0.06, 0.11, 12], [0.9, 0.085, 0.13, 13]]) {
+      const cw = m * w;
+      const c = { x: W * u, y: horizonY - m * v, w: cw };
+      c.day = buildCloud(cw, seed, [255, 255, 255], [206, 216, 232]);
+      c.dusk = buildCloud(cw, seed, [126, 138, 164], [92, 102, 126]);
+      c.night = buildCloud(cw, seed, [36, 36, 64], [206, 118, 92]);
+      clouds.push(c);
+    }
+
     // cached gradients
     const top = horizonY - m * 0.34;
     horizonGrad = bgCtx.createLinearGradient(0, top, 0, horizonY);
@@ -372,6 +383,46 @@
       }
     }
     return c;
+  }
+
+  function buildCloud(cw, seed, top, bottom) {
+    const rnd = mulberry32(seed);
+    const wd = Math.ceil(cw * 1.2 * S), ht = Math.ceil(cw * 0.5 * S);
+    const c = mk(wd, ht), g = c.getContext('2d');
+    g.setTransform(S, 0, 0, S, 0, 0);
+    const cx = cw * 0.6, base = cw * 0.46;
+    const gr = g.createLinearGradient(0, base - cw * 0.3, 0, base);
+    gr.addColorStop(0, rgba(top)); gr.addColorStop(0.55, rgba(mixC(top, bottom, 0.45))); gr.addColorStop(1, rgba(bottom));
+    g.save();
+    g.beginPath(); g.rect(0, 0, cw * 1.2, base); g.clip();
+    const puffs = [];
+    for (let i = 0; i < 13; i++) {
+      const q = i / 12 - 0.5;
+      const r = cw * (0.07 + 0.09 * (1 - Math.abs(q) * 1.6) * (0.7 + 0.6 * rnd()));
+      puffs.push([cx + q * cw * 0.9, base - r * (0.55 + 0.5 * rnd()), Math.max(r, cw * 0.04)]);
+    }
+    g.globalAlpha = 0.35;
+    g.fillStyle = gr;
+    for (const [x, y, r] of puffs) { g.beginPath(); g.arc(x, y, r * 1.12, 0, TAU); g.fill(); }
+    g.globalAlpha = 1;
+    for (const [x, y, r] of puffs) { g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); }
+    g.restore();
+    return c;
+  }
+  function drawClouds(s) {
+    const a = Math.pow(clamp((s.Lp - LP_MIN) / (1 - LP_MIN), 0, 1), 0.8);
+    for (const c of clouds) {
+      const x = c.x - c.w * 0.6, y = c.y - c.w * 0.46;
+      const w = c.day.width / S, h = c.day.height / S;
+      if (s.T < 0.999) {
+        ctx.globalAlpha = 0.9 * (a < 0.999 ? 1 : 0);
+        if (a < 0.999) ctx.drawImage(c.dusk, x, y, w, h);
+        ctx.globalAlpha = 0.9 * a;
+        if (a > 0.001) ctx.drawImage(c.day, x, y, w, h);
+      }
+      if (s.T > 0.001) { ctx.globalAlpha = 0.9 * s.T; ctx.drawImage(c.night, x, y, w, h); }
+    }
+    ctx.globalAlpha = 1;
   }
 
   function buildFlare() {
@@ -599,7 +650,7 @@
 
   function buildSprites() {
     spr = {};
-    spr.sunWhite = buildSunSprite([[0, [255, 255, 255]], [0.85, [255, 255, 253]], [1, [255, 252, 242]]], false);
+    spr.sunWhite = buildSunSprite([[0, [255, 255, 255]], [1, [255, 255, 255]]], false);
     spr.sunFilter = buildSunSprite([[0, [255, 178, 72]], [0.55, [250, 150, 50]], [0.85, [236, 118, 30]], [1, [196, 78, 16]]], true);
     spr.visSun = mk(spr.sunWhite.width, spr.sunWhite.height);
     spr.visFilter = mk(spr.sunWhite.width, spr.sunWhite.height);
@@ -954,10 +1005,11 @@
     const R = Rs;
     // glare (behind the moon so the bite stays visible)
     if (s.glare > 0.003) {
-      ctx.globalCompositeOperation = 'lighter';
+      // white haze laid over the sky (source-over keeps it white instead of cyan)
+      ctx.globalCompositeOperation = 'source-over';
       const gx = sunX + s.lcx * R, gy = sunY + s.lcy * R;
-      radialFill(gx, gy, R * (3 + 3 * s.glare), '255,255,246', GLARE_WIDE, 0.8 * s.glare);
-      radialFill(gx, gy, R * (1.5 + 1.0 * s.glare), '255,255,250', GLARE_CORE, Math.min(1, 1.1 * Math.pow(s.glare, 0.6)));
+      radialFill(gx, gy, R * (3 + 3 * s.glare), '255,255,250', GLARE_WIDE, 0.85 * s.glare);
+      radialFill(gx, gy, R * (1.6 + 1.5 * s.glare), '255,255,250', GLARE_CORE, Math.min(1, 1.1 * Math.pow(s.glare, 0.6)));
       // glare rays (thin triangles: small area, cheap)
       const rad = R * 6 * (0.45 + 0.55 * s.glare);
       const gr = ctx.createRadialGradient(gx, gy, 0, gx, gy, rad);
@@ -1533,6 +1585,8 @@
       if (kind === 'c2') { bell(now, 880, 0.06); bell(now + 0.35, 1318.5, 0.04); bell(now + 0.7, 1760, 0.03); }
       else if (kind === 'c3') { bell(now, 1318.5, 0.035); }
       else if (kind === 'start') { bell(now, 1046.5, 0.025); }
+      else if (kind === 'twinkle') { bell(now, [1046.5, 1174.7, 1318.5, 1568, 1760][(Math.random() * 5) | 0], 0.022); }
+      else if (kind === 'glasses') { tone(now, 520, 340, 0.07, 0.03, 'triangle', 0); }
     }
     function suspend() { if (ac && ac.state === 'running') ac.suspend(); }
     function resume() { if (ac && ac.state !== 'running') ac.resume(); }
@@ -1566,6 +1620,8 @@
     ripples.push({ x: e.clientX, y: e.clientY, t0: clock });
     if (!started) { start(); consumed.add(e.pointerId); }
     else if (tl > T_END) { restart(); consumed.add(e.pointerId); }
+    else if (st.T > 0.5) Sound.chime('twinkle');
+    else Sound.chime('glasses');
     pointers.add(e.pointerId);
   }
   function onUp(e) {
@@ -1646,13 +1702,16 @@
   }
 
   // signature of the slowly-changing state; the background is re-rendered only when it changes
+  const sigV = new Float32Array(16);
+  const sigTol = new Float32Array([0.006, 0.004, 0.008, 0, 0, 0.004, 0.008, 0.004, 0, 0, 0.006, 0.006, 0.006, 1, 0.02, 0.008]);
   function bgChanged(s) {
     const pos = 1.5 / Rs;
+    sigTol[3] = sigTol[4] = sigTol[8] = sigTol[9] = pos;
     const gOn = s.glare > 0.003, dOn = s.diamond > 0.005;
-    const v = [s.Lp, s.T, s.glare, gOn ? s.lcx : 0, gOn ? s.lcy : 0, s.corona, s.prom, s.diamond, dOn ? s.fx : 0, dOn ? s.fy : 0,
-      s.umbraIn, s.umbraOut, s.horizon, 0, s.venus, s.stars];
-    const tol = [0.006, 0.004, 0.008, pos, pos, 0.004, 0.008, 0.004, pos, pos,
-      0.006, 0.006, 0.006, 1, 0.02, 0.008];
+    const v = sigV, tol = sigTol;
+    v[0] = s.Lp; v[1] = s.T; v[2] = s.glare; v[3] = gOn ? s.lcx : 0; v[4] = gOn ? s.lcy : 0;
+    v[5] = s.corona; v[6] = s.prom; v[7] = s.diamond; v[8] = dOn ? s.fx : 0; v[9] = dOn ? s.fy : 0;
+    v[10] = s.umbraIn; v[11] = s.umbraOut; v[12] = s.horizon; v[13] = 0; v[14] = s.venus; v[15] = s.stars;
     let changed = bgDirty;
     for (let i = 0; i < v.length && !changed; i++) {
       if (Math.abs(v[i] - bgSig[i]) > tol[i]) { changed = true; sigHits[i]++; }
@@ -1670,6 +1729,7 @@
     if (!SKIP.umbra) drawUmbra(s);
     if (!SKIP.stars) drawStars(s);
     if (!SKIP.horizon) drawHorizonGlow(s);
+    if (!SKIP.clouds) drawClouds(s);
     if (!SKIP.sun) drawSunBack(s);
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
