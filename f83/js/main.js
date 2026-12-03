@@ -142,8 +142,8 @@
     A2: () => ({ tx: 0.22, ty: 0.98, tz: 0.6, az: 0.44, el: 0.22, d: 2.75, fs: 1 }),
     D: () => ({ tx: 2.2, ty: 0.85, tz: 0.6, az: 1.0, el: 0.32, d: 4.5, fs: 1 }),
     D1: () => ({ tx: 0.05, ty: 0.62, tz: 0.45, az: 0.12, el: 0.42, d: 2.3, fs: 1 }),
-    Load: () => ({ tx: -2.2, ty: 1.0, tz: 0.6, az: -0.34, el: 0.36, d: 5.4, fs: 1 }),
-    P: () => ({ tx: 0.5, ty: 0.92, tz: 0.45, az: -0.36, el: 0.27, d: 2.85, fs: 1 }),
+    Load: () => ({ tx: -2.45, ty: 1.1, tz: 0.6, az: 0.08, el: 0.3, d: 5.0, fs: 1 }),
+    P: () => ({ tx: 0.42, ty: 0.9, tz: 0.5, az: -0.3, el: 0.36, d: 2.9, fs: 1 }),
     Fix: () => ({ tx: 0.7, ty: 0.95, tz: 0.5, az: -0.5, el: 0.30, d: 3.2, fs: 1 })
   };
   function camGo(name, dur) {
@@ -452,7 +452,7 @@
   }
   function smokeWisp(big) {
     if (S.fx.length > 160) return;
-    S.fx.push({ k: 'smoke', x: -0.7 + Math.random() * 0.45, y: 2.1, z: LZ + 0.1 + Math.random() * 0.35, vx: 0.05 + Math.random() * 0.1, vy: 0.18 + Math.random() * 0.2, vz: -0.05 - Math.random() * 0.1, r: big ? 0.12 : 0.07, life: 0, max: big ? 3.2 : 2.2, a: big ? 0.5 : 0.3 });
+    S.fx.push({ k: 'smoke', x: -0.5 + Math.random() * 0.5, y: 1.62 + Math.random() * 0.15, z: LZ + 0.05 + Math.random() * 0.2, vx: 0.06 + Math.random() * 0.12, vy: 0.14 + Math.random() * 0.16, vz: -0.12 - Math.random() * 0.12, r: big ? 0.13 : 0.08, life: 0, max: big ? 3.4 : 2.4, a: big ? 0.62 : 0.4 });
   }
   function sparkle(x, y, z, n, col, spread) {
     for (let i = 0; i < n && S.fx.length < 220; i++) {
@@ -472,7 +472,7 @@
     const c = S.ctl;
     if (c.thick === k) { snd.click(0.5); return; }
     c.thick = k; snd.lever(k);
-    if (S.phase === 'peel' && S.att && !S.halt) { S.R.thickCh++; S.sheet.cur.mark = 1; S.sheet.cur.markUntil = S.cutLen + 0.01; }
+    if (S.phase === 'peel' && S.att && !S.halt) { S.R.thickCh++; S.sheet.cur.mark = 1; S.sheet.cur.markUntil = S.cutLen + 0.022; }
   }
   function flipDir() {
     S.ctl.dir = -S.ctl.dir;
@@ -1033,7 +1033,7 @@
       const nx = Math.cos(a), ny = Math.sin(a);
       const x = cx + nx * (rs + 0.002), y = cy + ny * (rs + 0.002), z = kn.z + rs * kn.slope;
       if (nx * (cam.px - x) + ny * (cam.py - y) <= 0.05) continue;
-      const br = F.knotBR(kn, rs) * 1.2;
+      const br = F.knotBR(kn, rs) * 1.7; // drawn a little larger than life so small hands can find it
       const tx = -ny, ty = nx;
       const ring = (k, col) => {
         for (let i = 0; i < 14; i++) {
@@ -1054,7 +1054,11 @@
         ring(0.25, F.shade([kc[0] * dk * 0.6, kc[1] * dk * 0.55, kc[2] * dk * 0.5], lk, 0, F.HAZE));
       }
       const d = cam.proj(x, y, z, P);
-      if (d > cam.near) S.knotScr.push({ kn, x: P[0], y: P[1], r: Math.max((cam.f * br * 2.4) / d, 36 * scale), d, wx: x, wy: y, wz: z, nx, ny });
+      if (d > cam.near) {
+        const e = { kn, x: P[0], y: P[1], r: Math.max((cam.f * br * 2.4) / d, 60 * scale), d, wx: x, wy: y, wz: z, nx, ny, t: S.t };
+        S.knotScr.push(e);
+        kn.scr = e; // remembered for a moment: a knot that just rolled past can still be poked
+      }
     }
   }
   function pokeKnot(ks) {
@@ -1560,7 +1564,7 @@
 
   function drawControlPanel() {
     const C = F.COL;
-    const X = -2.05, Z = -1.3;
+    const X = -1.35, Z = LZ + 1.0;
     F.box(ctx, cam, X - 0.05, X + 0.05, 0, 1.0, Z - 0.05, Z + 0.05, [60, 62, 64]);
     F.prism(ctx, cam, [[X - 0.2, 1.0], [X + 0.2, 1.0], [X + 0.2, 1.32], [X - 0.2, 1.32]], Z - 0.1, Z + 0.1, [176, 146, 52]);
     const on = S.phase !== 'idle' && S.phase !== 'rest';
@@ -1685,6 +1689,7 @@
     F.Scene.drawConveyorRailFar(ctx, cam);
     F.Scene.drawConveyor(ctx, cam, S.beltPos, W);
     F.Scene.drawBin(ctx, cam);
+    drawControlPanel();
     drawMachineBack();
     const c = S.core;
     const showLog = c.st < 5;
@@ -1715,13 +1720,12 @@
       const rr = Math.min(S.log.maxR, Math.max(S.rB, 0.05));
       if (d0 > cam.near && d1 > cam.near) S.hit.log = [P2[0], P2[1], P3[0], P3[1], (cam.f * rr) / Math.min(d0, d1)];
     }
-    const dm = cam.proj(-0.45, 1.95, LZ + 0.27, P2);
+    const dm = cam.proj(-0.2, 1.8, LZ * 0.8, P2);
     S.hit.motor = dm > cam.near ? [P2[0], P2[1], Math.max(60 * scale, (cam.f * 0.3) / dm)] : null;
     if (showLog && cam.pz < 0) drawFace(S.log, S.face, lx, ly, lth, S.Rcur, 0);
     drawMachineFront();
     F.Scene.drawConveyorRails(ctx, cam);
     drawDeck();
-    drawControlPanel();
     drawSteam(steamSprite);
     drawFx();
     F.Scene.drawLights(ctx, cam, W, H, light);
@@ -1759,9 +1763,12 @@
       ringCue((h[0] + h[2]) / 2, (h[1] + h[3]) / 2, 46 * scale, 0.8);
     }
     if (S.phase === 'rest' && S.cue) for (const d of S.hit.deck) ringCue(d.x, d.y, d.r * 1.02, 0.75);
-    // knots twinkle now and then: "something to poke here"
+    // knots glow softly and twinkle now and then: "something to poke here"
     for (const k of S.knotScr) {
       if (k.kn.popR > 0) continue;
+      ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.28;
+      ctx.drawImage(F.Scene.glow, k.x - k.r * 0.9, k.y - k.r * 0.9, k.r * 1.8, k.r * 1.8);
+      ctx.restore();
       const tw = Math.sin(S.t * 2.4 + k.kn.a * 5);
       if (tw < 0.55) continue;
       const a = (tw - 0.55) / 0.45;
@@ -1830,7 +1837,12 @@
       snd.whoosh(); return;
     }
     let best = null, bd = 1e9;
-    for (const k of S.knotScr) { const d = Math.hypot(x - k.x, y - k.y); if (d < k.r && d < bd) { bd = d; best = k; } }
+    if (ph === 'peel' || ph === 'round') for (const kn of S.log.knots) {
+      const k = kn.scr;
+      if (!k || S.t - k.t > 0.5) continue;
+      const d = Math.hypot(x - k.x, y - k.y);
+      if (d < k.r && d < bd) { bd = d; best = k; }
+    }
     if (best) { pokeKnot(best); return; }
     if (S.bunch && hit.bunch && Math.hypot(x - hit.bunch[0], y - hit.bunch[1]) < hit.bunch[2] * 1.3) { rethread(); return; }
     if (hit.knife && segDist(x, y, hit.knife) < 42 * scale && ph !== 'idle') {

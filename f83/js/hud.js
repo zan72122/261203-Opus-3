@@ -41,7 +41,7 @@
     H.ctl = {
       lever: { x: W * 0.07, y0: y0 + h * 0.16, y1: y0 + h * 0.86, w: Math.min(W * 0.1, h * 0.8) },
       turtle: { x: W * 0.185, y: cy, r: rb },
-      gauge: { x: W * 0.3, y: y0 + h * 0.86, r: Math.min(h * 0.62, W * 0.07) },
+      gauge: { x: W * 0.3, y: y0 + h * 0.78, r: Math.min(h * 0.56, W * 0.068) },
       rabbit: { x: W * 0.415, y: cy, r: rb },
       dir: { x: W * 0.53, y: cy, r: rb * 1.05 },
       go: { x: W * 0.645, y: cy, r: rb * 1.08 },

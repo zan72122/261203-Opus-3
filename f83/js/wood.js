@@ -132,7 +132,7 @@
       L.knots.push({
         z: 0.18 + ((i + rand() * 0.8) / nk) * (L.LZ - 0.5),
         a: rand() * TAU,
-        rEnd: 0.13 + rand() * 0.17,
+        rEnd: i === 0 ? 0.305 + rand() * 0.01 : 0.25 + rand() * 0.06,
         slope: 0.1 + rand() * 0.18,
         size: 0.85 + rand() * 0.5,
         dead: rand() < 0.45,
@@ -156,7 +156,7 @@
   };
 
   // knot cross-section radius at radius r from the pith
-  F.knotBR = (kn, r) => (0.005 + r * 0.07) * kn.size;
+  F.knotBR = (kn, r) => (0.012 + r * 0.07) * kn.size;
 
   // radius of original outline at local angle (interpolated)
   F.logR = function (L, a) {
@@ -377,7 +377,7 @@
     const special = L.kind !== 'wood';
     const alphaBase = L.kind === 'daikon' ? 226 : 255;
     // thickness tint: thin = paler, thick = deeper
-    const tk = th === 0 ? 0.16 : 0, dk = th === 2 ? 0.9 : 1;
+    const tk = th === 0 ? 0.34 : 0, dk = th === 2 ? 0.8 : 1;
     const mark = m < cur.markUntil ? cur.mark : 0;
     let knotHit = 0;
     let sr = 0, sg = 0, sb2 = 0, sn = 0;
@@ -481,8 +481,9 @@
       if (a === 0) { d[o] = 0; d[o + 1] = 0; d[o + 2] = 0; d[o + 3] = 0; continue; }
       // fibre streaks run across the ribbon (along the log axis)
       const fs = 0.965 + 0.05 * F.vnoise(m * 110, z * 3.2, L.seedN + 3) + 0.02 * F.vnoise(m * 420, z * 9, L.seedN + 4);
-      R *= fs * dk; G *= fs * dk; B *= fs * dk * (th === 2 ? 0.94 : 1);
-      if (tk > 0) { R += (252 - R) * tk; G += (246 - G) * tk; B += (230 - B) * tk; }
+      R *= fs * dk; G *= fs * dk * (th === 2 ? 0.95 : 1); B *= fs * dk * (th === 2 ? 0.86 : 1);
+      if (th === 2 && !special) { R = Math.min(255, R * 1.06); }
+      if (tk > 0) { R += (255 - R) * tk; G += (250 - G) * tk; B += (236 - B) * tk; }
       let al = alphaBase;
       if (ro > 0.02) {
         // rough, torn-up surface: fuzz, raised fibres, small lathe checks
@@ -495,7 +496,7 @@
         R = (R + (g - R) * 0.25 * ro) * k * (1 - 0.08 * ro); G = (G + (g - G) * 0.25 * ro) * k * (1 - 0.08 * ro); B = (B + (g - B) * 0.25 * ro) * k * (1 - 0.1 * ro);
       }
       if (mark) {
-        const mk = mark === 2 ? 0.66 : 0.78;
+        const mk = mark === 2 ? 0.62 : 0.6;
         R *= mk; G *= mk; B *= mk * 0.96;
       }
       d[o] = R; d[o + 1] = G; d[o + 2] = B; d[o + 3] = al;
