@@ -200,7 +200,16 @@
   }
   const PH = {};
   PH.pick = {
-    enter() { S.sheetMode = 'none'; S.frameZ = G.frameUp; },
+    enter() {
+      S.sheetMode = 'none';
+      S.frameZ = G.frameUp;
+      // slow device: render the sheet at a lower resolution from the next round on
+      if (!QS.get('rs') && perf.n > 20 && perf.sheetMs > 14 && RS > 0.7) {
+        RS = 0.75;
+        W = R.buildWork(camM, RS, F.MOLDS, G.frameUp + 0.06);
+        lastSheetKey = '';
+      }
+    },
     tap(x, y) { pickSheet(stackHit(x, y)); },
     auto() { pickSheet(-1); },
     hint() {
@@ -573,13 +582,18 @@
   let lastSheetKey = '';
   function renderSheetIfNeeded() {
     if (S.sheetMode === 'none' || !lut) return false;
-    let mode = S.sheetMode;
-    let key = mode;
-    if (mode === 'flat') { sheet.frameZ = S.frameZ; sheet.reset(S.frameZ); sheet.fill(W, 'flat'); key += S.frameZ.toFixed(3); }
-    else if (mode === 'sim') { sheet.fill(W, 'sim'); key += S.time; }
-    else if (mode === 'vac') { sheet.fill(W, 'vac', S.vacP); key += S.vacP.toFixed(4); }
-    else if (mode === 'formed' || mode === 'cut') { sheet.fill(W, 'formed', S.frameZ); key += S.frameZ.toFixed(4) + S.sheetAlpha.toFixed(3) + S.heat.toFixed(2); }
+    const mode = S.sheetMode;
+    // the image only changes when the surface, the light from the heater or the fade changes
+    let key = mode + S.lidA.toFixed(3) + S.heat.toFixed(2);
+    if (mode === 'flat') key += S.frameZ.toFixed(3);
+    else if (mode === 'sim') key += sheet.vmax > 0.003 ? S.time : 'rest' + S.frameZ.toFixed(4) + sheet.load.toFixed(1);
+    else if (mode === 'vac') key += S.vacP.toFixed(4);
+    else key += S.frameZ.toFixed(4) + S.sheetAlpha.toFixed(3);
     if (key === lastSheetKey && !S.dirty) return true;
+    if (mode === 'flat') { sheet.frameZ = S.frameZ; sheet.reset(S.frameZ); sheet.fill(W, 'flat'); }
+    else if (mode === 'sim') sheet.fill(W, 'sim');
+    else if (mode === 'vac') sheet.fill(W, 'vac', S.vacP);
+    else sheet.fill(W, 'formed', S.frameZ);
     lastSheetKey = key;
     R.setHeater(1 - S.lidA, S.heat, G.hingeZ + G.lidT0);
     const t0 = performance.now();
@@ -728,7 +742,9 @@
         const lift = U.easeOut(u) * camM.s * 0.35;
         const flip = Math.cos(u * Math.PI); // 1 -> -1
         const spr = flip > 0 ? c.spr.bump : c.spr.cup;
-        R.drawSprite(ctx, spr, start[0], start[1] - lift, k0 * Math.max(0.02, Math.abs(flip)), k0);
+        // turn over about the horizontal axis; edge-on it still shows the wall height
+        const ky = Math.max(0.3, Math.abs(flip));
+        R.drawSprite(ctx, spr, start[0], start[1] - lift, k0 * (1 + 0.06 * (1 - Math.abs(flip))), k0 * ky);
       } else {
         const u = U.clamp((T - 0.55) / 1.0, 0, 1);
         const e = U.easeInOut(u);

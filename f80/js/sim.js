@@ -16,6 +16,7 @@
     this.frameZ = 0.6;
     this.frameV = 0;
     this.load = 0; // gravity-like load (heat softened)
+    this.vmax = 1;
     this.c2 = 34; // tension / density
     this.damp = 6.5;
     this.reset(0.6);
@@ -49,6 +50,7 @@
     const ix2 = 1 / (HX * HX), iy2 = 1 / (HY * HY);
     const c2 = this.c2, damp = this.damp, load = this.load;
     const fz = this.frameZ;
+    let vm = 0;
     for (let s = 0; s < n; s++) {
       for (let b = 1; b < NY - 1; b++) {
         let k = b * NX + 1;
@@ -61,7 +63,9 @@
       for (let b = 1; b < NY - 1; b++) {
         let k = b * NX + 1;
         for (let a = 1; a < NX - 1; a++, k++) {
-          let zk = z[k] + v[k] * h;
+          const vk = v[k];
+          if (vk > vm) vm = vk; else if (-vk > vm) vm = -vk;
+          let zk = z[k] + vk * h;
           if (zk < ob[k]) {
             zk = ob[k];
             if (v[k] < 0) v[k] = 0;
@@ -77,6 +81,7 @@
         z[b * NX] = fz; z[b * NX + NX - 1] = fz;
       }
     }
+    this.vmax = vm; // fastest point this step (world units / s)
   };
   // centre sag (for shadows etc.)
   Sheet.prototype.centerZ = function () {
