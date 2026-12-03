@@ -38,6 +38,7 @@
     const l = Math.hypot(v[0], v[1], v[2]);
     return [v[0] / l, v[1] / l, v[2] / l];
   }
+  const rt = () => performance.now() / 1000; // 実時間（指のリズムは早送りに関係なく測る）
   const lerp3 = (a, b, t) => [U.lerp(a[0], b[0], t), U.lerp(a[1], b[1], t), U.lerp(a[2], b[2], t)];
 
   // ------------------------------------------------------------------ 状態
@@ -505,10 +506,10 @@
     if (!auto && (st === 'dry' || st === 'open' || st === 'sunrise')) {
       if (str < 0.6) S.q.gentle++;
       else if (str >= 0.9) S.q.harsh++;
-      if (S.t - S.lastUserGust < 0.5) S.q.harsh += 0.5;
-      if (st === 'open' && (str >= 0.9 || S.t - S.lastUserGust < 0.5)) S.rushT = S.t;
+      if (rt() - S.lastUserGust < 0.5) S.q.harsh += 0.5;
+      if (st === 'open' && (str >= 0.9 || rt() - S.lastUserGust < 0.5)) S.rushT = S.t;
     }
-    if (!auto) S.lastUserGust = S.t;
+    if (!auto) S.lastUserGust = rt();
   }
 
   function windEnv(tau) {
@@ -720,11 +721,12 @@
   function updateCone(dt) {
     const mk = moveK();
     const st = S.phase;
-    const target = OPEN_MAX * (1 - U.smooth(0.04, 0.55, S.water));
+    // 少しの水なら半分まで、たっぷりなら全部とじる（2だんかい）
+    const target = OPEN_MAX * (0.5 * (1 - U.smooth(0.03, 0.14, S.water)) + 0.5 * (1 - U.smooth(0.42, 0.8, S.water)));
     if (!S.frozen) {
       if (S.logged) S.openT = Math.max(0, S.openT - dt * 1.8 * mk);
       else if (S.water <= 0.02 && S.sky === 'sun') S.openT = Math.min(OPEN_MAX, S.openT + dt * (1 + 0.5 * Math.min(1, S.windAbs)) * mk);
-      else if (S.openT > target) S.openT = Math.max(target, S.openT - dt * 1.8 * mk);
+      else if (S.openT > target) S.openT = Math.max(target, S.openT - dt * 2.4 * mk);
     }
     const rushed = S.temp > 0.6 || S.t - S.rushT < 0.8;
     const rushP = S.temp > 0.6 ? 0.45 : 0.25;
@@ -798,9 +800,9 @@
       let op = 0, cl = 0;
       for (let i = 0; i < N; i++) {
         if (S.open[i] > 0.6) op++;
-        else if (S.open[i] < 0.15) cl++;
+        else if (S.open[i] < 0.3) cl++;
       }
-      if (op > N * 0.2 && cl > N * 0.2 && Math.abs(S.openT - target) < 0.25) {
+      if (op > N * 0.2 && cl > N * 0.15) {
         S.halfDone = true;
         const p = coneTopXY();
         unlock('half', p.x, p.y);
@@ -962,7 +964,9 @@
   const liftW = () => (plateLiftPx() + hopPx()) / cam.unit;
   function coneXf() {
     const u = cam.unit;
-    return { px: cam.baseX, py: cam.baseY, ang: S.wob + S.tipA, dy: -(plateLiftPx() + hopPx() + 0.21 * u * Math.abs(Math.sin(S.tipA))) };
+    const st = Math.abs(Math.sin(S.tipA));
+    const side = st > 0.001 ? (0.2 + 0.2 * openAvg()) * u * st : 0; // 横になったら、太さのぶん持ち上げる
+    return { px: cam.baseX, py: cam.baseY, ang: S.wob + S.tipA, dy: -(plateLiftPx() + hopPx() + side) };
   }
   // まっすぐ立った松ぼっくりの画面座標 → いまの画面座標
   function xfPt(x, y, X) {
@@ -1021,8 +1025,7 @@
             unlock('tip', cam.baseX + S.tipDir * cam.unit * 0.5, cam.baseY - cam.unit * 0.4);
           }
         }
-        S.tipV = -S.tipV * 0.28;
-        if (Math.abs(S.tipV) < 0.15) S.tipV = 0;
+        S.tipV = Math.abs(S.tipV) < 0.8 ? 0 : -S.tipV * 0.28;
       }
       // 放っておいても、そのうち起き上がる
       if (S.tipIdle > 40 && S.idle > 30) standUp();
@@ -1060,8 +1063,8 @@
       return;
     }
     // かわいて軽い：たくさん速くたたくと、ころん
-    S.coneTaps.push(S.t);
-    while (S.coneTaps.length && S.t - S.coneTaps[0] > 1.4) S.coneTaps.shift();
+    S.coneTaps.push(rt());
+    while (S.coneTaps.length && rt() - S.coneTaps[0] > 1.4) S.coneTaps.shift();
     if (S.coneTaps.length >= 5) {
       S.coneTaps.length = 0;
       tipOver(side);
@@ -1180,7 +1183,13 @@
   function hitCan(x, y) {
     if (!CAN || S.can < 0.95) return false;
     const p = canPoseXY();
-    return Math.hypot(x - p.bx, y - (p.by - CAN.h / DPR * 0.35)) < CAN.w / DPR * 0.6;
+    if (Math.hypot(x - p.bx, y - (p.by - CAN.h / DPR * 0.35)) < CAN.w / DPR * 0.6) return true;
+    // 注いでいる間は、もとの置き場所をさわっても「もっと」になる（正確にさわらなくてよい）
+    if (S.pour && S.pour.mode !== 'drag' && S.pour.mode !== 'back') {
+      const r = canRestXY();
+      return Math.hypot(x - r.x, y - (r.y - CAN.h / DPR * 0.35)) < CAN.w / DPR * 0.6;
+    }
+    return false;
   }
   function pressCan(x, y) {
     if (S.sky === 'over') startSunrise();
@@ -1241,6 +1250,7 @@
       if (S.canDragK <= 0) {
         S.pour = null;
         S.pourEndT = S.t;
+        checkDyeResult();
       }
       return;
     }
@@ -1289,7 +1299,8 @@
     const halfW = S.tipped ? 0.6 * u : (0.3 + 0.12 * openAvg()) * u;
     S.lastWetT = S.t;
     if (Math.abs(landX - cc[0]) < halfW && sp.sy < cc[1] + 0.3 * u) {
-      S.water += dt * POUR_RATE;
+      // ひっぱって注ぐときは細い流れなので、水は少なめ
+      S.water += dt * POUR_RATE * (narrow ? 0.55 : 1);
       if (S.temp > 0.5) {
         if (rnd() < dt * 30) spawnSteam(2);
         S.steamT += dt * 2;
@@ -1442,8 +1453,8 @@
 
   // ------------------------------------------------------------------ 雨（空をトントン）
   function skyTap(x, y) {
-    S.skyTaps.push(S.t);
-    while (S.skyTaps.length && S.t - S.skyTaps[0] > 2.5) S.skyTaps.shift();
+    S.skyTaps.push(rt());
+    while (S.skyTaps.length && rt() - S.skyTaps[0] > 2.5) S.skyTaps.shift();
     if (S.rain > 0) {
       S.rain = Math.min(30, S.rain + 1.6);
       return true;
@@ -1621,12 +1632,19 @@
             s.x = Math.cos(ang) * minR;
             s.z = Math.sin(ang) * minR;
           }
-          // じょうろが置かれる場所には落とさない（種がかくれてしまうので）
-          for (let k = 0; k < 6 && inCanZone(s.x, s.z); k++) {
-            const ang = Math.atan2(s.z, s.x) + (s.z > 0 ? 0.45 : -0.45);
-            const rr = Math.max(0.55, Math.hypot(s.x, s.z) * 0.85);
-            s.x = Math.cos(ang) * rr;
-            s.z = Math.sin(ang) * rr;
+          // じょうろ・板・鉢・びんの上には落とさない（種がかくれたり、さわりにくくなるので）
+          if (inPropZone(s.x, s.z)) {
+            const a0 = Math.atan2(s.z, s.x);
+            for (let k = 0; k < 12; k++) {
+              const ang = a0 + (k & 1 ? 1 : -1) * (0.35 + k * 0.22);
+              const rr = 0.55 + rnd() * 0.45;
+              const nx = Math.cos(ang) * rr, nz = Math.sin(ang) * rr;
+              if (!inPropZone(nx, nz)) {
+                s.x = nx;
+                s.z = nz;
+                break;
+              }
+            }
           }
           s.state = 'ground';
           s.rot = Math.atan2(s.vz, s.vx) + (rnd() - 0.5) * 1.2;
@@ -1644,22 +1662,16 @@
         s.y = U.lerp(s.y0, PR.potW.y, e) + Math.sin(k * Math.PI) * 0.55;
         s.spin += dt * 12;
         if (k >= 1) {
+          // 鉢がいっぱいでも、しまうことはできる（芽になる数はふえない）
           if (!s.full) {
             Book.pot.planted++;
             Book.dirty = true;
-            A.plant();
-            puff(PR.pot.x, PR.pot.y, 4);
-            if (s.burst) S.burstPlanted = (S.burstPlanted || 0) + 1;
-            P.seeds.splice(i, 1);
-            continue;
           }
-          // 鉢がいっぱい：ぽんっとはねて外へ
-          s.state = 'fly';
-          s.vx = (rnd() - 0.5) * 0.6;
-          s.vz = 0.3;
-          s.vy = 0.6;
-          s.spinV = 8;
-          s.age = 0.3;
+          A.plant();
+          puff(PR.pot.x, PR.pot.y, 4);
+          if (s.burst) S.burstPlanted = (S.burstPlanted || 0) + 1;
+          P.seeds.splice(i, 1);
+          continue;
         }
       } else {
         // 地面：強い風で少しすべる
@@ -1982,9 +1994,29 @@
       g.beginPath();
       g.arc(0, -rx * 0.35, rx * 0.7, 0, Math.PI * 2);
       g.fill();
-      // あふれた水が手前へ流れる
+      // あふれた水たまり：でこぼこの形で、ふちが光る
       if (fl > 0.05) {
-        g.strokeStyle = `rgba(225,235,245,${0.22 * fl})`;
+        const R = rx * (0.5 + 0.42 * fl);
+        g.beginPath();
+        for (let a = 0; a <= 28; a++) {
+          const th = (a / 28) * Math.PI * 2;
+          const r = R * (1 + 0.1 * Math.sin(3 * th + 1.3) + 0.07 * Math.sin(5 * th + 0.4) + 0.025 * Math.sin(7 * th + S.t * 0.9));
+          const px = Math.cos(th) * r, py = Math.sin(th) * r + (Math.sin(th) > 0 ? R * 0.12 * Math.sin(th) : 0);
+          if (a === 0) g.moveTo(px, py);
+          else g.lineTo(px, py);
+        }
+        g.closePath();
+        g.fillStyle = `rgba(80,100,118,${0.26 * fl})`;
+        g.fill();
+        g.strokeStyle = `rgba(240,246,252,${0.5 * fl})`;
+        g.lineWidth = 2.2;
+        g.stroke();
+        // 空がうつって光る所
+        g.fillStyle = `rgba(235,242,250,${0.22 * fl})`;
+        g.beginPath();
+        g.ellipse(-R * 0.35, R * 0.45, R * 0.28, R * 0.08, -0.1, 0, Math.PI * 2);
+        g.fill();
+        g.strokeStyle = `rgba(225,235,245,${0.3 * fl})`;
         g.lineWidth = 2 * (rx / ry) ** 0.2;
         for (let k = 0; k < 3; k++) {
           const ph = (S.t * 0.5 + k / 3) % 1;
@@ -2508,11 +2540,38 @@
     }
   }
 
+  // 道具の置き場所（種を落とさない所）
+  function inPropZone(x, z) {
+    if (inCanZone(x, z)) return true;
+    const p = cam.project(x, 0, z);
+    const px = p[0], py = p[1], u = cam.unit;
+    for (const id of ['ice', 'warm']) {
+      const rest = id === 'ice' ? PR.ice : PR.warm;
+      const sp = id === 'ice' ? ICE : STONE;
+      if (!rest || !sp || S.plate[id] > 0.5) continue;
+      const rx = (sp.rx / DPR) * rest.k + 0.07 * u, ry = (sp.ry / DPR) * rest.k + 0.06 * u;
+      const dx = (px - rest.x) / rx, dy = (py - rest.y) / ry;
+      if (dx * dx + dy * dy < 1) return true;
+    }
+    if (PR.pot) {
+      const k = PR.pot.k;
+      if (Math.abs(px - PR.pot.x) < 0.2 * u * k && py > PR.pot.y - 0.16 * u * k && py < PR.pot.y + 0.3 * u * k) return true;
+    }
+    // 画面の下のはし（さわれない所）にも落とさない
+    if (py > H - 0.06 * u || px < 0.04 * u || px > W - 0.04 * u) return true;
+    if (PR.bots && PR.bots.length) {
+      const b0 = PR.bots[0], b2 = PR.bots[2];
+      if (px > b0.x - 0.1 * u && px < b2.x + 0.1 * u && py > b0.y - 0.3 * u * b0.k && py < b0.y + 0.08 * u) return true;
+    }
+    return false;
+  }
   function inCanZone(x, z) {
     if (!CAN) return false;
     const r = canRestXY();
     const p = cam.project(x, 0, z);
     const cw = CAN.w / DPR, ch = CAN.h / DPR;
+    // さわるとじょうろになる範囲（hitCan と同じ円）にも落とさない
+    if (Math.hypot(p[0] - r.x, p[1] - (r.y - ch * 0.35)) < cw * 0.6 + cam.unit * 0.06) return true;
     return p[0] > r.x - cw * 0.62 && p[0] < r.x + cw * 0.6 && p[1] > r.y - ch * 0.75 && p[1] < r.y + ch * 0.12;
   }
 
@@ -2793,6 +2852,12 @@
       pressCan(x, y);
       return 'can';
     }
+    // 地面の種は小さいので、まわりの道具より先にひろう
+    const sd = nearestGroundSeed(x, y, u * 0.1);
+    if (sd) {
+      seedToPot(sd);
+      return 'seed';
+    }
     for (let k = 0; k < 3; k++)
       if (hitBottle(k, x, y)) {
         tapBottle(k);
@@ -2804,9 +2869,9 @@
         placeOn(id);
         return 'plate';
       }
-    const sd = nearestGroundSeed(x, y, u * 0.12);
-    if (sd) {
-      seedToPot(sd);
+    const sd2 = nearestGroundSeed(x, y, u * 0.13);
+    if (sd2) {
+      seedToPot(sd2);
       return 'seed';
     }
     if (hitPot(x, y)) {
