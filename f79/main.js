@@ -318,7 +318,8 @@ const NX = Math.round((PX1 - PX0) / CELL) + 1, NZ = Math.round((PZ1 - PZ0) / CEL
 let hA = new Float32Array(NX * NZ), hB = new Float32Array(NX * NZ);
 const SGX = new Float32Array(NX * NZ), SGZ = new Float32Array(NX * NZ), LAP = new Float32Array(NX * NZ);
 let simActiveUntil = -1, simClean = true;
-const SIM_C2 = 0.03, SIM_DAMP = 0.9965;
+const SIM_C2 = 0.02, SIM_DAMP = 0.997;
+const RIPPLE_V = Math.sqrt(SIM_C2) * CELL * 60;   // wave-front speed (m/s)
 function simImpulse(x, z, amp, rad) {
   const ci = (x - PX0) * INV_CELL, cj = (z - PZ0) * INV_CELL, rr = Math.ceil(rad * 3 * INV_CELL);
   const i0 = Math.max(1, Math.floor(ci - rr)), i1 = Math.min(NX - 2, Math.ceil(ci + rr));
@@ -374,7 +375,7 @@ for (let i = 0; i < 4096; i++) {
 }
 const ABS_N = 4000;
 const TR = new Float32Array(ABS_N), TG = new Float32Array(ABS_N), TB = new Float32Array(ABS_N);
-for (let i = 0; i < ABS_N; i++) { const L = i / 100; TR[i] = Math.exp(-0.52 * L); TG[i] = Math.exp(-0.13 * L); TB[i] = Math.exp(-0.05 * L); }
+for (let i = 0; i < ABS_N; i++) { const L = i / 100; TR[i] = Math.exp(-0.62 * L); TG[i] = Math.exp(-0.165 * L); TB[i] = Math.exp(-0.058 * L); }
 
 // colours (linear)
 const FLOOR_C = [s2l(178), s2l(222), s2l(232)];
@@ -389,7 +390,7 @@ const STEEL_C = [s2l(200), s2l(206), s2l(210)];
 // =====================================================================================
 let scale = 3, minScale = 2, maxScale = 5.5;
 let wCv = mk(1, 1), wCtx = wCv.getContext('2d'), wImg = null, wU32 = null, bw = 1, bh = 1;
-let WN = 0, WIdx, WSx, WSz, WAx, WAz, WJxx, WJxz, WJzx, WJzz, WDx, WDy, WDz, WF0, WFx, WFz, WT, WSun, WAi, WAj, WAu, WAv, WGq, WGx, WGz, pixAng = 0.004;
+let WN = 0, WN0 = 0, interlace = false, field = 0, WIdx, WSx, WSz, WAx, WAz, WJxx, WJxz, WJzx, WJzz, WDx, WDy, WDz, WF0, WFx, WFz, WT, WSun, WAi, WAj, WAu, WAv, WGq, WGx, WGz, pixAng = 0.004;
 
 function refr(dx, dy, dz, nx, ny, nz, o) {
   const c1 = -(dx * nx + dy * ny + dz * nz);
@@ -417,7 +418,7 @@ function buildWater() {
   wCv = mk(bw, bh); wCtx = wCv.getContext('2d');
   wImg = wCtx.createImageData(bw, bh); wU32 = new Uint32Array(wImg.data.buffer);
   pixAng = scale / cam.f;
-  const list = [];
+  const list = [], listO = [];
   const d = [0, 0, 0], r = [0, 0, 0];
   const margin = 0.12;
   for (let j = 0; j < bh; j++) for (let i = 0; i < bw; i++) {
@@ -426,8 +427,10 @@ function buildWater() {
     const t = -cam.y / d[1];
     const sx = cam.x + t * d[0], sz = cam.z + t * d[2];
     if (sx < PX0 - margin || sx > PX1 + margin || sz < PZ0 - margin || sz > PZ1 + margin) continue;
-    list.push(i + j * bw, sx, sz, d[0], d[1], d[2], t);
+    (j & 1 ? listO : list).push(i + j * bw, sx, sz, d[0], d[1], d[2], t);
   }
+  WN0 = list.length / 7;
+  for (let i = 0; i < listO.length; i++) list.push(listO[i]);
   WN = list.length / 7;
   const F32 = () => new Float32Array(WN);
   WIdx = new Int32Array(WN); WSx = F32(); WSz = F32(); WAx = F32(); WAz = F32();
@@ -507,7 +510,7 @@ function shadeWater() {
   const ambF = 0.52 + 0.10 * sunI, ambW = 0.40 + 0.08 * sunI;
   const sunK = 1.45 * sunI;
   const scatK = 0.55 + 0.25 * sunI;
-  const SCR = 0.010, SCG = 0.085, SCB = 0.20;
+  const SCR = 0.008, SCG = 0.072, SCB = 0.19;
   const ka = 0.42;
   const lapK = 0.26 * Math.max(D, 1.0);
   const MSK = MASK;
@@ -518,7 +521,9 @@ function shadeWater() {
   const tC0 = TILE_C[0], tC1 = TILE_C[1], tC2 = TILE_C[2];
   const gC0 = GROUT_C[0], gC1 = GROUT_C[1], gC2 = GROUT_C[2];
   const swCos = -SW[1], swR = SW[0], swN = -SW[2];
-  for (let k = 0; k < WN; k++) {
+  let kStart = 0, kEnd = WN;
+  if (interlace) { field ^= 1; if (field) kEnd = WN0; else kStart = WN0; }
+  for (let k = kStart; k < kEnd; k++) {
     const sx = WSx[k], sz = WSz[k];
     // ---- surface slope: ambient waves + ripples
     const ai = WAi[k], pk = WAj[k], oi = (pk & 0xffff) - 1024, oj = (pk >>> 16) - 32768;
@@ -705,7 +710,7 @@ function shadeWater() {
         const u3 = CEIL_Y / ry, cx = sx + u3 * rx, cz = sz + u3 * rz;
         // ceiling: soft rows of light (pre-filtered, so reflections do not sparkle)
         let a = (cz + 40) / 3.4; a -= Math.floor(a); a = a < 0.5 ? a : 1 - a;
-        const l = 0.16 + 0.55 * Math.exp(-a * a * 60);
+        let l = 1 - a * a * 30; l = l > 0 ? 0.16 + 0.55 * l * l : 0.16;
         er = l * 0.97; eg = l; eb = l * 1.02;
       }
     } else { er = 0.12; eg = 0.13; eb = 0.14; }
@@ -955,7 +960,7 @@ function paintRays() {
     const cw = proj((xa + xb) / 2, (ya + yb) / 2, WALL_Z);
     const fm = onPlane((xa + xb) / 2, (ya + yb) / 2, WALL_Z, 0); const cf = proj(fm[0], fm[1], fm[2]);
     const gr = g.createLinearGradient(cw[0], cw[1], cf[0], cf[1]);
-    gr.addColorStop(0, 'rgba(255,246,222,0.075)'); gr.addColorStop(0.55, 'rgba(255,246,222,0.04)'); gr.addColorStop(1, 'rgba(255,246,222,0.0)');
+    gr.addColorStop(0, 'rgba(255,244,218,0.095)'); gr.addColorStop(0.6, 'rgba(255,244,218,0.05)'); gr.addColorStop(1, 'rgba(255,244,218,0.0)');
     g.fillStyle = gr; pathPoly(g, hs); g.fill();
   });
   rayL = c;
@@ -1092,7 +1097,12 @@ function onTap(X, Y) {
   let w = screenToWater(X, Y);
   if (!w) w = [HINT.x, HINT.z];
   const x = clamp(w[0], PX0 + 0.3, PX1 - 0.3), z = clamp(w[1], PZ0 + 0.3, PZ1 - 0.3);
-  simImpulse(x, z, -0.05, 0.16);
+  simImpulse(x, z, -0.07, 0.14);
+  rings.push({ x, z, t0: now });
+  for (let i = 0; i < 9; i++) {
+    const a = Math.random() * TAU, sp = 0.25 + Math.random() * 0.55;
+    drops.push({ x, z, y: 0.02, vx: Math.cos(a) * sp, vz: Math.sin(a) * sp, vy: 0.9 + Math.random() * 1.3, r: 0.008 + Math.random() * 0.012 });
+  }
   plop(0.12);
   // push the ball
   const dx = ball.x - x, dz = ball.z - z, d = Math.hypot(dx, dz);
@@ -1169,6 +1179,72 @@ function drawMotes(g, a) {
   g.restore();
 }
 
+// bubbles escaping through the movable floor's seams while it rises
+const bubbles = [];
+function spawnBubbles(dt) {
+  const rate = clamp(st.v / 0.1, 0, 1) * 70;
+  let n = rate * dt; while (n > 0) {
+    if (Math.random() > n) break; n -= 1;
+    // along a panel seam (x multiple of 2 m, or z multiple of 2.5 m) or the wall gap
+    let x, z; const r = Math.random();
+    if (r < 0.4) { x = PX0 + 2 * Math.round(Math.random() * 10); z = 0.3 + Math.random() * 9.4; }
+    else if (r < 0.8) { z = 2.5 * (1 + Math.floor(Math.random() * 3)); x = cam.x - 9 + Math.random() * 18; }
+    else { z = PZ1 - 0.03; x = cam.x - 9 + Math.random() * 18; }
+    if (x <= PX0 + 0.1 || x >= PX1 - 0.1) continue;
+    bubbles.push({ x, z, d: st.D - 0.02, vy: 0.18 + Math.random() * 0.2, ph: Math.random() * TAU, r: 0.7 + Math.random() * 1.1 });
+  }
+}
+function drawBubbles(g, dt) {
+  if (st.phase < 2) spawnBubbles(dt);
+  if (!bubbles.length) return;
+  g.save(); g.globalCompositeOperation = 'lighter';
+  for (let i = bubbles.length - 1; i >= 0; i--) {
+    const b = bubbles[i];
+    b.d -= b.vy * dt; b.vy = Math.min(0.45, b.vy + 0.15 * dt);
+    if (b.d <= 0) { bubbles.splice(i, 1); if (Math.random() < 0.25) simImpulse(b.x, b.z, 0.003, 0.08); continue; }
+    const x = b.x + Math.sin(now * 7 + b.ph) * 0.015;
+    // apparent (refracted) position: roughly 3/4 of the true depth
+    const p = proj(x, -b.d * 0.72, b.z);
+    const a = 0.55 * (1 - b.d / (D_DEEP + 0.2));
+    g.fillStyle = `rgba(215,245,255,${a.toFixed(3)})`;
+    g.beginPath(); g.arc(p[0], p[1], b.r * clamp(6 / p[2], 0.5, 1.6), 0, TAU); g.fill();
+  }
+  g.restore();
+}
+
+// tap feedback: light catching on the ripple crests + a little splash
+const rings = [], drops = [];
+function drawRipples(g, dt) {
+  g.save(); g.globalCompositeOperation = 'lighter'; g.lineCap = 'round';
+  for (let i = rings.length - 1; i >= 0; i--) {
+    const R = rings[i], age = now - R.t0;
+    if (age > 3.2) { rings.splice(i, 1); continue; }
+    for (let k = 0; k < 3; k++) {
+      const rad = RIPPLE_V * age - k * 0.11; if (rad <= 0.04) continue;
+      const a = 0.42 * Math.exp(-age * 1.15) * (1 - k * 0.3) / Math.sqrt(1 + rad * 2);
+      if (a < 0.01) continue;
+      g.beginPath();
+      for (let j = 0; j <= 48; j++) {
+        const t = j / 48 * TAU;
+        const x = clamp(R.x + Math.cos(t) * rad, PX0, PX1), z = clamp(R.z + Math.sin(t) * rad, PZ0, PZ1);
+        const p = proj(x, 0, z); j ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]);
+      }
+      const p0 = proj(R.x, 0, R.z);
+      g.lineWidth = clamp(cam.f * 0.022 / p0[2], 0.6, 4);
+      g.strokeStyle = `rgba(235,250,255,${a.toFixed(3)})`; g.stroke();
+    }
+  }
+  g.fillStyle = 'rgba(240,252,255,0.85)';
+  for (let i = drops.length - 1; i >= 0; i--) {
+    const d = drops[i];
+    d.vy -= 9.8 * dt; d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
+    if (d.y < 0) { drops.splice(i, 1); continue; }
+    const p = proj(d.x, d.y, d.z), rr = Math.max(0.8, cam.f * d.r / p[2]);
+    g.beginPath(); g.arc(p[0], p[1], rr, 0, TAU); g.fill();
+  }
+  g.restore();
+}
+
 // hint: a soft ring + drop, only while waiting for the first taps
 function drawHint(g) {
   if (st.phase === 2) return;
@@ -1202,12 +1278,13 @@ function resize() {
   DPR = Math.min(2, window.devicePixelRatio || 1);
   cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
   setupCamera();
-  if (!QS.has('scale')) scale = clamp(Math.sqrt(W * H / 95000), 2, 4.5); else scale = parseFloat(QS.get('scale'));
+  if (!QS.has('scale')) scale = Math.round(clamp(Math.sqrt(W * H / 110000), 2.25, 4.5) * 4) / 4; else scale = parseFloat(QS.get('scale'));
+  interlace = QS.has('il') ? QS.get('il') === '1' : true;
   buildWater();
   paintBackground(); paintForeground(); paintSunDeck(); paintRays();
 }
 
-let last = performance.now(), simAcc = 0, frameN = 0, perfAcc = 0, perfN = 0, lastAdj = 0, causSkip = 0;
+let last = performance.now(), simAcc = 0, frameN = 0, perfAcc = 0, perfN = 0, lastAdj = 0;
 const perf = { shade: 0, caus: 0, frame: 0, scale: 0, fps: 0 };
 function frame(tms) {
   const dt = clamp((tms - last) / 1000, 0, 0.05); last = tms;
@@ -1223,8 +1300,7 @@ function frame(tms) {
   updateBall(dt);
   // caustics (every frame, or every other frame when the device is slow)
   const tc = performance.now();
-  if (causSkip === 0 || frameN % 2 === 0) genCaustics(now, 0.95 + 0.55 * st.D);
-  lastCausMs = performance.now() - tc;
+  if (frameN % 2 === 0) { genCaustics(now, 0.95 + 0.55 * st.D); lastCausMs = performance.now() - tc; }
   shadeWater();
   // composite
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1235,6 +1311,7 @@ function frame(tms) {
   ctx.drawImage(wCv, 0, 0, bw, bh, 0, 0, bw * scale * DPR, bh * scale * DPR);
   ctx.drawImage(fgL, 0, 0);
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  drawBubbles(ctx, dt);
   drawBall(ctx);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalCompositeOperation = 'lighter';
@@ -1243,16 +1320,24 @@ function frame(tms) {
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   drawMotes(ctx, st.sunI);
+  drawRipples(ctx, dt);
   drawHint(ctx);
   const ft = performance.now() - t0;
   perf.shade = perf.shade * 0.9 + lastShadeMs * 0.1; perf.caus = perf.caus * 0.9 + lastCausMs * 0.1; perf.frame = perf.frame * 0.9 + ft * 0.1;
-  perf.fps = perf.fps * 0.95 + (dt > 0 ? 1 / dt : 60) * 0.05; perf.scale = scale;
+  perf.fps = perf.fps * 0.95 + (dt > 0 ? 1 / dt : 60) * 0.05; perf.scale = scale; perf.il = interlace; perf.shadeRaw = lastShadeMs; perf.causRaw = lastCausMs;
   // adaptive resolution of the water buffer
   perfAcc += ft; perfN++;
   if (!QS.has('scale') && perfN >= 40 && now - lastAdj > 2) {
     const avg = perfAcc / perfN; perfAcc = 0; perfN = 0;
-    if (avg > 13 && scale < maxScale) { scale = Math.min(maxScale, scale + 0.5); buildWater(); lastAdj = now; if (scale >= 4.5) causSkip = 1; }
-    else if (avg < 5 && scale > minScale && now > 6) { scale = Math.max(minScale, scale - 0.25); buildWater(); lastAdj = now; }
+    if (avg > 12.5) {
+      if (!interlace) interlace = true;
+      else if (scale < maxScale) { scale = Math.min(maxScale, scale + 0.5); buildWater(); }
+      lastAdj = now;
+    } else if (avg < 4.5 && now > 6) {
+      if (scale > minScale) { scale = Math.max(minScale, scale - 0.25); buildWater(); }
+      else if (interlace) interlace = false;
+      lastAdj = now;
+    }
   }
   if (DEBUG && QS.get('debug') === 'caus') {
     const c = mk(CN, CN), g = c.getContext('2d'), im = g.createImageData(CN, CN);
@@ -1262,7 +1347,7 @@ function frame(tms) {
   if (DEBUG) {
     ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(4, 4, 330, 20);
     ctx.fillStyle = '#fff'; ctx.font = '12px monospace';
-    ctx.fillText(`fps ${perf.fps.toFixed(0)} frm ${perf.frame.toFixed(1)} shade ${perf.shade.toFixed(1)} caus ${perf.caus.toFixed(1)} sc ${scale} D ${st.D.toFixed(2)} t ${now.toFixed(0)}`, 8, 18);
+    ctx.fillText(`fps ${perf.fps.toFixed(0)} frm ${perf.frame.toFixed(1)} shade ${perf.shade.toFixed(1)} caus ${perf.caus.toFixed(1)} sc ${scale}${interlace ? 'i' : ''} D ${st.D.toFixed(2)} t ${now.toFixed(0)}`, 8, 18);
   }
   requestAnimationFrame(frame);
 }
