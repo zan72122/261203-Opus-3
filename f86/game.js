@@ -1028,7 +1028,7 @@ function squeezeGlue() {
   const ph = S.phase;
   if (ph === 'open') {
     if (S.freezing) return;
-    if (S.open < 0.1) {
+    if (S.open < 0.05) {
       // 閉じているとき: 束にのりが増える（つけすぎると開かなくなる）
       if (S.drops.length >= MAX_DROPS) { addSpark(nozzle().x, nozzle().y, 2); return; }
       const used = new Set(S.drops.map((d) => d.slot));
@@ -1271,7 +1271,7 @@ function onDown(p) {
     return;
   }
   if (ph === 'open') {
-    if (S.open < 0.06) {
+    if (S.open < 0.1) {
       const d = nearestDrop(x, y);
       if (d) { p.tgt = 'drop'; wipeDrop(d); return; }
     }
@@ -2068,7 +2068,7 @@ function drawBottle() {
   ctx.restore();
 }
 function drawDrops(v) {
-  const fadeOpen = 1 - smooth((S.open - 0.03) / 0.07);
+  const fadeOpen = 1 - smooth((S.open - 0.06) / 0.05);
   if (fadeOpen <= 0.01 && S.phase === 'open') return;
   if (S.phase !== 'open') return;
   const n = liveDrops();
