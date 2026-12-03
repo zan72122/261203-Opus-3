@@ -1527,7 +1527,8 @@
             hold: true,
             act: () => {
               greenDown();
-              G.autoPress = true;
+              G.holdGreen = false; // 自動の一押しは「押しっぱなし」にしない
+              G.autoPress = G.phase === 'press';
             },
           };
         return { pos: F.panelPos('gate'), act: toggleGate };
@@ -1849,7 +1850,7 @@
         // 押しすぎ（いちばん下でさらに押し続ける）
         if (atBottom && down && !G.kick) G.overT += dt;
         else G.overT = Math.max(0, G.overT - dt * 0.12);
-        const pr = Math.pow(c, 1.2) * 0.95 + G.overT * 0.22;
+        const pr = Math.pow(c, 1.2) * 0.95 + G.overT * 0.16;
         G.pressure += (pr - G.pressure) * Math.min(1, dt * 6);
         if (G.autoPress && (c >= 0.93 || atBottom)) {
           G.autoPress = false;
@@ -3355,11 +3356,14 @@
       return F.panelPos(name);
     },
     sendN(n) {
+      G.lastInput = G.t;
+      G.everTouched = true;
       for (let i = 0; i < n; i++) {
         G.phase === 'feed' && sendBox(pickBox([900, 700], false, isCard));
       }
     },
     sendToy(kind) {
+      G.lastInput = G.t;
       const b = G.order.find((o) => o.toy && o.kind === kind && o.state === 'pile');
       return b ? sendBox(b) : false;
     },
@@ -3389,6 +3393,9 @@
     stamps: F.stamps,
     setSpeed(v) {
       G.speed = v;
+    },
+    endDay() {
+      startAfterglow();
     },
   };
 })();
