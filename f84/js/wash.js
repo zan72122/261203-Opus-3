@@ -182,7 +182,7 @@
     else if (m.mud > 0.58) key = 'mud';
     else if (m.spots > 0.2) key = 'dots';
     else if (m.streak > 0.2) key = 'stripe';
-    else if (m.clean >= 0.9 && m.wet < 0.3 && m.spots < 0.08 && m.tire < 0.5) key = 'gold';
+    else if (m.clean >= 0.95 && m.wet < 0.3 && m.spots < 0.08 && m.tire < 0.5) key = 'gold';
     else if (m.clean >= 0.76 && m.wet >= 0.3) key = 'drip';
     else if (m.clean >= 0.76) key = 'silver';
     else key = 'bronze';

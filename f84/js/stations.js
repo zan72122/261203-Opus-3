@@ -155,7 +155,7 @@
       c.call = 0;
       // 車が来ているのに使われていないと、ランプが「さわって」と光る
       if (washing && present(car, ST[k], 10) && c.power < 0.05 && !c.jam) c.idle += dt; else c.idle = 0;
-      c.hint = G.damp(c.hint, c.idle > 1.0 ? 1 : 0, 4, dt);
+      c.hint = G.damp(c.hint, c.idle > 1.0 || c.jam === 'towel' ? 1 : 0, 4, dt);
     }
     const ctl = S.ctl;
     S.wheelSpin += dt * (0.1 + ctl.wheel.power * 4.5) * Math.PI * 2;
@@ -578,7 +578,7 @@
       // 台車の端のキャップ (回しすぎると外れる)
       if (!c.partOff) cap(ctx, ST.top + 124, y - 4, 0);
       else { ctx.fillStyle = '#2b333b'; ctx.beginPath(); ctx.arc(ST.top + 124, y - 4, 6, 0, Math.PI * 2); ctx.fill(); }
-      hintRing(ctx, ST.top, y, 100, c.hint * (present(car, ST.top, 40) ? 1 : 0), t);
+      hintRing(ctx, ST.top, y, 100, c.hint * (present(car, ST.top, 40) || c.jam ? 1 : 0), t);
     }
     // ホイールブラシ
     {

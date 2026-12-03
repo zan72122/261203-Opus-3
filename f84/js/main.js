@@ -20,7 +20,7 @@
     F.clear(); F.resetStations();
     S.boost = 0; S.signal = 'go'; S.trackEnd = -200; S.flash = 0; S.replayA = 0; S.revealed = false;
     S.sweepT = 0; S.pt = 0; S.lever = 'fwd'; S.result = null; S.flags = {}; S.towelInBasket = false; S.backDist = 0;
-    S.awarded = false; S.rainbow = 0; S.puddle = 0; S.washCount = 0;
+    S.awarded = false; S.rainbow = 0; S.puddle = 0; S.washCount = 0; S.autoStop = null;
   }
   // もう一回洗う: 同じ車 (汚れ・泡・水玉などそのまま) で入口から
   function rewash() {
@@ -28,7 +28,9 @@
     F.clear(); F.softResetStations();
     S.revealed = false; S.result = null; S.replayA = 0; S.lever = 'fwd'; S.signal = 'stop'; S.awarded = false;
     S.rainbow = 0; S.puddle = 0; S.flags = { again: true }; S.backDist = 0;
+    if (car.towel.state === 'brush') car.towel.state = 'basket'; // からまったままのタオルは、かごへ
     if (car.towel.state === 'basket') S.towelInBasket = true;
+    S.autoStop = null;
     car.dog.wetEver = false;
     setPhase('wash');
   }
@@ -174,6 +176,9 @@
   function collectEvents() {
     const ev = F.st.events;
     for (const e of ev) {
+      // こわれたら機械はとまる。直したら また動きだす
+      if ((e === 'towelTangle' || e === 'partOff') && S.phase === 'wash' && S.lever !== 'stop') { S.autoStop = S.lever; S.lever = 'stop'; }
+      if ((e === 'towelFixed' || e === 'partFixed') && S.autoStop && S.lever === 'stop' && !anyJam()) { S.lever = S.autoStop; S.autoStop = null; }
       if (e === 'towelFixed') S.flags.towel = true;
       else if (e === 'partFixed') S.flags.bolt = true;
       else if (e === 'towelWind') S.flags.towelWind = true;
@@ -185,6 +190,8 @@
     if (F.st.floorMax > 10) S.flags.floorfoam = true;
     if (car.dog.on && car.dog.wetEver) S.flags.wetdog = true;
   }
+
+  function anyJam() { for (const k of F.KEYS) if (F.st.ctl[k].jam) return true; return false; }
 
   // 出口を完全に抜けた: 仕上がりの発表
   function finishWash() {
@@ -223,6 +230,8 @@
     const list = [key];
     const fl = S.flags;
     for (const k of ['mountain', 'wetdog', 'towel', 'bolt', 'back', 'floorfoam']) if (fl[k]) list.push(k);
+    // ぬれたワンちゃんをドライヤーで乾かすと もこもこ
+    if (car.dog.on && car.dog.fluff > 0.55) { list.push('fluffdog'); car.dog.happy = 1.5; setTimeout(() => P.bark(car), 700); }
     if (car.towel.state === 'car' && fl.towelWind) list.push('cape');
     S.awardList = list;
     U.store.runs++;
@@ -445,7 +454,7 @@
     // レバー
     if (ph === 'wash') {
       const lv = U.hitLever(sx, sy);
-      if (lv) { if (S.lever !== lv) { S.lever = lv; A.click(); if (lv === 'back') S.beepT = 0; } return; }
+      if (lv) { if (S.lever !== lv) { S.lever = lv; S.autoStop = null; A.click(); if (lv === 'back') S.beepT = 0; } return; }
     }
     const lx = w.x - car.x, ly = w.y - GY - car.bob;
     if (ph === 'approach') {
@@ -557,7 +566,7 @@
   }
   window.__f84 = {
     skip: skip, S: S, get car() { return car; }, perf: G.perf, draw: draw, update: update, reset: reset, setPhase: setPhase,
-    tap: (k) => F.tap(k, car, S.t), hold: (k, on) => F.hold(k, on), lever: (m) => { S.lever = m; },
+    tap: (k) => F.tap(k, car, S.t), hold: (k, on) => F.hold(k, on), lever: (m) => { S.lever = m; S.autoStop = null; },
     prop: (k) => tapProp(k), body: (lx, ly) => tapCarBody(lx, ly, { x: car.x + lx, y: GY + ly }),
     grade: () => Wsh.grade(car), summary: () => Wsh.summary(car), rewash: rewash, F: F, U: U,
     // 車の中心がステーション sx に来るまで進める

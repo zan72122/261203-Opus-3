@@ -44,7 +44,7 @@
     const dogOn = runNo === 0 ? true : r() < 0.85;
     const f = FUR[(r() * FUR.length) | 0];
     car.dog = { on: dogOn, fur: f.fur, ear: f.ear, muzzle: f.muzzle, wet: 0, foam: 0, shake: 0, bark: 0, happy: 0, earFlap: 0,
-      sneeze: 0, blink: 2 + r() * 3, look: 0, wetEver: false };
+      sneeze: 0, blink: 2 + r() * 3, look: 0, wetEver: false, fluff: 0 };
     car.win = 0; car.winT = 0; car.inWet = 0;
   };
 
@@ -98,6 +98,7 @@
         if (d.wet > 0.35) d.wetEver = true;
         if (Math.random() < k * 6) G.fx.add({ t: 'drop', x: car.x + P.DOG.x + G.rand(-14, 14), y: GY + P.DOG.y + G.rand(-10, 8), vx: G.rand(-60, 60), vy: G.rand(-120, 0), r: 2, life: 1.5, floor: GY + 6 });
         if (d.foam > 0) d.foam = Math.max(0, d.foam - k * 2);
+        d.fluff = Math.max(0, d.fluff - k * 2); // ぬれると もこもこ が しぼむ
       }
     } else if (kind === 'foam') {
       car.inWet = Math.min(1, car.inWet + k * 0.2);
@@ -105,7 +106,10 @@
     } else if (kind === 'air') {
       if (d.on) {
         d.earFlap = Math.min(1.5, d.earFlap + k * 4);
-        d.wet = Math.max(0, d.wet - k * 0.5);
+        // ぬれた毛を風で乾かすと、もこもこにふくらむ
+        const dried = Math.min(d.wet, k * 0.5);
+        d.wet -= dried;
+        d.fluff = Math.min(1, d.fluff + dried * 1.8);
         if (d.foam > 0) {
           d.foam = Math.max(0, d.foam - k * 1.2);
           if (Math.random() < k * 5) G.fx.add({ t: 'fleck', x: car.x + P.DOG.x, y: GY + P.DOG.y - 16, vx: G.rand(-260, -80), vy: G.rand(-160, -40), r: G.rand(4, 8), life: 1.5, floor: GY + 20 });
@@ -180,13 +184,22 @@
       // 首
       ctx.fillStyle = fur; ctx.fillRect(-9, 8, 18, 16);
     }
+    // もこもこの毛 (ドライヤーで乾かしたあと)
+    const fl = d.fluff;
+    if (fl > 0.05) {
+      ctx.fillStyle = fur;
+      for (let i = 0; i < 11; i++) {
+        const a = -Math.PI + i * (Math.PI * 2 / 11) + 0.15, rr = 13 + fl * 3;
+        ctx.beginPath(); ctx.arc(Math.cos(a) * rr, Math.sin(a) * rr - fl, 4 + fl * 4.5, 0, Math.PI * 2); ctx.fill();
+      }
+    }
     // 耳 (ぬれると垂れる、風でぱたぱた)
     const flap = d.earFlap > 0 ? -0.9 * Math.min(1, d.earFlap) + Math.sin(t * 22) * 0.45 * Math.min(1, d.earFlap) : 0;
     const droop = 0.25 + wet * 0.45;
     ctx.fillStyle = earC;
     for (const s of [-1, 1]) {
       ctx.save(); ctx.translate(s * 12, -8); ctx.rotate(s * (droop + flap * (s > 0 ? 1 : 0.8)));
-      ctx.beginPath(); ctx.ellipse(s * 3, 9, 6, 12, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(s * 3, 9, 6 + fl * 2.5, 12 + fl * 2, 0, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     }
     // 顔

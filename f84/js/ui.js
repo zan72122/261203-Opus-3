@@ -13,7 +13,7 @@
   U.save = function () { try { localStorage.setItem(KEY, JSON.stringify(U.store)); } catch (e) { } };
 
   // シール (仕上がり 8 種 + できごと 7 種)
-  U.STICKERS = ['gold', 'silver', 'bronze', 'drip', 'stripe', 'dots', 'foamcar', 'mud', 'mountain', 'wetdog', 'towel', 'cape', 'bolt', 'back', 'floorfoam'];
+  U.STICKERS = ['gold', 'silver', 'bronze', 'drip', 'stripe', 'dots', 'foamcar', 'mud', 'mountain', 'wetdog', 'fluffdog', 'towel', 'cape', 'bolt', 'back', 'floorfoam'];
 
   // ---- レバー (◀ もどる / ■ とまる / ▶ すすむ) ----
   function m() { return Math.min(G.W, G.H); }
@@ -141,6 +141,16 @@
       c.fillStyle = '#222'; for (const sx of [-1, 1]) { c.beginPath(); c.arc(sx * 4 * s, -2 * s, 1.5 * s, 0, Math.PI * 2); c.fill(); }
       c.beginPath(); c.ellipse(0, 2 * s, 2.2 * s, 1.6 * s, 0, 0, Math.PI * 2); c.fill();
       drop(c, -12 * s, -11 * s, s * 0.8); drop(c, 12 * s, -9 * s, s * 0.8); drop(c, 0, -15 * s, s * 0.7);
+    },
+    fluffdog: (c, s) => {
+      c.fillStyle = '#f5dcae';
+      for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5; c.beginPath(); c.arc(Math.cos(a) * 11 * s, Math.sin(a) * 10 * s, 5.5 * s, 0, Math.PI * 2); c.fill(); }
+      c.fillStyle = '#b97a43'; for (const sx of [-1, 1]) { c.beginPath(); c.ellipse(sx * 13 * s, 2 * s, 5 * s, 8 * s, sx * 0.3, 0, Math.PI * 2); c.fill(); }
+      c.fillStyle = '#f5dcae'; c.beginPath(); c.arc(0, 0, 10 * s, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#fff5e4'; c.beginPath(); c.ellipse(0, 4 * s, 6 * s, 4.5 * s, 0, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = '#222'; c.lineWidth = 1.6 * s; c.lineCap = 'round';
+      for (const sx of [-1, 1]) { c.beginPath(); c.arc(sx * 4 * s, -1 * s, 2 * s, Math.PI * 1.15, Math.PI * 1.85); c.stroke(); }
+      c.fillStyle = '#222'; c.beginPath(); c.ellipse(0, 2 * s, 2.2 * s, 1.6 * s, 0, 0, Math.PI * 2); c.fill();
     },
     towel: (c, s) => {
       c.save(); c.rotate(-0.3);
