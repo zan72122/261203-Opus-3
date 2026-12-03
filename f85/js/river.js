@@ -101,15 +101,16 @@
     G.sx = sx; G.sy = sy;
     G.bars = bars(p, 0, p.n - 1);
     let zU = W.iU, zD = W.iD;
-    while (zU < W.iD && p.s[zU] - p.s[W.iU] < W.SEAL + 50) zU++;
-    while (zD > W.iU && p.s[W.iD] - p.s[zD] < W.SEAL + 50) zD--;
+    const pl = W.SEAL + W.SEALR * 0.62;
+    while (zU < W.iD && p.s[zU] - p.s[W.iU] < pl) zU++;
+    while (zD > W.iU && p.s[W.iD] - p.s[zD] < pl) zD--;
     G.plug = linePath(p, W.iU, zU);
     G.plug2 = linePath(p, zD, W.iD);
     G.cache.clear();
   }
   Rv.invalidate = function () { geomVer = -2; };
 
-  Rv.width = (st) => W.W0 + W.WFLOOD * st.W;
+  Rv.width = (st) => W.W0 + W.WFLOOD * Math.min(1, st.W);
 
   // さざなみタイル（明暗のまだら・透明）
   Rv.initPattern = function (g) {
@@ -219,7 +220,11 @@
     // 5) 水
     const m = st.mud, cl = st.calm;
     const re = U.mixc(C.edge, C.medge, m), rs = U.mixc(C.sh, C.msh, m), rd = U.mixc(C.dp, C.mdp, m);
-    const le = U.mixc(re, C.ledge, cl), ls = U.mixc(rs, C.lsh, cl), ld = U.mixc(rd, C.ldp, cl);
+    let le = U.mixc(re, C.ledge, cl), ls = U.mixc(rs, C.lsh, cl), ld = U.mixc(rd, C.ldp, cl);
+    // 湖の出来ばえ：にごり（茶色）・すきとおった深い青
+    const lm = st.lmud || 0, dp = st.deep || 0;
+    if (lm > 0.001) { le = U.mixc(le, C.medge, lm * 0.85); ls = U.mixc(ls, C.msh, lm * 0.85); ld = U.mixc(ld, C.mdp, lm * 0.8); }
+    if (dp > 0.001) { ls = U.mixc(ls, [52, 104, 132], dp * 0.45); ld = U.mixc(ld, [22, 58, 96], dp * 0.5); }
     const lk = lakeMode;
     fillL(layer('w0', w, bw, c, 1, 0, false), U.css(re), 1, lk ? U.css(le) : null);
     fillL(layer('w1', w, bw, c, 0.8, 0, false), U.css(rs), 1, lk ? U.css(ls) : null);
@@ -282,7 +287,7 @@
 
   // 近道のすじに沿って、細い水の流れがあらわれる
   function drawRivulets(g, st, w) {
-    const S = W.S;
+    const S = W.SN;
     const t = performance.now() / 1000;
     g.strokeStyle = U.css(U.mixc(C.edge, C.medge, st.mud), Math.min(1, st.riv * 1.4));
     for (const [off, ph, wd] of [[-10, 0.3, 4.5], [1, 1.7, 7], [11, 3.1, 4]]) {

@@ -20,39 +20,27 @@
   const birds = [], ripples = [];
   let nearTrees = [];
 
-  // ---------- 地面テクスチャを作る（最終の川の形で） ----------
+  // ---------- 地面テクスチャ ----------
+  // prep：結果に関係ない下地（起動して少しあと）／bake：できた湖の形で仕上げる（湖ができたとき）
   PV.ready = false;
-  PV.init = function () {
+  let nearBase = null, farBase = null, nearC = null, farC = null;
+  PV.prep = function () {
     if (PV.ready) return;
     PV.ready = true;
     const t0 = performance.now();
-    const T = F85.T;
-    const stF = { W: 0, E: 1, b: 1, c: 1, calm: 1, mud: 0, riv: 0, dark: 0,
-      veg: U.smooth(T.SEAL[1] - 3, T.VEG[1], T.DESC) * 0.85 };
-    const prevE = W.lastE;
-    W.update(1); Rv.invalidate();
     const kn = 1.0;
-    const near = U.canvas((RN.x1 - RN.x0) * kn, (RN.y1 - RN.y0) * kn);
-    const gn = near.getContext('2d');
-    P.paintGround(gn, { k: kn, ox: RN.x0, oy: RN.y0 }, near.width, near.height, { far: true });
-    gn.setTransform(kn, 0, 0, kn, -RN.x0 * kn, -RN.y0 * kn);
-    Rv.draw(gn, stF, { tex: true });
-    gn.setTransform(1, 0, 0, 1, 0, 0);
+    nearBase = U.canvas((RN.x1 - RN.x0) * kn, (RN.y1 - RN.y0) * kn);
+    P.paintGround(nearBase.getContext('2d'), { k: kn, ox: RN.x0, oy: RN.y0 }, nearBase.width, nearBase.height, { far: true });
     const kf = 0.16;
-    const far = U.canvas((RF.x1 - RF.x0) * kf, (RF.y1 - RF.y0) * kf);
-    const gf = far.getContext('2d');
-    P.paintGround(gf, { k: kf, ox: RF.x0, oy: RF.y0 }, far.width, far.height, { far: true });
+    farBase = U.canvas((RF.x1 - RF.x0) * kf, (RF.y1 - RF.y0) * kf);
+    const gf = farBase.getContext('2d');
+    P.paintGround(gf, { k: kf, ox: RF.x0, oy: RF.y0 }, farBase.width, farBase.height, { far: true });
     gf.setTransform(kf, 0, 0, kf, -RF.x0 * kf, -RF.y0 * kf);
     woods(gf);
     farRivers(gf);
     gf.setTransform(1, 0, 0, 1, 0, 0);
-    gf.drawImage(near, (RN.x0 - RF.x0) * kf, (RN.y0 - RF.y0) * kf, (RN.x1 - RN.x0) * kf, (RN.y1 - RN.y0) * kf);
-    const n1 = U.half(near), n2 = U.half(n1), f1 = U.half(far), f2 = U.half(f1);
-    levels = [
-      { c: near, R: RN, k: kn }, { c: n1, R: RN, k: kn / 2 }, { c: n2, R: RN, k: kn / 4 },
-      { c: far, R: RF, k: kf, far: true }, { c: f1, R: RF, k: kf / 2, far: true }, { c: f2, R: RF, k: kf / 4, far: true },
-    ];
-    W.update(prevE < 0 ? 0 : prevE); Rv.invalidate();
+    nearC = U.canvas(nearBase.width, nearBase.height);
+    farC = U.canvas(farBase.width, farBase.height);
     // 空を横につなげる
     panoW = U.canvas(P.PW + 1600, P.PH);
     const gp = panoW.getContext('2d');
@@ -64,21 +52,57 @@
     tufts.length = 0;
     const rt = U.rng(515);
     const E = W.CAM_END;
-    W.update(1);
     const tn = U.makeNoise(77, 64);
     for (let k = 0; k < 6000 && tufts.length < 900; k++) {
       const y = E.y - 12 - Math.pow(rt(), 0.8) * 170;
       const x = E.x + (rt() * 2 - 1) * (40 + (E.y - y) * 0.75);
       const dens = tn(x / 9, y / 9);
       if (rt() > Math.pow(dens, 3) * 2.2) continue;
-      if (W.distTo(W.cur, x, y, 2) < W.W0 / 2 + 6) continue;
+      if (W.distTo(W.base, x, y, 2) < W.W0 / 2 + 6) continue;
       tufts.push({ x, y, v: (rt() * TUFT_N) | 0, s: 0.35 + rt() * 0.6 });
     }
-    W.update(prevE < 0 ? 0 : prevE);
     tuftSpr = makeTufts();
+    PV.prepMs = performance.now() - t0;
+  };
+
+  PV.bake = function () {
+    if (!PV.ready) PV.prep();
+    const t0 = performance.now();
+    const Gm = F85.Gm, st = F85.st, FX = F85.FX;
+    const stF = { W: 0, E: st.E, b: st.b, c: st.c, calm: 1, mud: 0, riv: 0, dark: 0,
+      veg: Math.max(st.veg, 0.3), lmud: st.lmud, deep: Math.max(st.deep, Gm.grade === 'great' ? 0.8 : 0) };
+    Rv.invalidate();
+    const kn = 1.0;
+    const gn = nearC.getContext('2d');
+    gn.setTransform(1, 0, 0, 1, 0, 0);
+    gn.globalCompositeOperation = 'copy';
+    gn.drawImage(nearBase, 0, 0);
+    gn.globalCompositeOperation = 'source-over';
+    gn.setTransform(kn, 0, 0, kn, -RN.x0 * kn, -RN.y0 * kn);
+    FX.under(gn, stF, 0);
+    Rv.draw(gn, stF, { tex: true });
+    FX.ponds(gn, stF, 0, true);
+    FX.lakeDeco(gn, stF, 0, 0, true);
+    FX.dams(gn, stF);
+    gn.setTransform(1, 0, 0, 1, 0, 0);
+    Rv.invalidate();
+    const kf = 0.16;
+    const gf = farC.getContext('2d');
+    gf.setTransform(1, 0, 0, 1, 0, 0);
+    gf.globalCompositeOperation = 'copy';
+    gf.drawImage(farBase, 0, 0);
+    gf.globalCompositeOperation = 'source-over';
+    gf.drawImage(nearC, (RN.x0 - RF.x0) * kf, (RN.y0 - RF.y0) * kf, (RN.x1 - RN.x0) * kf, (RN.y1 - RN.y0) * kf);
+    const n1 = U.half(nearC), n2 = U.half(n1), f1 = U.half(farC), f2 = U.half(f1);
+    levels = [
+      { c: nearC, R: RN, k: kn }, { c: n1, R: RN, k: kn / 2 }, { c: n2, R: RN, k: kn / 4 },
+      { c: farC, R: RF, k: kf, far: true }, { c: f1, R: RF, k: kf / 2, far: true }, { c: f2, R: RF, k: kf / 4, far: true },
+    ];
     // 水辺の木（映り込み用）
-    nearTrees = W.trees.filter((t) => t.kind !== 'bush' && W.distTo(W.cur, t.x, t.y, 3) < 120);
+    nearTrees = W.trees.filter((t) => !t.gone && t.kind !== 'bush' && W.distTo(W.cur, t.x, t.y, 3) < 120);
+    cacheOK = false;
     PV.buildMs = performance.now() - t0;
+    if (F85.LOG) console.log('[f85] bake ms', PV.buildMs.toFixed(0), 'prep ms', (PV.prepMs || 0).toFixed(0));
   };
 
   function woods(g) {
@@ -352,6 +376,7 @@
     const side = 1 - U.smooth(0.55, 1.15, th);
     order.length = 0;
     for (const t of list) {
+      if (t.gone) continue;
       proj(t.x, t.y, 0, pr);
       if (pr[2] < 4) continue;
       const m = (60 * cam.f) / pr[2];

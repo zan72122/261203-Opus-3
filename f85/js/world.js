@@ -62,6 +62,16 @@
     W.iNR = nearestIdx(base, NR);
     W.iU = idxAtS(base, base.s[W.iNL] - 40);
     W.iD = idxAtS(base, base.s[W.iNR] + 40);
+    W.LC = [800, 640]; // 輪のまんなか
+    {
+      const nk = W.SITES.neck;
+      nk.iU = W.iU; nk.iD = W.iD;
+      for (const k of ['mid', 'corner']) {
+        const st = W.SITES[k];
+        st.iU = nearestIdx(base, st.p0); st.iD = nearestIdx(base, st.p1);
+      }
+      W.SEAL = nk.seal; W.SEALR = nk.ramp;
+    }
     // 首でいちばん近い左右の点
     let bd = 1e9, iA = 0, iB = 0;
     for (let i = W.iNL; i < W.iNL + 50; i++) {
@@ -100,8 +110,58 @@
     W.update(1);
     W.finalS = W.S;
     W.update(0);
+    // 掘る溝（まんなか・すみ）の道すじ
+    W.chutes = {};
+    for (const k of ['mid', 'corner']) {
+      const st = W.SITES[k];
+      W.chutes[k] = cutPath(base, st.iU, st.iD, st);
+    }
     buildTrees();
     buildFields();
+  };
+
+  // 近道（切れる場所）の候補：首・まんなか・すみ
+  // iU〜iD の間が取り残されて湖になる。seal/ramp は湖の両端に砂がたまる長さ
+  W.SITES = {
+    neck: { L: 0.34, seal: 112, ramp: 80 },
+    mid: { p0: [619, 600], p1: [1001, 603], L: 0.12, seal: 60, ramp: 55 },
+    corner: { p0: [751, 868], p1: [1009, 621], bow: 0.3, seal: 34, ramp: 36 },
+  };
+  W.site = 'neck';
+  W.lakeK = 1; // 湖の幅（浅いと細くなる）
+
+  function cutPath(c, iU, iD, site) {
+    const P0 = [c.x[iU], c.y[iU]], P3 = [c.x[iD], c.y[iD]];
+    const dist = Math.hypot(P3[0] - P0[0], P3[1] - P0[1]);
+    let P1, P2;
+    if (site.bow !== undefined) {
+      const mx = (P0[0] + P3[0]) / 2, my = (P0[1] + P3[1]) / 2;
+      const M = [mx + (W.LC[0] - mx) * site.bow, my + (W.LC[1] - my) * site.bow];
+      P1 = [P0[0] + (M[0] - P0[0]) * 0.66, P0[1] + (M[1] - P0[1]) * 0.66];
+      P2 = [P3[0] + (M[0] - P3[0]) * 0.66, P3[1] + (M[1] - P3[1]) * 0.66];
+    } else {
+      const L = site.L * dist;
+      P1 = [P0[0] + c.tx[iU] * L, P0[1] + c.ty[iU] * L];
+      P2 = [P3[0] - c.tx[iD] * L, P3[1] - c.ty[iD] * L];
+    }
+    const pts = [];
+    for (let j = 0; j <= 40; j++) {
+      const t = j / 40, m = 1 - t;
+      pts.push([
+        m * m * m * P0[0] + 3 * m * m * t * P1[0] + 3 * m * t * t * P2[0] + t * t * t * P3[0],
+        m * m * m * P0[1] + 3 * m * m * t * P1[1] + 3 * m * t * t * P2[1] + t * t * t * P3[1],
+      ]);
+    }
+    return U.spline(pts, 4);
+  }
+
+  W.setSite = function (name) {
+    const s = W.SITES[name];
+    W.site = name;
+    W.iU = s.iU; W.iD = s.iD; W.SEAL = s.seal; W.SEALR = s.ramp;
+    const E = W.lastE < 0 ? 0 : W.lastE;
+    W.lastE = -1;
+    W.update(E);
   };
 
   // 浸食量 E に応じて中心線を更新
@@ -114,21 +174,10 @@
       c.y[i] = b.y[i] + W.ey[i] * E;
     }
     U.frames(c);
-    // 近道（首を横切る短い流路）
-    const iU = W.iU, iD = W.iD;
-    const P0 = [c.x[iU], c.y[iU]], P3 = [c.x[iD], c.y[iD]];
-    const L = 0.34 * Math.hypot(P3[0] - P0[0], P3[1] - P0[1]);
-    const P1 = [P0[0] + c.tx[iU] * L, P0[1] + c.ty[iU] * L];
-    const P2 = [P3[0] - c.tx[iD] * L, P3[1] - c.ty[iD] * L];
-    const pts = [];
-    for (let j = 0; j <= 40; j++) {
-      const t = j / 40, m = 1 - t;
-      pts.push([
-        m * m * m * P0[0] + 3 * m * m * t * P1[0] + 3 * m * t * t * P2[0] + t * t * t * P3[0],
-        m * m * m * P0[1] + 3 * m * m * t * P1[1] + 3 * m * t * t * P2[1] + t * t * t * P3[1],
-      ]);
-    }
-    W.S = U.spline(pts, 4);
+    // 首を横切る近道（細い水すじ用にいつも作る）
+    const nk = W.SITES.neck;
+    W.SN = cutPath(c, nk.iU, nk.iD, nk);
+    W.S = W.site === 'neck' ? W.SN : cutPath(c, W.iU, W.iD, W.SITES[W.site]);
     W.postRoute = null;
     return true;
   };
@@ -160,13 +209,13 @@
   };
 
   // 湖（取り残された輪）のテーパー：両端から sealLen だけ水が引く
-  W.SEAL = 112;
+  W.SEAL = 112; W.SEALR = 80;
   W.taper = function (i, c) {
     const p = W.cur;
     const d = Math.min(p.s[i] - p.s[W.iU], p.s[W.iD] - p.s[i]);
     if (c <= 0) return 1;
-    const a = W.SEAL * c, b = a + 80 * c;
-    return U.smooth(a, b, d);
+    const a = W.SEAL * c, b = a + W.SEALR * c;
+    return U.smooth(a, b, d) * (1 - (1 - W.lakeK) * c);
   };
 
   function inCamCone(x, y) {
@@ -243,6 +292,12 @@
       for (let k = 0; k < m; k++) {
         const x = cx + (r() - 0.5) * 120, y = cy + (r() - 0.5) * 90;
         if (ok(x, y, 60)) add(x, y, r() < 0.25 ? 'poplar' : 'round');
+      }
+    }
+    // 掘る溝の上にある木（掘ると倒れて流される）
+    for (const t of trees) {
+      for (const k of ['mid', 'corner']) {
+        if (W.distTo(W.chutes[k], t.x, t.y, 1) < W.W0 / 2 + 14) t.cut = k;
       }
     }
     W.trees = trees;
