@@ -651,6 +651,8 @@
       const S = src[s];
       const b0 = S.b0 * avB;
       if (b0 <= BSH) continue;
+      // 磁石が何本もあるときは、突起の数に上限（重くなりすぎないように）
+      if (this.ns > 340) break;
       const q = Math.pow(b0 / BSH, 2 / 3) - 1;
       const rs = S.dd * Math.sqrt(Math.max(0, q)) * 0.9 + 0.02;
       const attempts = ns > 1 ? 26 : 40;
@@ -728,27 +730,55 @@
       vy[i] = 0;
     }
     const KR = 1.6;
+    // 近い突起どうしだけを調べるための升目（0.12 四方）
+    const GN = 18,
+      GS = 0.12,
+      G0 = -1.08;
+    const gHead = this.gHead || (this.gHead = new Int32Array(GN * GN));
+    const gNext = this.gNext || (this.gNext = new Int32Array(MAXS));
+    const gCell = this.gCell || (this.gCell = new Int32Array(MAXS));
+    gHead.fill(-1);
+    for (let i = 0; i < this.ns; i++) {
+      let cx = ((px[i] - G0) / GS) | 0,
+        cy = ((py[i] - G0) / GS) | 0;
+      cx = cx < 0 ? 0 : cx >= GN ? GN - 1 : cx;
+      cy = cy < 0 ? 0 : cy >= GN ? GN - 1 : cy;
+      const c = cy * GN + cx;
+      gCell[i] = c;
+      gNext[i] = gHead[c];
+      gHead[c] = i;
+    }
     for (let i = 0; i < this.ns; i++) {
       const xi = px[i],
         yi = py[i],
         si = sp[i];
-      for (let j = i + 1; j < this.ns; j++) {
-        const dx = px[j] - xi;
-        if (dx > 0.12 || dx < -0.12) continue;
-        const dy = py[j] - yi;
-        if (dy > 0.12 || dy < -0.12) continue;
-        const rr = (si + sp[j]) * 0.5 * 1.04;
-        const d2 = dx * dx + dy * dy;
-        if (d2 >= rr * rr || d2 < 1e-10) continue;
-        const d = Math.sqrt(d2);
-        // 小さい（芽の）突起ほど押される
-        const wi = 1.3 - 0.6 * Math.min(1, a[i] * 2),
-          wj = 1.3 - 0.6 * Math.min(1, a[j] * 2);
-        const f = (KR * (1 - d / rr)) / d;
-        vx[i] -= dx * f * wi;
-        vy[i] -= dy * f * wi;
-        vx[j] += dx * f * wj;
-        vy[j] += dy * f * wj;
+      const c = gCell[i];
+      const cx = c % GN,
+        cy = (c / GN) | 0;
+      for (let oy = -1; oy <= 1; oy++) {
+        const yy = cy + oy;
+        if (yy < 0 || yy >= GN) continue;
+        for (let ox = -1; ox <= 1; ox++) {
+          const xx = cx + ox;
+          if (xx < 0 || xx >= GN) continue;
+          for (let j = gHead[yy * GN + xx]; j >= 0; j = gNext[j]) {
+            if (j <= i) continue;
+            const dx = px[j] - xi;
+            const dy = py[j] - yi;
+            const rr = (si + sp[j]) * 0.5 * 1.04;
+            const d2 = dx * dx + dy * dy;
+            if (d2 >= rr * rr || d2 < 1e-10) continue;
+            const d = Math.sqrt(d2);
+            // 小さい（芽の）突起ほど押される
+            const wi = 1.3 - 0.6 * Math.min(1, a[i] * 2),
+              wj = 1.3 - 0.6 * Math.min(1, a[j] * 2);
+            const f = (KR * (1 - d / rr)) / d;
+            vx[i] -= dx * f * wi;
+            vy[i] -= dy * f * wi;
+            vx[j] += dx * f * wj;
+            vy[j] += dy * f * wj;
+          }
+        }
       }
     }
 
@@ -1216,6 +1246,7 @@
     const bx = cx + tx * 0.4,
       by = cy + ty * 0.4;
     const br = rs + tl * 0.6 + this.CELL;
+    const br2 = br * br;
     const i0 = Math.max(1, Math.floor((bx - br + EXT) * INV)),
       i1 = Math.min(N - 2, Math.ceil((bx + br + EXT) * INV));
     const j0 = Math.max(1, Math.floor((by - br + EXT) * INV)),
@@ -1223,8 +1254,12 @@
     for (let j = j0; j <= j1; j++) {
       const dy = xs[j] - cy;
       const row = j * N;
+      const qy = xs[j] - by;
+      const qy2 = qy * qy;
       for (let i = i0; i <= i1; i++) {
         const dx = xs[i] - cx;
+        const qx = xs[i] - bx;
+        if (qx * qx + qy2 > br2) continue;
         // 傾いた円錐：高さ z の断面は c + T*z を中心とする円
         let ex = dx - tx * 0.35,
           ey = dy - ty * 0.35;
