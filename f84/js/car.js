@@ -401,6 +401,66 @@
     x.restore();
   };
 
+  // 区画ごとの消しゴム (ふちがやわらかい帯)。solid は最後に残りをきれいに消す用
+  C.eraserSolid = (function () {
+    const c = G.mkCanvas(64, 8), x = c.getContext('2d');
+    const g = x.createLinearGradient(0, 0, 64, 0);
+    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.2, 'rgba(0,0,0,1)'); g.addColorStop(0.8, 'rgba(0,0,0,1)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = g; x.fillRect(0, 0, 64, 8);
+    return c;
+  })();
+  C.eraseSeg = function (car, lx, upper, k, solid) {
+    if (!car.mudCtx || k <= 0) return;
+    const x = car.mudCtx, SW = G.wash.SW;
+    const y0 = upper ? -222 : -103, y1 = upper ? -103 : 6;
+    const w = SW * (solid ? 1.45 : 1.7);
+    x.save();
+    x.setTransform(PX, 0, 0, PX, OX * PX, OY * PX);
+    x.globalCompositeOperation = 'destination-out';
+    x.globalAlpha = Math.min(1, k);
+    x.drawImage(solid ? C.eraserSolid : C.eraser, lx - w / 2, y0, w, y1 - y0);
+    x.restore();
+  };
+
+  // しま模様 (順番をまちがえて落ちきらなかった汚れ) と 水玉 (泡が乾いたあと) のテクスチャ
+  function texCanvas() { const c = G.mkCanvas(CW * PX * 0.5, CH * PX * 0.5), x = c.getContext('2d'); x.setTransform(PX * 0.5, 0, 0, PX * 0.5, OX * PX * 0.5, OY * PX * 0.5); return [c, x]; }
+  C.streakTex = (function () {
+    const [c, x] = texCanvas(), r = G.rng(4242);
+    x.save(); x.clip(C.mudClip);
+    // 横じま (波うつ茶色の帯)
+    for (let k = 0; k < 9; k++) {
+      const y = -196 + k * 21 + r() * 4, th = 7 + r() * 5;
+      x.fillStyle = `rgba(${96 + r() * 20 | 0},${64 + r() * 12 | 0},${34 + r() * 8 | 0},${0.62 + r() * 0.25})`;
+      x.beginPath(); x.moveTo(-280, y);
+      for (let xx = -280; xx <= 280; xx += 20) x.lineTo(xx, y + Math.sin(xx * 0.03 + k) * 4);
+      for (let xx = 280; xx >= -280; xx -= 20) x.lineTo(xx, y + th + Math.sin(xx * 0.035 + k * 2) * 3);
+      x.closePath(); x.fill();
+    }
+    // ブラシのうず (こすったあと)
+    x.lineCap = 'round';
+    for (let i = 0; i < 60; i++) {
+      const px = -255 + r() * 510, py = -190 + r() * 160, rr = 10 + r() * 22;
+      x.strokeStyle = `rgba(80,54,28,${0.25 + r() * 0.3})`; x.lineWidth = 1.5 + r() * 2.5;
+      x.beginPath(); x.arc(px, py, rr, r() * 6, r() * 6 + 1.5 + r() * 1.5); x.stroke();
+    }
+    x.restore();
+    return c;
+  })();
+  C.spotTex = (function () {
+    const [c, x] = texCanvas(), r = G.rng(777);
+    x.save(); x.clip(C.body);
+    for (let gy = -192; gy < -24; gy += 26) {
+      for (let gx = -262 + ((gy / 26) & 1) * 15; gx < 262; gx += 30) {
+        const px = gx + (r() - 0.5) * 8, py = gy + (r() - 0.5) * 8, rr = 6 + r() * 5;
+        const g = x.createRadialGradient(px, py, rr * 0.2, px, py, rr);
+        g.addColorStop(0, 'rgba(255,255,255,0.55)'); g.addColorStop(0.75, 'rgba(250,252,255,0.9)'); g.addColorStop(1, 'rgba(240,246,252,0)');
+        x.fillStyle = g; x.beginPath(); x.arc(px, py, rr, 0, Math.PI * 2); x.fill();
+      }
+    }
+    x.restore();
+    return c;
+  })();
+
   // ---- 泡のスプライト ----
   C.foamSpr = [];
   (function () {
@@ -470,7 +530,9 @@
       sweep: -1,        // 光のスイープ位置 (0..1)
       wet: 0,
       tint: 0,          // トンネル内の暗さ
-      lights: 0
+      lights: 0,
+      segs: G.wash.create(), // 区画ごとの洗い状態
+      shake: 0          // ぶるぶる (どろんこのとき)
     };
   };
 
@@ -547,14 +609,54 @@
     ctx.restore();
   };
 
+  // 区画の値を左右になめらかにつないで、テクスチャを縦の帯ごとに描く
+  const STRIPS = 28;
+  function segVal(car, key, lx) {
+    const W = G.wash, f = (lx - W.L0) / W.SW - 0.5;
+    const i0 = G.clamp(Math.floor(f), 0, W.N - 1), i1 = G.clamp(i0 + 1, 0, W.N - 1), u = G.clamp(f - i0, 0, 1);
+    return car.segs[i0][key] * (1 - u) + car.segs[i1][key] * u;
+  }
+  C.segVal = segVal;
+  function drawStrips(ctx, car, tex, key, mult, maxA) {
+    let any = false;
+    for (const s of car.segs) if (s[key] > 0.02) { any = true; break; }
+    if (!any) return;
+    const sw = 524 / STRIPS, k = tex.width / CW;
+    for (let j = 0; j < STRIPS; j++) {
+      const x0 = -262 + j * sw, v = segVal(car, key, x0 + sw / 2);
+      if (v < 0.02) continue;
+      ctx.globalAlpha = Math.min(maxA || 1, v * mult);
+      ctx.drawImage(tex, (x0 + OX) * k, 0, sw * k + 1, tex.height, x0, -OY, sw + 0.6, CH);
+    }
+    ctx.globalAlpha = 1;
+  }
+
   // env: { ent: 入口x(ワールド), exit: 出口x(ワールド), t: 時刻 }
   C.draw = function (ctx, car, env) {
     if (!grads) mkGrads(ctx);
-    const t = env.t;
+    const t = env.t, P = G.props;
+    const winOpen = car.win > 0.01;
     ctx.save();
-    ctx.translate(car.x, G.CFG.GROUND + car.bob);
+    ctx.translate(car.x + (car.shake > 0 ? Math.sin(t * 46) * 5 * Math.min(1, car.shake) : 0), G.CFG.GROUND + car.bob);
     ctx.drawImage(car.clean, -OX, -OY, CW, CH);
+    // 後ろの窓 (車内・ワンちゃん・ガラス)
+    P.drawWindow(ctx, car, t);
+    const entL = env.ent - car.x, exL = env.exit - car.x;
+    // 鏡面 → 泥 → しま模様 → 水玉 (窓が開いていれば窓の部分はぬく)
+    ctx.save();
+    if (winOpen) ctx.clip(P.notWinPath, 'evenodd');
+    if (car.shine > 0.01 && exL < 270) drawShine(ctx, car, t, Math.max(-280, exL));
     if (car.mudVisible) ctx.drawImage(car.mud, -OX, -OY, CW, CH);
+    drawStrips(ctx, car, C.streakTex, 'streak', 1.15, 0.95);
+    drawStrips(ctx, car, C.spotTex, 'spots', 1.4, 1);
+    ctx.restore();
+    // 開いた窓のガラスについた泥は、ガラスと一緒に下がる
+    if (winOpen && car.mudVisible && car.win < 0.98) {
+      ctx.save(); ctx.clip(P.winPath); ctx.translate(0, car.win * 58);
+      ctx.drawImage(car.mud, -OX, -OY, CW, CH);
+      ctx.restore();
+    }
+    P.drawDogOut(ctx, car, t);
     // タイヤ
     for (const wx of C.WHEELS) {
       ctx.save(); ctx.translate(wx, -46 - car.bob); ctx.rotate(car.rot);
@@ -570,14 +672,15 @@
       ctx.restore();
     }
     // トンネル内の暗さ
-    const entL = env.ent - car.x, exL = env.exit - car.x;
+    let dark = 0;
     if (car.tint > 0.01 && exL > -270 && entL < 270) {
       ctx.save(); ctx.clip(C.body); clipRange(ctx, Math.max(-280, entL), Math.min(280, exL));
       ctx.globalAlpha = car.tint; ctx.fillStyle = '#0c1a2e'; ctx.fillRect(-280, -230, 560, 240);
       ctx.restore();
+      dark = car.tint * G.clamp((Math.min(280, exL) - Math.max(-280, entL)) / 560, 0, 1);
     }
-    // 鏡面 (出口を抜けた部分だけ)
-    if (car.shine > 0.01 && exL < 270) drawShine(ctx, car, t, Math.max(-280, exL));
+    // タオル
+    P.drawTowel(ctx, car, t, dark);
     // 泡 (低解像度の別レイヤーにまとめて描いて 1 回で重ねる: 重ね塗りを減らして軽く)
     if (car.foam.length) {
       const FPX = 1.0;
@@ -607,17 +710,19 @@
       ctx.globalAlpha = 1;
     }
     // 光のスイープ
-    if (car.sweep >= 0 && car.sweep <= 1) {
+    if (car.sweep >= 0 && car.sweep <= 1 && car.shine > 0.3) {
       ctx.save(); ctx.clip(C.body);
       const sx = 330 - car.sweep * 700;
       ctx.globalCompositeOperation = 'lighter';
       ctx.translate(sx, -110); ctx.transform(1, 0, -0.45, 1, 0, 0);
-      ctx.fillStyle = grads.sweep; ctx.globalAlpha = 0.9;
+      ctx.fillStyle = grads.sweep; ctx.globalAlpha = 0.9 * car.shine;
       ctx.fillRect(-60, -110, 120, 220);
-      ctx.globalAlpha = 0.6; ctx.fillRect(70, -110, 30, 220);
+      ctx.globalAlpha = 0.6 * car.shine; ctx.fillRect(70, -110, 30, 220);
       ctx.restore();
     }
-    // ヘッドライト点灯
+    // 泡の山 (多すぎる泡)
+    drawMountain(ctx, car, t);
+    // ヘッドライト点灯 (泡の山の中からも光る)
     if (car.lights > 0.02) {
       ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = car.lights;
       ctx.drawImage(C.glint, 246 - 40, -101 - 40, 80, 80);
@@ -625,6 +730,39 @@
     }
     ctx.restore();
   };
+
+  // 泡の山: 区画ごとに泡を積み上げる (低解像度のレイヤーにまとめて描く)
+  const MX0 = -330, MY0 = -400, MW = 660, MH = 450, MP = 0.5;
+  let mtnCv = null, mtnCtx = null;
+  function drawMountain(ctx, car, t) {
+    const W = G.wash;
+    let any = false;
+    for (let i = 0; i < W.N; i++) if (W.excess(car, i) > 0.03) { any = true; break; }
+    if (!any) return;
+    if (!mtnCv) { mtnCv = G.mkCanvas(MW * MP, MH * MP); mtnCtx = mtnCv.getContext('2d'); }
+    const x = mtnCtx, fs = C.foamSpr;
+    x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, mtnCv.width, mtnCv.height);
+    x.setTransform(MP, 0, 0, MP, -MX0 * MP, -MY0 * MP);
+    for (let i = 0; i < W.N; i++) {
+      const e = W.excess(car, i);
+      if (e < 0.03) continue;
+      const h = Math.min(1.3, e / 1.3), cx = W.cx(i);
+      const top = C.topAt(cx), bot = C.botAt(cx), mid = (top + bot) / 2;
+      const y0 = mid - (mid - (top - 80)) * h, y1 = mid + (bot + 22 - mid) * Math.min(1, h);
+      const r = 26 + 18 * Math.min(1, h);
+      let row = 0;
+      for (let y = y1; y >= y0; y -= 34, row++) {
+        for (const s of [-1, 1]) {
+          const wob = Math.sin(t * 2.2 + i * 1.7 + row) * 3;
+          const rr = r * (0.9 + 0.15 * Math.sin(i * 3.1 + row * 2.3 + s));
+          x.drawImage(fs[(i + row + (s > 0 ? 1 : 0)) % 3], cx + s * 15 + wob - rr, y - rr, rr * 2, rr * 2);
+        }
+      }
+      const rr = r * 1.15;
+      x.drawImage(fs[i % 3], cx - rr + Math.sin(t * 1.7 + i) * 4, y0 - rr * 1.1, rr * 2, rr * 2);
+    }
+    ctx.drawImage(mtnCv, MX0, MY0, MW, MH);
+  }
 
   function drawShine(ctx, car, t, fromL) {
     const a = car.shine;

@@ -175,5 +175,134 @@
     s.connect(f); f.connect(g); g.connect(master); env(g, t, 0.01, 0.18, 0.2);
     s.start(t); s.stop(t + 0.3);
   };
+  // ---- 遊びの分岐用の音 (どれも小さく、やさしい音) ----
+  function ok() { return A.ok && !A.muted; }
+  // わん (ぬれているときは少し低い)
+  A.bark = function (wet) {
+    if (!ok()) return;
+    const c = A.ctx, t = c.currentTime;
+    for (let k = 0; k < 2; k++) {
+      const tt = t + k * 0.22, o = c.createOscillator(), f = filter('lowpass', 1400, 1), g = gainNode(0);
+      const f0 = (wet ? 520 : 680) * (k ? 0.95 : 1);
+      o.type = 'triangle'; o.frequency.setValueAtTime(f0 * 0.8, tt);
+      o.frequency.exponentialRampToValueAtTime(f0, tt + 0.03); o.frequency.exponentialRampToValueAtTime(f0 * 0.55, tt + 0.13);
+      o.connect(f); f.connect(g); g.connect(master); env(g, tt, 0.01, 0.2, 0.13);
+      o.start(tt); o.stop(tt + 0.2);
+    }
+  };
+  // くしゅん
+  A.sneeze = function () {
+    if (!ok()) return;
+    const c = A.ctx, t = c.currentTime;
+    tone('sine', 900, t, 0.03, 0.06, 0.2);
+    const s = noiseSrc(), f = filter('bandpass', 2200, 1.2), g = gainNode(0);
+    s.connect(f); f.connect(g); g.connect(master); env(g, t + 0.22, 0.01, 0.18, 0.18);
+    s.start(t + 0.2); s.stop(t + 0.5);
+  };
+  // ぶるぶる (体をふる)
+  A.shake = function () {
+    if (!ok()) return;
+    const c = A.ctx, t = c.currentTime, s = noiseSrc(), f = filter('bandpass', 900, 0.9), am = gainNode(0.5), g = gainNode(0);
+    const lfo = c.createOscillator(); lfo.frequency.value = 16; const dp = gainNode(0.5); lfo.connect(dp); dp.connect(am.gain);
+    s.connect(f); f.connect(am); am.connect(g); g.connect(master); env(g, t, 0.05, 0.16, 0.7);
+    lfo.start(t); s.start(t); s.stop(t + 0.8); lfo.stop(t + 0.8);
+  };
+  // 窓 (うぃーん)
+  A.window = function (open) {
+    if (!ok()) return;
+    const c = A.ctx, t = c.currentTime, o = c.createOscillator(), f = filter('lowpass', 900), g = gainNode(0);
+    o.type = 'sawtooth'; o.frequency.setValueAtTime(open ? 260 : 200, t); o.frequency.linearRampToValueAtTime(open ? 200 : 260, t + 0.45);
+    o.connect(f); f.connect(g); g.connect(master); env(g, t, 0.05, 0.05, 0.42);
+    o.start(t); o.stop(t + 0.55);
+  };
+  // きゅっきゅっ (かわいたままこする)
+  A.squeak = function () {
+    if (!ok()) return;
+    const t = A.ctx.currentTime, o = A.ctx.createOscillator(), g = gainNode(0);
+    const f0 = G.rand(1500, 2000);
+    o.type = 'sine'; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f0 * 1.5, t + 0.07);
+    o.connect(g); g.connect(master); env(g, t, 0.005, 0.07, 0.07); o.start(t); o.stop(t + 0.1);
+  };
+  // ぼよよん (ばね)
+  A.boing = function () {
+    if (!ok()) return;
+    const c = A.ctx, t = c.currentTime, o = c.createOscillator(), g = gainNode(0), lfo = c.createOscillator(), d = gainNode(40);
+    o.type = 'sine'; o.frequency.setValueAtTime(220, t); o.frequency.exponentialRampToValueAtTime(330, t + 0.4);
+    lfo.frequency.setValueAtTime(14, t); lfo.connect(d); d.connect(o.frequency);
+    o.connect(g); g.connect(master); env(g, t, 0.01, 0.16, 0.45);
+    o.start(t); lfo.start(t); o.stop(t + 0.5); lfo.stop(t + 0.5);
+  };
+  // かちん (部品がはまる)
+  A.kachin = function () {
+    if (!ok()) return;
+    const t = A.ctx.currentTime;
+    tone('triangle', 2600, t, 0.002, 0.12, 0.12); tone('sine', 3900, t + 0.01, 0.002, 0.06, 0.18);
+    tone('sine', 1568, t + 0.12, 0.004, 0.1, 0.4); tone('sine', 2093, t + 0.2, 0.004, 0.1, 0.5);
+  };
+  // ぷしゅー (小さなけむり)
+  A.puff = function () {
+    if (!ok()) return;
+    const c = A.ctx, t = c.currentTime, s = noiseSrc(), f = filter('lowpass', 600, 0.7), g = gainNode(0);
+    s.connect(f); f.connect(g); g.connect(master); env(g, t, 0.04, 0.2, 0.6);
+    s.start(t); s.stop(t + 0.75);
+    tone('sine', 420, t, 0.01, 0.06, 0.25);
+  };
+  // ぽんっ (部品がはずれる)
+  A.ponk = function () {
+    if (!ok()) return;
+    const c = A.ctx, t = c.currentTime, o = c.createOscillator(), g = gainNode(0);
+    o.type = 'sine'; o.frequency.setValueAtTime(380, t); o.frequency.exponentialRampToValueAtTime(900, t + 0.08);
+    o.connect(g); g.connect(master); env(g, t, 0.005, 0.18, 0.15); o.start(t); o.stop(t + 0.2);
+  };
+  // しゅるしゅる (タオルがほどける)
+  A.unwind = function (k) {
+    if (!ok()) return;
+    const c = A.ctx, t = c.currentTime, s = noiseSrc(), f = filter('bandpass', 1200, 2), g = gainNode(0);
+    f.frequency.setValueAtTime(800 + (k || 0) * 300, t); f.frequency.exponentialRampToValueAtTime(2400 + (k || 0) * 300, t + 0.18);
+    s.connect(f); f.connect(g); g.connect(master); env(g, t, 0.01, 0.16, 0.18);
+    s.start(t); s.stop(t + 0.25);
+  };
+  // ピッ (バックの合図。小さく)
+  A.beep = function () {
+    if (!ok()) return;
+    const t = A.ctx.currentTime;
+    tone('sine', 1180, t, 0.01, 0.07, 0.12);
+  };
+  // ぽわん (いまいち / あれれ)
+  A.powan = function () {
+    if (!ok()) return;
+    const c = A.ctx, t = c.currentTime, o = c.createOscillator(), g = gainNode(0), lfo = c.createOscillator(), d = gainNode(12);
+    o.type = 'sine'; o.frequency.setValueAtTime(620, t); o.frequency.exponentialRampToValueAtTime(440, t + 0.5);
+    lfo.frequency.value = 7; lfo.connect(d); d.connect(o.frequency);
+    o.connect(g); g.connect(master); env(g, t, 0.02, 0.14, 0.6);
+    o.start(t); lfo.start(t); o.stop(t + 0.7); lfo.stop(t + 0.7);
+  };
+  // ぴこぴこ (水玉・しましま など、おもしろい仕上がり)
+  A.piko = function () {
+    if (!ok()) return;
+    const t = A.ctx.currentTime;
+    [784, 988, 784, 1175].forEach((f, i) => tone('square', f, t + i * 0.11, 0.005, 0.035, 0.09));
+  };
+  // ファンファーレ (大成功)
+  A.fanfare = function () {
+    if (!ok()) return;
+    const t = A.ctx.currentTime;
+    [[523, 0], [659, 0.12], [784, 0.24], [1047, 0.38], [784, 0.56], [1047, 0.68]].forEach(([f, d], i) => {
+      tone('triangle', f, t + d, 0.01, i === 5 ? 0.16 : 0.12, i === 5 ? 0.9 : 0.2);
+      tone('sine', f * 2, t + d, 0.01, 0.03, 0.2);
+    });
+  };
+  // シールがもらえた音
+  A.sticker = function () {
+    if (!ok()) return;
+    const t = A.ctx.currentTime;
+    tone('sine', 1319, t, 0.005, 0.1, 0.18); tone('sine', 1760, t + 0.09, 0.005, 0.1, 0.35);
+  };
+  // ボタン (ことっ)
+  A.click = function () {
+    if (!ok()) return;
+    const t = A.ctx.currentTime;
+    tone('triangle', 520, t, 0.003, 0.1, 0.07);
+  };
   A.setMuted = function (m) { A.muted = m; };
 })();

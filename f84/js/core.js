@@ -14,7 +14,7 @@
     FINAL_X: E + TL + 560,  // 余韻で停車する位置 (車中心)
     APPROACH_SPEED: 44,
     BOOST_SPEED: 150,
-    CONVEYOR: 74,
+    CONVEYOR: 62,
     CAR_PX: 2.4             // 車テクスチャの解像度 (px / 単位)
   };
   // 各ステーション (x 座標)
