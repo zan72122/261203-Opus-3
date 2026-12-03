@@ -104,6 +104,7 @@
   let time = 0;
   let lastInput = 0;
   let everTouched = false;
+  let quietUntil = 0;
   let autoOn = false,
     autoT = 0,
     autoKind = 'wander',
@@ -160,7 +161,10 @@
   function scr(x, y, z) {
     return { x: view.px(x, y, z), y: view.py(x, y, z) };
   }
+  // おまかせ演出の名残りで、さわっていない結果がつかないように
+  const QUIET = { bridge: 1, swirl: 1, tear: 1, hedgehog: 1, snap: 1 };
   function outcome(id, sx, sy, cool) {
+    if (QUIET[id] && time < quietUntil) return false;
     if (lastOut[id] !== undefined && time - lastOut[id] < (cool || 6)) return false;
     lastOut[id] = time;
     const r = Book.hit(id);
@@ -791,6 +795,7 @@
   }
   function stopAuto() {
     autoOn = false;
+    quietUntil = time + 3;
     M0.spin = 0;
     if (M1.state === 'parked' && M1.lastPress > 1e8) M1.lastPress = time;
   }
@@ -856,7 +861,8 @@
       // 高さ
       if (m.pressing) {
         const z = m.zA;
-        const rate = z > 0.62 ? 0.22 : z > 0.44 ? 0.065 : 0.045;
+        // 最後はゆっくり：山がいちばん大きい時間を長めに楽しめる（約9秒押し続けるとくっつく）
+        const rate = z > 0.62 ? 0.22 : z > 0.44 ? 0.065 : 0.032;
         m.zA -= rate * dt;
         const floor = m.stuck > 0.05 ? 0.45 : 0.2;
         if (m.zA < floor) m.zA = floor;
