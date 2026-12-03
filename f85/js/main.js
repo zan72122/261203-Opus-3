@@ -68,9 +68,15 @@
   F85.onWater = onWater;
 
   function addCloud(x, y, s) {
-    if (sim.clouds.length >= 7) {
-      // いちばん古い雲を消していく
-      sim.clouds[0].out = true;
+    // 雲は多くても 6 つ。いちばん古い雲から消していく
+    const live = sim.clouds.filter((c) => !c.out);
+    if (live.length >= 6) live[0].out = true;
+    // 消えかけの雲がたまりすぎたら、いちばん薄いものをすぐ取りのぞく（重さ対策）
+    while (sim.clouds.length >= 9) {
+      let k = -1, ka = 2;
+      sim.clouds.forEach((c, i) => { if (c.out && c.a < ka) { ka = c.a; k = i; } });
+      if (k < 0) break;
+      sim.clouds.splice(k, 1);
     }
     sim.clouds.push({ x, y, s: s || 0.8 + rnd() * 0.5, a: 0, v: (rnd() * 3) | 0, vx: 9 + rnd() * 6, life: 0, out: false });
   }
@@ -88,7 +94,7 @@
       c.x += c.vx * dt;
       const clearing = tau > T.CLEAR[0] - 1;
       if (clearing) { c.out = true; c.x += c.vx * dt * 3; }
-      if (c.out) c.a = Math.max(0, c.a - dt * 0.45);
+      if (c.out) c.a = Math.max(0, c.a - dt * (sim.clouds.length > 7 ? 1.2 : 0.45));
       else c.a = Math.min(1, c.a + dt * 1.5);
       if (c.life > 16) c.out = true;
     }
