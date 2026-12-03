@@ -145,7 +145,8 @@
     const A = S.act;
     for (const k of KEYS) {
       const c = S.ctl[k];
-      c.kick = Math.max(0, c.kick - dt * 0.55);
+      // タップの勢いは時間とともに弱まる (1 秒に 2 回 ≒ ふつう、4 回以上 ≒ 回しすぎ)
+      c.kick = Math.max(0, c.kick - c.kick * dt * 1.2 - dt * 0.03);
       c.power = c.jam ? 0 : Math.max(c.kick, c.hold ? 1 : 0);
       if (!washing) c.power = 0;
       const target = c.power > 0.06 ? Math.min(1, 0.55 + c.power * 0.45) : 0;
@@ -415,9 +416,9 @@
   }
   // 回しすぎ: ぶるぶる → 部品が ぽろっ
   function overspin(k, c, dt) {
-    if (c.power > 1.75) { c.over += dt; c.wob = Math.max(c.wob, 0.3 + c.over * 0.5); }
+    if (c.power > 1.65) { c.over += dt; c.wob = Math.max(c.wob, 0.3 + c.over * 0.5); }
     else c.over = Math.max(0, c.over - dt * 1.5);
-    if (c.over > 1.1 && !c.jam) partOff(k);
+    if (c.over > 0.9 && !c.jam) partOff(k);
   }
 
   function sprayDrops(car, sx, half, a, dt, n) {

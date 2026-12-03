@@ -8,7 +8,7 @@
   Wsh.N = N; Wsh.SW = SW; Wsh.L0 = L0;
   Wsh.cx = i => L0 + SW * (i + 0.5);
   Wsh.segAt = lx => G.clamp(Math.floor((lx - L0) / SW), 0, N - 1);
-  Wsh.SOAP_MAX = 1.6; // これより多い泡は「泡の山」になる
+  Wsh.SOAP_MAX = 2.2; // これより多い泡は「泡の山」になる
 
   Wsh.create = function () {
     const a = [];
@@ -102,6 +102,7 @@
     }
     const mudAvg = (s.mudU + s.mudL) / 2;
     if (mode === 'good') s.streak = Math.max(0, s.streak - amt * 1.3);
+    else if (mode === 'wet') s.streak = Math.max(0, s.streak - amt * 0.45);
     else if (mode === 'drysoap') s.streak = Math.min(0.85, s.streak + amt * 0.5 * (mudAvg > 0.25 ? 1 : 0.3));
     else if (mode === 'dry') { s.streak = Math.min(0.9, s.streak + amt * 0.65 * (mudAvg > 0.3 ? 1 : 0.3)); s.dryScrub += amt; }
     if (brush) {
@@ -127,11 +128,24 @@
     if (s.wet < 0.2) s.dried = Math.min(1, s.dried + amt * 1.6);
   };
 
-  // 時間がたつと少しずつ乾く
+  // 時間がたつと少しずつ乾く。多すぎる泡はとなりへ広がり、はしからは床へこぼれる
   Wsh.tick = function (car, dt) {
-    for (const s of car.segs) {
+    const segs = car.segs;
+    for (let i = 0; i < N; i++) {
+      const s = segs[i];
       if (s.wet > 0) s.wet = Math.max(0, s.wet - dt * 0.012);
       if (s.wet < 0.2 && s.soft > 0) s.soft = Math.max(0, s.soft - dt * 0.02);
+      const over = s.soap - (Wsh.SOAP_MAX + 0.6);
+      if (over > 0) {
+        const d = over * Math.min(1, dt * 0.8);
+        s.soap -= d;
+        for (const j of [i - 1, i + 1]) {
+          if (j < 0 || j >= N) { if (Math.random() < dt * 12) G.fx.addFloorFoam(car.x + (j < 0 ? -270 : 270) + G.rand(-20, 20), 16); continue; }
+          const t = segs[j];
+          if (t.soap === 0) t.soapQ = s.soapQ;
+          t.soap += d / 2;
+        }
+      }
     }
   };
 
@@ -139,7 +153,7 @@
   Wsh.excess = function (car, i) { return Math.max(0, car.segs[i].soap - Wsh.SOAP_MAX); };
   Wsh.mountain = function (car) {
     let e = 0, full = 0;
-    for (let i = 0; i < N; i++) { const x = Wsh.excess(car, i); e += x; if (x > 1.0) full++; }
+    for (let i = 0; i < N; i++) { const x = Wsh.excess(car, i); e += x; if (x > 0.9) full++; }
     return { avg: e / N, full: full };
   };
 
@@ -164,8 +178,8 @@
   Wsh.grade = function (car) {
     const m = Wsh.summary(car);
     let key;
-    if (m.clean < 0.42) key = 'mud';
-    else if (m.soap > 0.3) key = 'foamcar';
+    if (m.soap > 0.3) key = 'foamcar';
+    else if (m.mud > 0.58) key = 'mud';
     else if (m.spots > 0.2) key = 'dots';
     else if (m.streak > 0.2) key = 'stripe';
     else if (m.clean >= 0.9 && m.wet < 0.3 && m.spots < 0.08 && m.tire < 0.5) key = 'gold';

@@ -181,7 +181,7 @@
     }
     ev.length = 0;
     const mt = Wsh.mountain(car);
-    if (mt.avg > 0.45 || mt.full >= 4) S.flags.mountain = true;
+    if (mt.avg > 0.6 || mt.full >= 5) S.flags.mountain = true;
     if (F.st.floorMax > 10) S.flags.floorfoam = true;
     if (car.dog.on && car.dog.wetEver) S.flags.wetdog = true;
   }

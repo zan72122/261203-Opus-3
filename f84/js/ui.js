@@ -214,18 +214,37 @@
     for (let i = U.pops.length - 1; i >= 0; i--) { U.pops[i].t += dt; if (U.pops[i].t > 1.2) U.pops.splice(i, 1); }
   };
   U.pops = [];
+  // シール帳は変わったときだけ描き直す (毎フレームは画像を 1 枚貼るだけ)
+  let barCv = null, barKey = '';
+  function barCache(L) {
+    const key = [G.W, G.H, G.rs, U.STICKERS.map(id => U.store.got[id] ? 1 : 0).join(''), U.pops.map(p => p.id).join(',')].join('|');
+    if (key === barKey && barCv) return barCv;
+    barKey = key;
+    const rs = G.rs, w = L.gap * (U.STICKERS.length - 1) + L.r * 3 + 8, h = L.r * 2.7 + 10;
+    if (!barCv) barCv = G.mkCanvas(1, 1);
+    barCv.width = Math.ceil(w * rs); barCv.height = Math.ceil(h * rs);
+    const x = barCv.getContext('2d');
+    x.setTransform(rs, 0, 0, rs, (-(L.x0 - L.r * 1.5) + 4) * rs, (-(L.y - L.r * 1.35) + 5) * rs);
+    x.fillStyle = 'rgba(20,60,110,0.22)';
+    G.world.roundRect(x, L.x0 - L.r * 1.5, L.y - L.r * 1.35, L.gap * (U.STICKERS.length - 1) + L.r * 3, L.r * 2.7, L.r * 1.35); x.fill();
+    for (let i = 0; i < U.STICKERS.length; i++) {
+      const id = U.STICKERS[i];
+      if (U.pops.some(p => p.id === id)) continue; // はねているシールは別に描く
+      U.drawIcon(x, id, L.x0 + i * L.gap, L.y, L.r, !!U.store.got[id]);
+    }
+    barCv._x = L.x0 - L.r * 1.5 - 4; barCv._y = L.y - L.r * 1.35 - 5; barCv._w = w; barCv._h = h;
+    return barCv;
+  }
   U.drawBar = function (ctx, a, t) {
     if (a < 0.02 && !U.flying.length) return;
     const L = U.barLayout();
     ctx.globalAlpha = a;
-    ctx.fillStyle = 'rgba(20,60,110,0.22)';
-    G.world.roundRect(ctx, L.x0 - L.r * 1.5, L.y - L.r * 1.35, L.gap * (U.STICKERS.length - 1) + L.r * 3, L.r * 2.7, L.r * 1.35); ctx.fill();
-    for (let i = 0; i < U.STICKERS.length; i++) {
-      const id = U.STICKERS[i];
-      let r = L.r;
-      const pop = U.pops.find(p => p.id === id);
-      if (pop) r *= 1 + 0.5 * Math.sin(Math.min(1, pop.t / 0.5) * Math.PI) * (pop.isNew ? 1.3 : 0.6);
-      U.drawIcon(ctx, id, L.x0 + i * L.gap, L.y, r, !!U.store.got[id]);
+    const cv = barCache(L);
+    ctx.drawImage(cv, cv._x, cv._y, cv._w, cv._h);
+    for (const pop of U.pops) {
+      const i = U.STICKERS.indexOf(pop.id);
+      const r = L.r * (1 + 0.5 * Math.sin(Math.min(1, pop.t / 0.5) * Math.PI) * (pop.isNew ? 1.3 : 0.6));
+      U.drawIcon(ctx, pop.id, L.x0 + i * L.gap, L.y, r, true);
     }
     ctx.globalAlpha = 1;
     // 飛んでいくシール

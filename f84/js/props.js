@@ -57,8 +57,6 @@
       const bx = a.ax - (tw.wind * a.len * 0.6);
       if (lx > Math.min(a.ax, bx) - a.w * 0.9 && lx < a.ax + a.w * 0.9 && ly > a.ay - 22 && ly < a.ay + a.len + 12) return 'towel';
     }
-    const d = car.dog;
-    if (d.on && car.win > 0.5 && Math.hypot(lx - P.DOG.x, ly - (P.DOG.y - 4)) < 22) return 'dog';
     if (lx > -186 && lx < -30 && ly > -196 && ly < -128) return 'window';
     return null;
   };
@@ -80,7 +78,7 @@
   P.toggleWindow = function (car) {
     car.winT = car.winT > 0.5 ? 0 : 1;
     G.audio.window(car.winT > 0.5);
-    if (car.winT > 0.5 && car.dog.on) { car.dog.happy = 1.2; setTimeout(() => { if (car.win > 0.4) P.bark(car); }, 450); }
+    if (car.dog.on) { car.dog.happy = 1.2; setTimeout(() => P.bark(car), car.winT > 0.5 ? 450 : 80); }
   };
   P.bark = function (car) {
     const d = car.dog;
