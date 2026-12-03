@@ -789,11 +789,16 @@ function boxOf(pts) {
   return [x0, y0, x1, y1];
 }
 function growBox(b, c) { if (c[0] < b[0]) b[0] = c[0]; if (c[1] < b[1]) b[1] = c[1]; if (c[2] > b[2]) b[2] = c[2]; if (c[3] > b[3]) b[3] = c[3]; }
-function drawBox(L, b) {
+// keep only the bounding box of a full-screen layer (saves canvas memory on iPad)
+function crop(L, b) {
   const x0 = clamp(Math.floor((b[0] - 2) * DPR), 0, L.width - 1), y0 = clamp(Math.floor((b[1] - 2) * DPR), 0, L.height - 1);
   const x1 = clamp(Math.ceil((b[2] + 2) * DPR), x0 + 1, L.width), y1 = clamp(Math.ceil((b[3] + 2) * DPR), y0 + 1, L.height);
-  ctx.drawImage(L, x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0);
+  const c = mk(x1 - x0, y1 - y0); c.getContext('2d').drawImage(L, x0, y0, x1 - x0, y1 - y0, 0, 0, x1 - x0, y1 - y0);
+  L.width = L.height = 0;
+  return { cv: c, x: x0, y: y0 };
 }
+function drawBox(C) { ctx.drawImage(C.cv, C.x, C.y); }
+function freeLayers() { for (const L of [bgL, fgL]) if (L) L.width = L.height = 0; for (const C of [sunL, rayL, cloudL]) if (C) C.cv.width = C.cv.height = 0; }
 function layer() { const c = mk(W * DPR, H * DPR); const g = c.getContext('2d'); g.setTransform(DPR, 0, 0, DPR, 0, 0); return [c, g]; }
 
 // tiled horizontal plane (yaw 0 ⇒ rows of constant z are horizontal lines)
@@ -893,7 +898,7 @@ function paintClouds() {
   const [c, g] = layer();
   blitWall(g, cloudCv, WIN_Y0 - 0.05, WIN_Y1 + 0.05);
   cloudBox = [0, Math.max(0, screenY(WIN_Y1 + 0.1, WALL_Z)), W, Math.min(H, screenY(WIN_Y0 - 0.1, WALL_Z))];
-  cloudL = c;
+  cloudL = crop(c, cloudBox);
 }
 function paintBackground() {
   const [c, g] = layer();
@@ -1024,7 +1029,7 @@ function paintSunDeck() {
   });
   g.restore();
   sunBox[1] = Math.max(sunBox[1], screenY(DECK_Y, WALL_Z) - 2);
-  sunL = c;
+  sunL = crop(c, sunBox);
 }
 function hull(pts) {
   pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -1053,7 +1058,7 @@ function paintRays() {
     growBox(rayBox, boxOf(hs));
   });
   rayBox = [Math.max(0, rayBox[0]), Math.max(0, rayBox[1]), Math.min(W, rayBox[2]), Math.min(H, rayBox[3])];
-  rayL = c;
+  rayL = crop(c, rayBox[2] > rayBox[0] ? rayBox : [0, 0, 1, 1]);
 }
 
 // =====================================================================================
@@ -1381,6 +1386,7 @@ function resize() {
   if (!QS.has('scale')) scale = Math.round(clamp(Math.sqrt(W * H / 110000), 2.25, 4.5) * 4) / 4; else scale = parseFloat(QS.get('scale'));
   interlace = QS.has('il') ? QS.get('il') === '1' : true;
   buildWater();
+  freeLayers();
   paintBackground(); paintClouds(); paintForeground(); paintSunDeck(); paintRays();
 }
 
@@ -1407,8 +1413,8 @@ function frame(tms) {
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   ctx.drawImage(bgL, 0, 0);
   const overcast = clamp((0.8 - st.sunI) / 0.5, 0, 1) * 0.85;
-  if (overcast > 0.01 && cloudBox[3] > cloudBox[1]) { ctx.globalAlpha = overcast; drawBox(cloudL, cloudBox); ctx.globalAlpha = 1; }
-  ctx.globalAlpha = clamp((st.sunI - 0.15) * 1.05, 0, 1); drawBox(sunL, sunBox); ctx.globalAlpha = 1;
+  if (overcast > 0.01 && cloudBox[3] > cloudBox[1]) { ctx.globalAlpha = overcast; drawBox(cloudL); ctx.globalAlpha = 1; }
+  ctx.globalAlpha = clamp((st.sunI - 0.15) * 1.05, 0, 1); drawBox(sunL); ctx.globalAlpha = 1;
   ctx.imageSmoothingEnabled = true;
   ctx.drawImage(wCv, 0, 0, bw, bh, 0, 0, bw * scale * DPR, bh * scale * DPR);
   ctx.drawImage(fgL, 0, 0);
@@ -1418,7 +1424,7 @@ function frame(tms) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalCompositeOperation = 'lighter';
   ctx.globalAlpha = clamp((st.sunI - 0.2) * 1.2 + Math.sin(now * 0.31) * 0.05, 0, 1);
-  if (rayBox[2] > rayBox[0]) drawBox(rayL, rayBox);
+  if (rayBox[2] > rayBox[0]) drawBox(rayL);
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   drawMotes(ctx, clamp((st.sunI - 0.25) * 1.3, 0, 1));
