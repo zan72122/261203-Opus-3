@@ -94,12 +94,18 @@ const SOLIDS = ['#f48fb1', '#ffd447', '#7fd6ad', '#64bdf2', '#b59be0', '#ff9a57'
 
 // ---------------------------------------------------------------- canvas
 const bgCv = document.getElementById('bg');
+const shCv = document.getElementById('sh');   // 影だけの低解像度レイヤー（ぼけた影なので粗くてよい）
 const cv = document.getElementById('cv');
 const bctx = bgCv.getContext('2d');
+const sctx = shCv.getContext('2d');
+const SH_DPR = 0.5;
 const ctx = cv.getContext('2d');
 let W = 0, H = 0, MIN = 0, DPR = 1;
-let qualityDpr = Math.min(window.devicePixelRatio || 1, 2);
-let BANDS_K = 4;
+// 大きな画面では描画ピクセル数に上限を設ける（iPad Pro 12.9" で DPR≈1.73、11" は 2 のまま）
+const PIXEL_BUDGET = 4.2e6;
+let qualityDpr = Math.min(window.devicePixelRatio || 1, 2,
+  Math.max(1, Math.sqrt(PIXEL_BUDGET / Math.max(1, window.innerWidth * window.innerHeight))));
+let BANDS_K = 3;
 
 function resize() {
   W = Math.max(1, window.innerWidth); H = Math.max(1, window.innerHeight); MIN = Math.min(W, H);
@@ -108,6 +114,8 @@ function resize() {
     c.width = Math.round(W * DPR); c.height = Math.round(H * DPR);
     c.style.width = W + 'px'; c.style.height = H + 'px';
   }
+  shCv.width = Math.round(W * SH_DPR); shCv.height = Math.round(H * SH_DPR);
+  shCv.style.width = W + 'px'; shCv.style.height = H + 'px';
   drawBackground();
   layoutAfter();
   for (const h of hangers) h.cv = null;
@@ -150,10 +158,10 @@ function drawBackground() {
 }
 
 // ---------------------------------------------------------------- honeycomb ball geometry
-const T_REL = 0.075;      // 閉じた束の厚み（半径比）
-const COVER_R = 0.962;    // 表紙の半径（薄紙より少し小さい）
-const SCALES = [1, 0.958, 0.895, 0.8, 0.66];   // 奥行きの層（中心へ向かう錐）
-const DEPTHF = [1.0, 0.8, 0.64, 0.5];
+const T_REL = 0.1;        // 閉じた束の厚み（半径比）
+const COVER_R = 0.985;    // 表紙の半径（薄紙より少し小さい）
+const SCALES = [1, 0.95, 0.87, 0.74];   // 奥行きの層（中心へ向かう錐）
+const DEPTHF = [1.0, 0.78, 0.58];
 const LIGHT = (() => { const v = [-0.42, 0.6, 0.68]; const n = Math.hypot(v[0], v[1], v[2]); return v.map((x) => x / n); })();
 const LX = LIGHT[0], LY = LIGHT[1], LZ = LIGHT[2];
 const F_EVEN = [1, 1, 0, 0];   // 偶数番目の紙: 頂点タイプごとの貼り合わせ側
@@ -228,6 +236,7 @@ function rotMat(yaw, pitch, roll) {
 }
 
 const stats = { verts: 0, quads: 0, hexes: 0, calls: 0 };
+const DBG = { noShadow: false, noOverlay: false, noBody: false, noEdges: false, noBands: false, noHex: false };
 
 function fillBucketSet(c, set, stride, shades) {
   const used = set.used;
@@ -248,12 +257,26 @@ function fillBucketSet(c, set, stride, shades) {
   }
 }
 
+function drawSoftShadow(c, minX, maxX, minY, maxY, R, alpha) {
+  const sw = (maxX - minX) * 0.55 + R * 0.04, sh = (maxY - minY) * 0.52;
+  if (sh <= 0) return;
+  const scx = (minX + maxX) / 2 + R * 0.1, scy = (minY + maxY) / 2 + R * 0.13;
+  c.save();
+  c.translate(scx, scy); c.scale(sw / sh, 1);
+  const g = c.createRadialGradient(0, 0, sh * 0.2, 0, 0, sh * 1.12);
+  g.addColorStop(0, 'rgba(84,58,36,' + (0.26 * alpha).toFixed(3) + ')');
+  g.addColorStop(0.6, 'rgba(84,58,36,' + (0.12 * alpha).toFixed(3) + ')');
+  g.addColorStop(1, 'rgba(84,58,36,0)');
+  c.fillStyle = g; c.beginPath(); c.arc(0, 0, sh * 1.12, 0, TAU); c.fill();
+  c.restore();
+}
+
 /**
- * v: { cx, cy, R, yaw, pitch, roll, F, open(0..1), closed(0..1), bands, lw, shadow }
+ * v: { cx, cy, R, yaw, pitch, roll, F, open(0..1), closed(0..1), bands, lw, shadow, overlay, rim }
  */
 function renderBall(c, b, v) {
   const N = b.N, V = b.V, R = v.R, F = v.F || R * 5;
-  const K = v.bands;
+  const K = DBG.K != null ? DBG.K : v.bands;
   const Theta = Math.max(1e-5, v.open * TAU);
   const dth = Theta / N, th0 = -Theta / 2;
   const m = rotMat(v.yaw, v.pitch, v.roll);
@@ -304,26 +327,21 @@ function renderBall(c, b, v) {
   }
   stats.verts += b.NV;
 
-  // ---- 壁の影
-  if (v.shadow && maxX > minX) {
-    const sw = (maxX - minX) * 0.55 + R * 0.04, sh = (maxY - minY) * 0.52;
-    const scx = (minX + maxX) / 2 + R * 0.1, scy = (minY + maxY) / 2 + R * 0.13;
-    c.save();
-    c.translate(scx, scy); c.scale(sw / sh, 1);
-    const g = c.createRadialGradient(0, 0, sh * 0.2, 0, 0, sh * 1.12);
-    g.addColorStop(0, 'rgba(84,58,36,' + (0.26 * v.shadow).toFixed(3) + ')');
-    g.addColorStop(0.6, 'rgba(84,58,36,' + (0.12 * v.shadow).toFixed(3) + ')');
-    g.addColorStop(1, 'rgba(84,58,36,0)');
-    c.fillStyle = g; c.beginPath(); c.arc(0, 0, sh * 1.12, 0, TAU); c.fill();
-    c.restore();
-  }
+  // ---- 壁の影（スプライト内に焼き込むときだけここで描く）
+  if (v.shadow && maxX > minX && !DBG.noShadow) drawSoftShadow(c, minX, maxX, minY, maxY, R, v.shadow);
 
   const coversBehind = Theta > Math.PI;
+  const dpr = v.dpr || DPR;
+  const minArea = 1.4 / (dpr * dpr);     // これより小さい細片は描かない（画面上でほぼ見えない）
+  const minLen2 = 0.5 / (dpr * dpr);
+  const edgeVis = DBG.edgeVis != null ? DBG.edgeVis : Theta > 4 ? 0.06 : -0.05;   // 全開に近いときは真横向きの密集した縁を省く
+  const rimK = v.rim == null ? 1 : v.rim;   // ふちの暗さ（球のへり）
   if (coversBehind) drawCovers(c, b, v, m, Theta, th0, T, F);
 
   // ---- 1) 筒の奥（六角形の口）
   BK_IN.reset();
-  for (let k = -1; k < N; k++) {
+  const hexStride = Math.max(1, Math.floor(Math.max(dth * R, (T * closed) / N) * (v.dpr || DPR) >= 0.35 ? 1 : 2));
+  for (let k = -1; k < N; k += (k < 0 || k + hexStride >= N) ? 1 : hexStride) {
     const ci = b.sc[k + 1] * NL;
     const rA = (k + 1) * V, rB = rA + V;
     for (let j = k & 1 ? b.j3 : b.j1; j + 3 < V; j += 4) {
@@ -333,13 +351,15 @@ function renderBall(c, b, v) {
       if (sl[j] === sl[j + 3]) continue;
       const nx = qx[i1] + qx[i2] + qx[i4] + qx[i5], ny = qy[i1] + qy[i2] + qy[i4] + qy[i5], nz = qz[i1] + qz[i2] + qz[i4] + qz[i5];
       const d = (nx * LX + ny * LY + nz * LZ) / (Math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-6);
-      const lum = 0.3 + 0.16 * (d > 0 ? d : d * 0.5);
+      const vq = vv * 0.25;
+      const lum = (0.25 + 0.26 * (d > 0 ? d : d * 0.3)) * (1 - rimK * 0.3 * (1 - (vq > 0 ? Math.sqrt(vq) : 0)));
       const bk = BK_IN.get(ci + lumLevel(lum));
       bk.ensure(12);
       const buf = bk.buf; let n = bk.n;
       // 向きをそろえる（nonzero で穴が開かないように）
       const ax = sx0[i0], ay = sy0[i0];
       const area = (sx0[i2] - ax) * (sy0[i4] - ay) - (sx0[i4] - ax) * (sy0[i2] - ay);
+      if (area < minArea * 0.5 && area > -minArea * 0.5) { stats.culled = (stats.culled || 0) + 1; continue; }
       if (area >= 0) {
         buf[n++] = ax; buf[n++] = ay; buf[n++] = sx0[i1]; buf[n++] = sy0[i1]; buf[n++] = sx0[i2]; buf[n++] = sy0[i2];
         buf[n++] = sx0[i3]; buf[n++] = sy0[i3]; buf[n++] = sx0[i4]; buf[n++] = sy0[i4]; buf[n++] = sx0[i5]; buf[n++] = sy0[i5];
@@ -356,7 +376,10 @@ function renderBall(c, b, v) {
   for (let bd = 0; bd < K; bd++) BK_BAND[bd].reset();
   BK_EDGE.reset();
   const sxs = b.sx, sys = b.sy;
-  for (let k = 0; k < N; k++) {
+  // 紙どうしが画面上で 1px 未満しか離れていないときは間引く（閉じた束・開きはじめ）
+  const sep = Math.max(dth * R, (T * closed) / N) * (v.dpr || DPR);
+  const stride = sep >= 0.7 ? 1 : Math.min(6, Math.ceil(0.7 / Math.max(sep, 0.05)));
+  for (let k = 0; k < N; k += (k + stride < N || k === N - 1) ? stride : N - 1 - k) {
     const ci = b.sc[k + 1] * NL;
     const row = (k + 1) * V;
     for (let j = 0; j < V - 1; j++) {
@@ -370,10 +393,14 @@ function renderBall(c, b, v) {
       const ml = Math.sqrt(mx * mx + my * my + mz * mz) + 1e-6;
       const sdot = (mx * LX + my * LY + mz * LZ) / ml;
       // ふち（光をひろう薄紙の切り口）
-      const elum = 0.95 + 0.5 * (sdot > 0 ? sdot : 0) + 0.18 * (sdot < 0 ? sdot : 0);
-      const ebk = BK_EDGE.get(ci + lumLevel(elum));
-      ebk.ensure(4);
-      ebk.buf[ebk.n++] = sx0[a]; ebk.buf[ebk.n++] = sy0[a]; ebk.buf[ebk.n++] = sx0[e]; ebk.buf[ebk.n++] = sy0[e];
+      const vr = 1 - rimK * 0.28 * (1 - (vmin > 0 ? Math.sqrt(vmin) : 0));
+      const elum = (0.8 + 0.7 * (sdot > 0 ? sdot : 0) + 0.32 * (sdot < 0 ? sdot : 0)) * vr;
+      const ex0 = sx0[a], ey0 = sy0[a], ex1 = sx0[e], ey1 = sy0[e];
+      if (vmin > edgeVis && (ex1 - ex0) * (ex1 - ex0) + (ey1 - ey0) * (ey1 - ey0) > minLen2) {
+        const ebk = BK_EDGE.get(ci + lumLevel(elum));
+        ebk.ensure(4);
+        ebk.buf[ebk.n++] = ex0; ebk.buf[ebk.n++] = ey0; ebk.buf[ebk.n++] = ex1; ebk.buf[ebk.n++] = ey1;
+      }
       if (vmin <= 0.015 || K === 0) continue;
       // 壁の法線（壁は中心を通る平面）
       let nx = ay * ez - az * ey, ny = az * ex - ax * ez, nz = ax * ey - ay * ex;
@@ -381,7 +408,7 @@ function renderBall(c, b, v) {
       nx /= nl; ny /= nl; nz /= nl;
       if (-nx * mx - ny * my + nz * (F - mz) < 0) { nx = -nx; ny = -ny; nz = -nz; }
       const nd = nx * LX + ny * LY + nz * LZ;
-      const g = 0.76 + 0.34 * sdot;
+      let g = (0.64 + 0.52 * sdot) * vr; if (g < 0.3) g = 0.3;
       let lum = (0.44 + 0.62 * (nd > 0 ? nd : 0) + 0.34 * (nd < 0 ? -nd : 0)) * g;   // 裏からの光も透ける
       if (f[a] === f[e]) lum *= 0.9;   // のりで二重になった壁
       const clm = (cl[j] + cl[j + 1]) * 0.5;
@@ -395,6 +422,7 @@ function renderBall(c, b, v) {
         const s0x = sxs[bd], s0y = sys[bd], s1x = sxs[bd + 1], s1y = sys[bd + 1];
         const p0x = s0x[a], p0y = s0y[a], p1x = s0x[e], p1y = s0y[e], p2x = s1x[e], p2y = s1y[e], p3x = s1x[a], p3y = s1y[a];
         const area = (p1x - p0x) * (p3y - p0y) - (p3x - p0x) * (p1y - p0y);
+        if (area < minArea && area > -minArea) continue;
         if (area >= 0) { buf[n++] = p0x; buf[n++] = p0y; buf[n++] = p1x; buf[n++] = p1y; buf[n++] = p2x; buf[n++] = p2y; buf[n++] = p3x; buf[n++] = p3y; }
         else { buf[n++] = p3x; buf[n++] = p3y; buf[n++] = p2x; buf[n++] = p2y; buf[n++] = p1x; buf[n++] = p1y; buf[n++] = p0x; buf[n++] = p0y; }
         bk.n = n;
@@ -404,21 +432,42 @@ function renderBall(c, b, v) {
   }
 
   const shades = b.shades;
-  fillBucketSet(c, BK_IN, 12, shades);
-  for (let bd = K - 1; bd >= 0; bd--) fillBucketSet(c, BK_BAND[bd], 8, shades);
+  if (!DBG.noHex) fillBucketSet(c, BK_IN, 12, shades);
+  if (!DBG.noBands) for (let bd = K - 1; bd >= 0; bd--) fillBucketSet(c, BK_BAND[bd], 8, shades);
   // ふち
-  c.lineWidth = v.lw; c.lineCap = 'round';
+  c.lineWidth = v.lw; c.lineCap = 'butt';
   const used = BK_EDGE.used;
-  for (let u = 0; u < used.length; u++) {
+  for (let u = 0; u < (DBG.noEdges ? 0 : used.length); u++) {
     const key = used[u]; const bk = BK_EDGE.b[key]; const buf = bk.buf, n = bk.n;
     c.strokeStyle = shades[(key / NL) | 0][key % NL];
     c.beginPath();
-    for (let i = 0; i < n; i += 4) { c.moveTo(buf[i], buf[i + 1]); c.lineTo(buf[i + 2], buf[i + 3]); }
+    let lx = NaN, ly = NaN;
+    for (let i = 0; i < n; i += 4) {
+      if (buf[i] !== lx || buf[i + 1] !== ly) c.moveTo(buf[i], buf[i + 1]);
+      lx = buf[i + 2]; ly = buf[i + 3];
+      c.lineTo(lx, ly);
+    }
     c.stroke();
     stats.calls++;
   }
 
   if (!coversBehind) drawCovers(c, b, v, m, Theta, th0, T, F);
+  // 球としての陰影（全開のときだけ。光の当たる側をほんのり明るく、ふちを少し暗く）
+  const full = smooth((v.open - 0.95) / 0.05);
+  if (full > 0 && v.overlay && !DBG.noOverlay) {
+    const Rs = R * F / Math.sqrt(F * F - R * R);
+    const Re = Rs * 0.985;
+    const lg = c.createRadialGradient(cx + Rs * 0.08, cy + Rs * 0.1, Rs * 0.45, cx, cy, Re);
+    lg.addColorStop(0, 'rgba(60,36,24,0)');
+    lg.addColorStop(0.75, 'rgba(60,36,24,' + (0.1 * full).toFixed(3) + ')');
+    lg.addColorStop(1, 'rgba(60,36,24,' + (0.22 * full).toFixed(3) + ')');
+    c.fillStyle = lg; c.beginPath(); c.arc(cx, cy, Re, 0, TAU); c.fill();
+    const hx = cx - Rs * 0.36, hy = cy - Rs * 0.42;
+    const hg = c.createRadialGradient(hx, hy, 0, hx, hy, Rs * 0.95);
+    hg.addColorStop(0, 'rgba(255,251,242,' + (0.2 * full).toFixed(3) + ')');
+    hg.addColorStop(1, 'rgba(255,251,242,0)');
+    c.fillStyle = hg; c.beginPath(); c.arc(cx, cy, Re, 0, TAU); c.fill();
+  }
   return { minX, maxX, minY, maxY };
 }
 
@@ -456,12 +505,16 @@ function drawCovers(c, b, v, m, Theta, th0, T, F) {
       c.moveTo(coverPts[0], coverPts[1]);
       for (let i = 1; i <= n; i++) c.lineTo(coverPts[i * 2], coverPts[i * 2 + 1]);
       c.closePath();
-      if (pass === 0) { c.fillStyle = 'rgb(176,160,140)'; c.fill(); }
+      if (pass === 0) { c.fillStyle = 'rgb(150,128,102)'; c.fill(); }
       else {
-        const base = [0.955, 0.93, 0.885];
-        c.fillStyle = css(base.map((x) => clamp(x * lum, 0, 1)));
+        // 厚紙: 上ほど明るい（上からの光）
+        const base = [0.94, 0.895, 0.82];
+        const gr = c.createLinearGradient(coverPts[2 * n], coverPts[2 * n + 1], coverPts[0], coverPts[1]);
+        gr.addColorStop(0, css(base.map((x) => clamp(x * (lum + 0.07), 0, 1))));
+        gr.addColorStop(1, css(base.map((x) => clamp(x * (lum - 0.1), 0, 1))));
+        c.fillStyle = gr;
         c.fill();
-        c.strokeStyle = 'rgba(140,118,92,0.55)'; c.lineWidth = Math.max(0.6, v.lw * 0.8); c.stroke();
+        c.strokeStyle = 'rgba(128,104,78,0.6)'; c.lineWidth = Math.max(0.6, v.lw * 0.8); c.stroke();
       }
     }
   }
@@ -565,12 +618,18 @@ const S = {
 };
 let main = null;
 let hangers = [];      // 余韻で吊るされるボール
+// 品質ティア（起動直後のベンチで決める。?q=hi|mid|lo で固定も可）
+const TIERS = { hi: { N: 80, K: 3, sub: 64 }, mid: { N: 72, K: 3, sub: 56 }, lo: { N: 64, K: 2, sub: 48 } };
+const qParam = (location.search.match(/[?&]q=(hi|mid|lo)/) || [])[1];
+let tier = TIERS[qParam || 'hi'];
+let tierName = qParam || 'hi';
+let benchDone = !!qParam;
 let replayIcon = null;
 let afterLayout = null;
 
 function newMain() {
   const pal = PALETTES[S.paletteIdx % PALETTES.length];
-  main = new Ball({ N: 90, seed: S.seed, colors: pal });
+  main = new Ball({ N: tier.N, seed: S.seed, colors: pal });
   main.cv = null;
 }
 
@@ -580,6 +639,7 @@ function resetGame() {
   newMain();
   hangers = [];
   mainHang = null;
+  replayIcon = null;
 }
 
 // 余韻の配置（画面の向きで切り替え）
@@ -752,7 +812,7 @@ function beginAfter() {
     const hsl = rgb2hsl(base);
     const alt = hsl2rgb(hsl[0], hsl[1], clamp(hsl[2] * 0.93, 0, 1));
     const altHex = '#' + alt.map((x) => Math.round(x * 255).toString(16).padStart(2, '0')).join('');
-    const ball = new Ball({ N: 64, seed: S.seed + i * 31, colors: [SOLIDS[ci], altHex], sheetColor: (k, rr) => (rr() < 0.3 ? 1 : 0) });
+    const ball = new Ball({ N: tier.sub, seed: S.seed + i * 31, colors: [SOLIDS[ci], altHex], sheetColor: (k, rr) => (rr() < 0.3 ? 1 : 0) });
     hangers.push(new Hanger(ball, i, false));
   }
   mainHang = new Hanger(main, 0, true);
@@ -799,11 +859,11 @@ function mainView() {
     const o = S.open;
     const idle = S.t - S.lastInput;
     const wob = (1 - smooth(o * 4)) * (0.05 * Math.sin(S.t * 1.3));
-    S.yaw = 0.78 * Math.pow(1 - o, 1.6) + wob;
+    S.yaw = 0.62 * Math.pow(1 - o, 1.6) + wob;
     S.pitch = 0.2 + 0.03 * Math.sin(S.t * 0.8) * (1 - o);
     let R = Rbig;
     if (ph === 'snap') R *= 1 + 0.045 * Math.sin(Math.min(1, S.pt / 0.55) * Math.PI) * (1 - S.pt / 0.7);
-    S.R = R; S.cx = W / 2; S.cy = H / 2 + 0.035 * MIN + (1 - smooth(o * 3)) * Math.sin(S.t * 1.1) * 3;
+    S.R = R; S.cx = W / 2 - 0.5 * R * Math.sin(S.yaw) * (1 - smooth(o * 2.5)); S.cy = H / 2 + 0.035 * MIN + (1 - smooth(o * 3)) * Math.sin(S.t * 1.1) * 3;
     v = { cx: S.cx, cy: S.cy, R, yaw: S.yaw, pitch: S.pitch, roll: 0, open: o, closed: 1 - smooth((o * TAU) / (T_REL * 1.4)) };
     void idle;
   } else if (ph === 'reveal') {
@@ -828,7 +888,8 @@ function mainView() {
   v.F = v.R * 4.6;
   v.bands = BANDS_K;
   v.lw = Math.max(0.7, v.R * 0.0032);
-  v.shadow = 1;
+  v.shadow = 0;      // 影は別レイヤー
+  v.overlay = false; // 陰影は色に織り込み済み（重ね塗りしない）
   return v;
 }
 
@@ -857,6 +918,9 @@ function drawHint(v) {
     const tip = tips[s];
     const dir = s === 0 ? -1 : 1;
     const x = tip.x + dir * (dist + MIN * 0.02), y = tip.y;
+    ctx.strokeStyle = 'rgba(90,64,40,' + (0.22 * a).toFixed(3) + ')';
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(x + 1.5, y + 2, r0 * (1 + 0.25 * cyc), 0, TAU); ctx.stroke();
     const g = ctx.createRadialGradient(x, y, 0, x, y, r0 * 1.8);
     g.addColorStop(0, 'rgba(255,255,255,' + (0.85 * a).toFixed(3) + ')');
     g.addColorStop(0.5, 'rgba(255,255,255,' + (0.45 * a).toFixed(3) + ')');
@@ -878,17 +942,17 @@ function spriteFor(h) {
   c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, size, size);
   c.setTransform(DPR, 0, 0, DPR, 0, 0);
   const half = size / 2 / DPR;
-  renderBall(c, h.ball, { cx: half, cy: half, R: h.R, yaw: h.yaw, pitch: h.pitch, roll: 0, F: h.R * 6, open: 1, closed: 0, bands: Math.min(3, BANDS_K), lw: Math.max(0.6, h.R * 0.004), shadow: 0 });
+  renderBall(c, h.ball, { cx: half, cy: half, R: h.R, yaw: h.yaw, pitch: h.pitch, roll: 0, F: h.R * 6, open: 1, closed: 0, bands: Math.min(3, BANDS_K), lw: Math.max(0.6, h.R * 0.004), shadow: 0, overlay: true });
   h.rYaw = h.yaw; h.rPitch = h.pitch; h.age = 0;
 }
 
 function drawHangerShadow(x, y, R, alpha) {
   const sx = x + R * 0.16, sy = y + R * 0.2;
-  const g = ctx.createRadialGradient(sx, sy, R * 0.2, sx, sy, R * 1.2);
-  g.addColorStop(0, 'rgba(84,58,36,' + (0.2 * alpha).toFixed(3) + ')');
-  g.addColorStop(0.6, 'rgba(84,58,36,' + (0.09 * alpha).toFixed(3) + ')');
+  const g = sctx.createRadialGradient(sx, sy, R * 0.2, sx, sy, R * 1.2);
+  g.addColorStop(0, 'rgba(84,58,36,' + (0.22 * alpha).toFixed(3) + ')');
+  g.addColorStop(0.6, 'rgba(84,58,36,' + (0.1 * alpha).toFixed(3) + ')');
   g.addColorStop(1, 'rgba(84,58,36,0)');
-  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(sx, sy, R * 1.2, 0, TAU); ctx.fill();
+  sctx.fillStyle = g; sctx.beginPath(); sctx.arc(sx, sy, R * 1.2, 0, TAU); sctx.fill();
 }
 
 function drawString(x0, y0, x1, y1, alpha) {
@@ -910,17 +974,22 @@ function drawHanger(h) {
   ctx.restore();
 }
 
+let spriteTick = 0;
 function render() {
-  stats.verts = stats.quads = stats.hexes = stats.calls = 0;
+  stats.verts = stats.quads = stats.hexes = stats.calls = stats.culled = 0;
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.clearRect(0, 0, W, H);
   ctx.lineJoin = 'round';
+  sctx.setTransform(SH_DPR, 0, 0, SH_DPR, 0, 0);
+  sctx.clearRect(0, 0, W, H);
   const ph = S.phase;
   const v = mainView();
   if (ph === 'toAfter' || ph === 'after') {
     // スプライトの更新（1フレームに1つずつ、古いものから）
     let best = null, bestScore = 0.004;
+    spriteTick++;
     for (const h of hangers) {
+      if (h.cv && (spriteTick & 1)) break;
       if (!h.cv) { best = h; break; }
       const sc = Math.abs(h.yaw - h.rYaw) * h.R + h.age * 0.002;
       if (sc > bestScore) { bestScore = sc; best = h; }
@@ -932,10 +1001,12 @@ function render() {
     const k = ph === 'after' ? 1 : smooth(S.pt / TO_AFTER_DUR * 1.6 - 0.3);
     const tp = topPoint(v);
     if (k > 0) drawString(mainHang.px, mainHang.pivotY(), lerp(tp.x, tp.x, 1), tp.y, k);
-    renderBall(ctx, main, v);
+    const bb = renderBall(ctx, main, v);
+    if (!DBG.noShadow) drawSoftShadow(sctx, bb.minX, bb.maxX, bb.minY, bb.maxY, v.R, 1);
     if (k < 1) drawLoop(ctx, v, 1 - k);
   } else {
-    renderBall(ctx, main, v);
+    const bb = renderBall(ctx, main, v);
+    if (!DBG.noShadow) drawSoftShadow(sctx, bb.minX, bb.maxX, bb.minY, bb.maxY, v.R, 1);
     drawLoop(ctx, v, 1);
     drawHint(v);
   }
@@ -973,6 +1044,37 @@ function drawReplayIcon() {
   ctx.restore();
 }
 
+// ---------------------------------------------------------------- 起動時ベンチ
+// 開き途中（いちばん図形が多い状態）を実際に描いて、ラスタまで含めた時間を測る。
+function startupBench() {
+  benchDone = true;
+  try {
+    const R = 0.385 * MIN;
+    const v = { cx: W / 2, cy: H / 2, R, yaw: 0.2, pitch: 0.2, roll: 0, F: R * 4.6, open: 0.5, closed: 0, bands: 3, lw: 1, shadow: 0, overlay: false };
+    const probe = new Ball({ N: 80, seed: 3, colors: PALETTES[0] });
+    const once = (draw) => {
+      ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.clearRect(0, 0, W, H);
+      const t0 = performance.now();
+      if (draw) renderBall(ctx, probe, v);
+      ctx.getImageData(0, 0, 1, 1);
+      return performance.now() - t0;
+    };
+    once(true); once(false);
+    const base = Math.min(once(false), once(false));
+    const cost = Math.min(once(true), once(true), once(true)) - base;
+    perf.benchCost = cost;
+    const name = cost <= 14 ? 'hi' : cost <= 22 ? 'mid' : 'lo';
+    perf.tier = name;
+    if (name !== tierName) {
+      tierName = name; tier = TIERS[name];
+      BANDS_K = Math.min(BANDS_K, tier.K);
+      if (name === 'lo' && qualityDpr > 1.5) { qualityDpr = 1.5; resize(); }
+      if (S.phase === 'open' && S.open < 0.02) newMain();
+    }
+  } catch (e) { /* 測れなくても続行 */ }
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.clearRect(0, 0, W, H);
+}
+
 // ---------------------------------------------------------------- loop & perf
 const perf = { frames: 0, renderMs: 0, intervalMs: 0, maxRender: 0, hist: [], slow: 0 };
 let lastT = 0;
@@ -982,6 +1084,7 @@ function frame(now) {
   let dt = (now - lastT) / 1000; lastT = now;
   const interval = dt * 1000;
   dt = clamp(dt, 0, 1 / 20);
+  if (!benchDone && S.t > 1.0) { startupBench(); lastT = performance.now(); }
   update(dt);
   const t0 = performance.now();
   render();
@@ -990,18 +1093,26 @@ function frame(now) {
   perf.renderMs = perf.renderMs * 0.95 + ms * 0.05;
   perf.intervalMs = perf.intervalMs * 0.95 + interval * 0.05;
   perf.maxRender = Math.max(perf.maxRender * 0.995, ms);
-  adaptQuality();
+  adaptQuality(interval);
 }
 // 重いときは解像度と奥行き層を下げる
-function adaptQuality() {
-  if (perf.frames < 90 || document.hidden) return;
-  if (perf.intervalMs > 24 && perf.renderMs > 9) perf.slow++; else perf.slow = Math.max(0, perf.slow - 1);
-  if (perf.slow > 90) {
-    perf.slow = 0; perf.frames = 0;
-    if (BANDS_K > 3) { BANDS_K = 3; }
-    else if (qualityDpr > 1.25) { qualityDpr = Math.max(1.25, qualityDpr - 0.25); resize(); }
-    else if (BANDS_K > 2) { BANDS_K = 2; }
-  }
+// 直近 1 秒の平均フレーム間隔が 22ms を超えたら一段下げる（上げ直しはしない）
+const adapt = { acc: 0, n: 0, since: 0 };
+function adaptQuality(interval) {
+  if (document.hidden || perf.frames < 30) return;
+  // パチンと鳴る瞬間〜見せ場の頭では解像度を切り替えない
+  if (S.phase === 'snap' || (S.phase === 'reveal' && S.pt < 2.5)) { adapt.acc = adapt.n = 0; return; }
+  adapt.acc += Math.min(interval, 100); adapt.n++;
+  if (adapt.acc < 1000) return;
+  const avg = adapt.acc / adapt.n;
+  adapt.acc = adapt.n = 0;
+  perf.lastAvg = avg;
+  if (avg <= 22) return;
+  perf.downgrades = (perf.downgrades || 0) + 1;
+  if (qualityDpr > 1.5) { qualityDpr = Math.max(1.5, qualityDpr - 0.25); resize(); }
+  else if (qualityDpr > 1.25) { qualityDpr = 1.25; resize(); }
+  else if (BANDS_K > 2) BANDS_K = 2;
+  else if (qualityDpr > 1) { qualityDpr = 1; resize(); }
 }
 
 window.addEventListener('resize', resize);
@@ -1015,9 +1126,15 @@ requestAnimationFrame(frame);
 
 // テスト用フック（画面には出ない）
 window.__f86 = {
-  S, perf, stats,
-  get quality() { return { dpr: DPR, bands: BANDS_K }; },
+  S, perf, stats, DBG,
+  get quality() { return { dpr: DPR, bands: BANDS_K, tier: tierName, N: main.N, benchCost: perf.benchCost }; },
   setOpen(v) { S.open = v; S.target = v; },
+  // 強制ラスタライズ込みで n フレーム描画して平均 ms を返す（性能確認用）
+  bench(n) {
+    const t0 = performance.now();
+    for (let i = 0; i < n; i++) { update(1 / 60); render(); ctx.getImageData(0, 0, 1, 1); }
+    return (performance.now() - t0) / n;
+  },
   skipTo(ph) {
     if (ph === 'reveal') { S.open = 1; S.phase = 'reveal'; S.pt = 0; }
     if (ph === 'after') { S.open = 1; S.phase = 'reveal'; S.pt = 0; mainView(); beginAfter(); }
