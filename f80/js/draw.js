@@ -831,9 +831,10 @@
   };
 
   // a clamp knob that popped off, lying on its side (world position, roll angle)
-  D.looseKnob = function (ctx, cam, x, y, z, roll) {
-    const p = cam.p(x, y, z + 0.028);
-    const r = 0.028 * cam.s, len = 0.03 * cam.s;
+  D.looseKnob = function (ctx, cam, x, y, z, roll, k) {
+    k = k || 1;
+    const p = cam.p(x, y, z + 0.028 * k);
+    const r = 0.028 * cam.s * k, len = 0.03 * cam.s * k;
     ctx.save();
     ctx.translate(p[0], p[1]);
     ctx.rotate(roll || 0);

@@ -90,6 +90,7 @@
     knobOff: false,
     knob: null,
     knobLift: 0,
+    droop: 0,
     tier: 0,
     prods: null,
     cups: [], // containers (flying / on shelf)
@@ -280,7 +281,7 @@
   PH.forming = {
     update(dt) {
       // how far the sheet can be pulled now (cold plastic barely moves)
-      const fT = U.sstep(0.3, 0.75, S.temp);
+      const fT = U.sstep(0.25, 0.6, S.temp);
       const reach = S.vac * fT;
       if (reach > S.formP) S.formP += (reach - S.formP) * Math.min(1, 7 * dt);
       else if (S.vac < S.formP) {
@@ -554,7 +555,8 @@
     if (S.lidBump > 0) S.lidBump = Math.max(0, S.lidBump - dt * 2.5);
   }
   function lidAngle() {
-    return G.lidOpen * (U.easeInOut(S.lidP) - 0.12 * Math.sin(S.lidBump * Math.PI));
+    // a tired machine lets its lid droop a little
+    return G.lidOpen * (U.easeInOut(S.lidP) - 0.12 * Math.sin(S.lidBump * Math.PI)) - 0.12 * S.droop * U.easeInOut(S.lidP);
   }
 
   // ------------------------------------------------------------------ temperature, holes, melting
@@ -568,7 +570,7 @@
     else {
       let c = 0.03;
       if (S.frameZ < 0.25) c = 0.04; // resting on the molds
-      if (S.forming) c = 0.12 + 0.25 * S.vac; // air rushing past + full contact
+      if (S.forming) c = 0.08 + 0.2 * S.vac; // air rushing past + full contact
       S.temp = Math.max(0, S.temp - c * dt);
     }
     if (S.temp > S.tempMax) S.tempMax = S.temp;
@@ -828,7 +830,10 @@
     S.autoHold = 0;
     A.sputter();
     S.shake = 0.15;
-    for (let i = 0; i < 7; i++) setTimeout(() => spawnSmoke(-0.34 + Math.random() * 0.26, G.baseY0 - 0.02, -0.25, 'smoke'), i * 120);
+    for (let i = 0; i < 9; i++) {
+      spawnSmoke(-0.34 + Math.random() * 0.26, G.baseY0 - 0.02, -0.25, 'smoke');
+      S.particles[S.particles.length - 1].t = -i * 0.12;
+    }
     note('motorStop');
   }
   function fixTap() {
@@ -854,7 +859,7 @@
     const sealed = S.sheetOn && S.frameZ <= 0.002 && !S.melted && !S.frameAnim;
     const leak = (sealed ? 0 : 1) + (S.knobOff ? 0.45 : 0) + holeArea() * 9;
     const vMax = U.clamp(1 - leak, 0.1, 1);
-    if (pumping) S.vac += (vMax - S.vac) * Math.min(1, 4 * dt);
+    if (pumping) S.vac += (vMax - S.vac) * Math.min(1, 6 * dt);
     else S.vac -= S.vac * Math.min(1, 1.5 * dt);
     if (S.pumpSnd) {
       const k = Math.round((1 - vMax) * 10) / 10;
@@ -1024,6 +1029,7 @@
       return;
     }
     if (ph === 'ready') {
+      if (handleHit(x, y)) { startDrag(x, y, id, 'handle'); return; }
       if (moldAllowed()) {
         const mi = moldHit(x, y);
         if (mi >= 0) { tapMold(mi); return; }
@@ -1034,7 +1040,6 @@
         else { S.stackWob = 1; A.nope(); }
         return;
       }
-      if (handleHit(x, y)) { startDrag(x, y, id, 'handle'); return; }
       if (frameHit(x, y)) { startDrag(x, y, id, 'sheet'); return; }
       if (lidHit(x, y)) { closeLid(); return; }
       return;
@@ -1045,7 +1050,7 @@
     if (ph === 'melted') { if (frameHit(x, y) || lidHit(x, y) || moldHit(x, y) >= 0) cleanTap(); return; }
   }
   function startDrag(x, y, id, kind) {
-    S.drag = { x0: x, y0: y, z0: S.frameZ, moved: false, id, kind, lastZ: S.frameZ, lastT: performance.now(), vel: 0 };
+    S.drag = { x0: x, y0: y, z0: S.frameZ, moved: false, id, kind, sz: S.frameZ, st: performance.now(), vel: 0 };
     try { canvas.setPointerCapture(id); } catch (err) { /* ignore */ }
   }
   function onMove(x, y, id) {
@@ -1057,16 +1062,19 @@
     S.idle = 0;
     const z = U.clamp(d.z0 - dy / (camM.s * camM.cp), 0, G.frameUp);
     const now = performance.now();
-    const dtm = (now - d.lastT) / 1000;
-    if (dtm > 0.004) {
-      const v = (d.lastZ - z) / dtm; // positive = moving down
+    const dtm = (now - d.st) / 1000;
+    if (dtm >= 0.012) {
+      const v = (d.sz - z) / dtm; // positive = moving down
       d.vel = d.vel * 0.4 + v * 0.6;
-      d.lastT = now;
+      d.sz = z;
+      d.st = now;
     }
     const was = S.frameZ;
     S.frameZ = z;
-    d.lastZ = z;
-    if (z <= 0.0005 && was > 0.0005) touchDown(d.vel);
+    if (z <= 0.0005 && was > 0.0005) {
+      const vNow = (d.sz - z) / Math.max(dtm, 0.012);
+      touchDown(Math.max(d.vel, vNow));
+    }
   }
   function onUp(id) {
     if (S.btnId !== null && id === S.btnId) S.btnId = null;
@@ -1171,7 +1179,7 @@
       case 'pick': return AUTO_DELAY;
       case 'ready':
         if (S.flying || S.moldFx || S.frameAnim) return Infinity;
-        return S.temp >= 0.6 ? AUTO_HOT : AUTO_DELAY;
+        return S.temp >= 0.6 && !S.engaged ? AUTO_HOT : AUTO_DELAY;
       case 'heating':
         if (!S.engaged) return S.temp >= 0.95 ? 2.0 : Infinity;
         return AUTO_DELAY;
@@ -1251,6 +1259,9 @@
     if (S.stackWob > 0) S.stackWob = Math.max(0, S.stackWob - dt * 2);
     if (S.binWob > 0) S.binWob = Math.max(0, S.binWob - dt * 1.5);
     if (S.knobLift > 0 && S.phase !== 'melted' && S.phase !== 'reset') S.knobLift = 0;
+    // stopped motor: little puffs now and then, lid droops
+    S.droop += ((S.motorBroken ? 1 : 0) - S.droop) * Math.min(1, dt * (S.motorBroken ? 2 : 5));
+    if (S.motorBroken && Math.random() < dt * 1.4) spawnSmoke(-0.34 + Math.random() * 0.26, G.baseY0 - 0.02, -0.25, 'smoke');
   }
 
   // ------------------------------------------------------------------ draw
@@ -1342,7 +1353,7 @@
     if (S.knob) {
       const kp = knobPos();
       const roll = S.knob.state === 'table' ? Math.sin(S.knob.t * 5) * 0.25 * Math.exp(-S.knob.t * 1.5) + 0.3 : kp[3] * 6;
-      D.looseKnob(ctx, camM, kp[0], kp[1], kp[2], roll);
+      D.looseKnob(ctx, camM, kp[0], kp[1], kp[2], roll, 1 + 1.3 * kp[3]);
     }
     // stack, bin
     drawStack();
