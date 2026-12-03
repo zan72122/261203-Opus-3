@@ -37,8 +37,9 @@ var F72GEN = (function () {
 
   // ---------- ノイズ ----------
   // 値ノイズのオクターブを dst（w×h, フル解像度）に加算。lam は px 単位の波長。
-  function addNoise(dst, w, h, lamMin, lamMax, amp, pers, rng, aniso) {
+  function addNoise(dst, w, h, lamMin, lamMax, amp, pers, rng, aniso, ya, yb) {
     aniso = aniso || 1;
+    if (ya === undefined) { ya = 0; yb = h; }
     const rowA = new Float32Array(w), rowB = new Float32Array(w);
     const xi = new Int32Array(w), xf = new Float32Array(w);
     for (let lam = lamMax; lam >= lamMin * 0.999; lam *= 0.5, amp *= pers) {
@@ -52,7 +53,7 @@ var F72GEN = (function () {
         xi[x] = i; xf[x] = f * f * (3 - 2 * f);
       }
       let last = -1;
-      for (let y = 0; y < h; y++) {
+      for (let y = ya; y < yb; y++) {
         const v = y * sy + oy, iy = v | 0;
         let fy = v - iy; fy = fy * fy * (3 - 2 * fy);
         if (iy !== last) {
@@ -65,7 +66,7 @@ var F72GEN = (function () {
           }
           last = iy;
         }
-        let o = y * w;
+        let o = (y - ya) * w;
         for (let x = 0; x < w; x++, o++) dst[o] += rowA[x] + (rowB[x] - rowA[x]) * fy;
       }
     }
@@ -194,7 +195,10 @@ var F72GEN = (function () {
 
   // ---------- 岩壁（layer 1: 風化した表層 / layer 2: 割れたばかりの内層） ----------
   function genCover(P) {
-    const w = P.w, h = P.h, U = P.U, n = w * h, layer = P.layer;
+    const w = P.w, h = P.h, U = P.U, layer = P.layer;
+    const y0 = P.y0 || 0, y1 = P.y1 || h;
+    const mg = Math.round(7 * U) + 3;
+    const ya = Math.max(0, y0 - mg), yb = Math.min(h, y1 + mg), nh = yb - ya, n = w * nh;
     const tm = timer();
     const G = geology(P);
     const rng = G.rng; // 共有ストリーム（両層で同じ場が作られる）
@@ -211,16 +215,16 @@ var F72GEN = (function () {
 
     tm.mark('fields');
     const H = new Float32Array(n);
-    addNoise(H, w, h, 60 * U, 480 * U, 9 * U, 0.55, rngOf(P.seed * 13 + 5));
+    addNoise(H, w, h, 60 * U, 480 * U, 9 * U, 0.55, rngOf(P.seed * 13 + 5), 1, ya, yb);
     const lr = rngOf(P.seed * 31 + layer * 7919);
     if (layer === 1) {
-      addNoise(H, w, h, 12 * U, 48 * U, 3.2 * U, 0.55, lr);
-      addNoise(H, w, h, 3 * U, 6 * U, 0.7 * U, 0.6, lr);
-      addNoise(H, w, h, 1.4, 3, 0.5, 0.7, lr);
+      addNoise(H, w, h, 12 * U, 48 * U, 3.2 * U, 0.55, lr, 1, ya, yb);
+      addNoise(H, w, h, 3 * U, 6 * U, 0.7 * U, 0.6, lr, 1, ya, yb);
+      addNoise(H, w, h, 1.4, 3, 0.5, 0.7, lr, 1, ya, yb);
     } else {
-      addNoise(H, w, h, 14 * U, 110 * U, 5 * U, 0.5, lr);
-      addNoise(H, w, h, 3 * U, 8 * U, 0.6 * U, 0.6, lr);
-      addNoise(H, w, h, 1.4, 3, 0.35, 0.7, lr);
+      addNoise(H, w, h, 14 * U, 110 * U, 5 * U, 0.5, lr, 1, ya, yb);
+      addNoise(H, w, h, 3 * U, 8 * U, 0.6 * U, 0.6, lr, 1, ya, yb);
+      addNoise(H, w, h, 1.4, 3, 0.35, 0.7, lr, 1, ya, yb);
     }
 
     tm.mark('noise');
@@ -234,12 +238,13 @@ var F72GEN = (function () {
     const cx = P.cx, cy = P.cy, Rb = P.R * 1.2;
     const layers = G.layers, dip = G.dip, lut = G.lut;
     const seedL = (P.seed * 3 + layer) | 0;
-    for (let y = 0; y < h; y++) {
+    for (let y = ya; y < yb; y++) {
       const warp = S[0].fill(y), col = S[1].fill(y), stn = S[2].fill(y), stk = S[3].fill(y), stkM = S[4].fill(y);
       const jt = S[5].fill(y), jm = S[6].fill(y), pit = S[7].fill(y), pitM = S[8].fill(y), gm = S[9].fill(y);
       const dyc = (y - cy) / Rb;
+      const colRow = y >= y0 && y < y1;
       for (let x = 0; x < w; x++) {
-        const i = y * w + x;
+        const i = (y - ya) * w + x;
         const yw = y + warp[x] * 46 * U + (x - w * 0.5) * dip;
         let lk = (yw - G.ymin) | 0;
         lk = lk < 0 ? 0 : lk >= lut.length ? lut.length - 1 : lk;
@@ -278,6 +283,7 @@ var F72GEN = (function () {
         const dxc = (x - cx) / Rb, d2 = dxc * dxc + dyc * dyc;
         if (d2 < 4) hg += 9 * U * Math.exp(-d2 * 1.6);
         H[i] += hg * (layer === 1 ? 1 : 0.6);
+        if (!colRow) continue;
 
         // ---- 色（アルベド） ----
         let t = L.tone + col[x] * 0.07 + (layer === 2 ? 0.05 : 0);
@@ -303,20 +309,20 @@ var F72GEN = (function () {
       }
     }
     tm.mark('pixels');
-    shadeSimple(H, out, w, h, U, layer === 1 ? 1 : 0.85, layer === 1 ? [182, 150, 114] : [205, 172, 132]);
+    shadeSimple(H, out, w, nh, U, layer === 1 ? 1 : 0.85, layer === 1 ? [182, 150, 114] : [205, 172, 132], y0 - ya, y1 - ya);
     tm.mark('shade');
-    return { rgba: out, prof: tm.prof };
+    return { rgba: out.slice((y0 - ya) * w * 4, (y1 - ya) * w * 4), y0, y1, prof: tm.prof };
   }
 
   // 高さマップから陰影（拡散光＋AO＋上向き面の砂ぼこり）
-  function shadeSimple(H, out, w, h, U, strength, dust) {
+  function shadeSimple(H, out, w, h, U, strength, dust, r0, r1) {
     const n = w * h;
     const B = new Float32Array(n), T = new Float32Array(n);
     boxBlur(H, B, T, w, h, Math.max(2, Math.round(7 * U)));
     const Lx = LA[0], Ly = LA[1], Lz = LA[2];
     const amb = 0.36, kd = 0.64 / Lz;
     const aoK = 0.09 / U;
-    for (let y = 0; y < h; y++) {
+    for (let y = r0; y < r1; y++) {
       const ym = y > 0 ? -w : 0, yp = y < h - 1 ? w : 0;
       for (let x = 0; x < w; x++) {
         const i = y * w + x;
@@ -400,15 +406,20 @@ var F72GEN = (function () {
   }
 
   function genBase(P) {
-    const w = P.w, h = P.h, U = P.U, n = w * h, cx = P.cx, cy = P.cy, R = P.R;
+    const w = P.w, h = P.h, U = P.U, cx = P.cx, cy = P.cy, R = P.R;
+    // 行範囲 [y0, y1) を出力。陰影（AO・上方向への光線マーチ）のために上下に余白を計算する
+    const y0 = P.y0 || 0, y1 = P.y1 || h;
+    const rBlur = Math.max(2, Math.round(9 * U));
+    const ya = Math.max(0, y0 - Math.ceil(100 * U) - rBlur - 6), yb = Math.min(h, y1 + rBlur + 6);
+    const nh = yb - ya, n = w * nh;
     const F = fossilParams(P);
     const tm = timer();
     const rng = rngOf(P.seed * 101 + 9);
     const H = new Float32Array(n);
     // 母岩：きめの細かい泥岩
-    addNoise(H, w, h, 50 * U, 320 * U, 4 * U, 0.5, rng);
-    addNoise(H, w, h, 6 * U, 36 * U, 1.3 * U, 0.6, rng);
-    addNoise(H, w, h, 1.4, 3, 0.3, 0.7, rng);
+    addNoise(H, w, h, 50 * U, 320 * U, 4 * U, 0.5, rng, 1, ya, yb);
+    addNoise(H, w, h, 6 * U, 36 * U, 1.3 * U, 0.6, rng, 1, ya, yb);
+    addNoise(H, w, h, 1.4, 3, 0.3, 0.7, rng, 1, ya, yb);
     const Fcol = coarse(w, h, 5 * U, 20 * U, 320 * U, 0.6, rng);
     const Fstain = coarse(w, h, 6 * U, 40 * U, 300 * U, 0.55, rng);
     const Fshell = coarse(w, h, 3 * U, 14 * U, 120 * U, 0.6, rng);
@@ -438,10 +449,10 @@ var F72GEN = (function () {
     const Sl = rowSampler(Flam, w);
     const crR0 = R * 0.95, crR1 = R * 1.7;
     const PM = palLut(palM), iL1 = 1 / (3.2 * U), iL2 = 1 / (11 * U);
-    for (let y = 0; y < h; y++) {
+    for (let y = ya; y < yb; y++) {
       const col = Sc.fill(y), stn = Ss.fill(y), jit = Sj.fill(y), lam = Sl.fill(y), ero = Ser.fill(y);
       for (let x = 0; x < w; x++) {
-        const i = y * w + x, o = i * 4;
+        const i = (y - ya) * w + x, o = i * 4;
         // うっすらとした葉理（細い縞）
         const yl = y + lam[x] * 30 * U + 100000;
         const lb = fsin(yl * iL1) * 0.5 + fsin(yl * iL2 + 1.3) * 0.5;
@@ -482,12 +493,12 @@ var F72GEN = (function () {
     const rMin = R * 0.004, R2 = (R * 1.04) * (R * 1.04);
     const dS = [0];
     const edgeCol = [156, 128, 92];
-    for (let y = by0; y < by1; y++) {
+    for (let y = Math.max(by0, ya); y < Math.min(by1, yb); y++) {
       const shl = Ssh.fill(y), ero = Ser.fill(y), stn = Ss.fill(y), ir = Sir.fill(y), jit = Sj.fill(y);
       for (let x = bx0; x < bx1; x++) {
         const dx = (x - cx) * dir, dy = y - cy, r2 = dx * dx + dy * dy;
         if (r2 > R2) continue;
-        const i = y * w + x, o = i * 4, bi = (y - by0) * bw + (x - bx0);
+        const i = (y - ya) * w + x, o = i * 4, bi = (y - by0) * bw + (x - bx0);
         const r = Math.sqrt(r2);
         if (r < rMin) continue; // 中心は母岩
         const th = Math.atan2(dy, dx) - th0;
@@ -608,19 +619,19 @@ var F72GEN = (function () {
       if (shells.some(s => Math.hypot(s.x - sx, s.y - sy) < s.sz + sz + 30 * U)) continue;
       shells.push({ x: sx, y: sy, sz, a: rng() * TAU, n: 13 + Math.floor(rng() * 8), bro: rng() });
     }
-    for (const s of shells) stampBivalve(H, out, w, h, U, s);
+    for (const s of shells) stampBivalve(H, out, w, h, U, s, ya, yb);
 
     // --- 陰影 ---
     tm.mark('shells');
-    const fx = shadeBase(H, out, w, h, U, R, cx, cy, bx0, by0, bw, bh, gloss, irid, P.seed);
+    const fx = shadeBase(H, out, w, nh, ya, y0, y1, rBlur, U, R, cx, cy, bx0, by0, bw, bh, gloss, irid, P.seed);
     tm.mark('shade');
-    return { rgba: out, fx, shells: shells.map(s => ({ x: s.x, y: s.y, sz: s.sz })), prof: tm.prof };
+    return { rgba: out.slice((y0 - ya) * w * 4, (y1 - ya) * w * 4), y0, y1, fx, prof: tm.prof };
   }
 
-  function stampBivalve(H, out, w, h, U, s) {
+  function stampBivalve(H, out, w, h, U, s, ya, yb) {
     const ca = Math.cos(s.a), sa = Math.sin(s.a), sz = s.sz;
     const x0 = Math.max(0, Math.floor(s.x - sz * 1.2)), x1 = Math.min(w, Math.ceil(s.x + sz * 1.2));
-    const y0 = Math.max(0, Math.floor(s.y - sz * 1.2)), y1 = Math.min(h, Math.ceil(s.y + sz * 1.2));
+    const y0 = Math.max(ya, Math.floor(s.y - sz * 1.2)), y1 = Math.min(yb, Math.ceil(s.y + sz * 1.2));
     // 蝶番を原点とし、扇形に広がる貝殻
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
@@ -635,7 +646,7 @@ var F72GEN = (function () {
         // 耳（蝶番の両側）
         const ear = Math.abs(lx) < sz * 0.42 && hy > -sz * 0.02 && hy < sz * 0.16;
         if (!inside && !ear) continue;
-        const i = y * w + x, o = i * 4;
+        const i = y * w + x, o = (i - ya * w) * 4;
         let e = inside ? (Rb - rho) : Math.min(sz * 0.42 - Math.abs(lx), hy + sz * 0.02, sz * 0.16 - hy);
         const cov = clamp01(e / Math.max(1, 0.8 * U) + 0.2);
         const t = inside ? rho / Rb : 0.1;
@@ -650,18 +661,18 @@ var F72GEN = (function () {
         cr -= tint * 14; cg -= tint * 18; cb -= tint * 20;
         // 欠け
         if (s.bro > 0.5 && lx > sz * 0.35 && ly > sz * 0.15) continue;
-        H[i] += hh * cov;
+        H[i - ya * w] += hh * cov;
         out[o] += (cr - out[o]) * cov; out[o + 1] += (cg - out[o + 1]) * cov; out[o + 2] += (cb - out[o + 2]) * cov;
       }
     }
   }
 
-  function shadeBase(H, out, w, h, U, R, cx, cy, bx0, by0, bw, bh, gloss, irid, seedF) {
-    const n = w * h;
+  function shadeBase(H, out, w, nh, ya, y0, y1, rBlur, U, R, cx, cy, bx0, by0, bw, bh, gloss, irid, seedF) {
+    const n = w * nh, yb = ya + nh;
     const B = new Float32Array(n), T = new Float32Array(n);
-    boxBlur(H, B, T, w, h, Math.max(2, Math.round(9 * U)));
+    boxBlur(H, B, T, w, nh, rBlur);
     let maxH = -1e9;
-    for (let y = by0; y < by0 + bh; y++) for (let x = bx0; x < bx0 + bw; x++) { const v = H[y * w + x]; if (v > maxH) maxH = v; }
+    for (let y = Math.max(by0, ya); y < Math.min(by0 + bh, yb); y++) for (let x = bx0; x < bx0 + bw; x++) { const v = H[(y - ya) * w + x]; if (v > maxH) maxH = v; }
     const amb = 0.34;
     // 影を落とす方向（光源へ向かう方向）
     const la = Math.hypot(LA[0], LA[1]), lb = Math.hypot(LB[0], LB[1]);
@@ -669,7 +680,8 @@ var F72GEN = (function () {
     const dAx = LA[0] / la, dAy = LA[1] / la, dBx = LB[0] / lb, dBy = LB[1] / lb;
     const steps = [2, 4, 6.5, 9.5, 13, 17.5, 23, 30, 38, 48, 60, 75, 92, 112].map(v => v * U);
     const HA = nrm([LA[0], LA[1], LA[2] + 1]), HB = nrm([LB[0], LB[1], LB[2] + 1]);
-    const litB = new Uint8ClampedArray(bw * bh * 4), specA = new Uint8ClampedArray(bw * bh * 4), specB = new Uint8ClampedArray(bw * bh * 4);
+    const fy0 = Math.max(0, Math.min(bh, y0 - by0)), fy1 = Math.max(fy0, Math.min(bh, y1 - by0)), fh = fy1 - fy0;
+    const litB = new Uint8ClampedArray(bw * fh * 4), specA = new Uint8ClampedArray(bw * fh * 4), specB = new Uint8ClampedArray(bw * fh * 4);
     const aoK = 0.075 / U;
     const OT = outline(fossilParams({ seed: seedF }), R, 360);
 
@@ -677,15 +689,19 @@ var F72GEN = (function () {
     const hw = (bw >> 1) + 2, hh = (bh >> 1) + 2;
     const H2 = new Float32Array(hw * hh), SA = new Float32Array(hw * hh), SB = new Float32Array(hw * hh);
     for (let yy = 0; yy < hh; yy++) {
-      const y0 = Math.min(h - 1, by0 + yy * 2), y1 = Math.min(h - 1, y0 + 1);
+      const ga = by0 + yy * 2;
+      if (ga < ya || ga >= yb) continue;
+      const r0 = ga - ya, r1 = Math.min(nh - 1, r0 + 1);
       for (let xx = 0; xx < hw; xx++) {
         const x0 = Math.min(w - 1, bx0 + xx * 2), x1 = Math.min(w - 1, x0 + 1);
-        H2[yy * hw + xx] = (H[y0 * w + x0] + H[y0 * w + x1] + H[y1 * w + x0] + H[y1 * w + x1]) * 0.25;
+        H2[yy * hw + xx] = (H[r0 * w + x0] + H[r0 * w + x1] + H[r1 * w + x0] + H[r1 * w + x1]) * 0.25;
       }
     }
+    // 出力する行に必要な範囲だけ影を求める
+    const sy0 = Math.max(0, ((y0 - by0) >> 1) - 2), sy1 = Math.min(hh, ((y1 - by0) >> 1) + 3);
     const st2 = steps.map(v => v * 0.5);
     function shadow2(dst, dx, dy, tE) {
-      for (let yy = 0; yy < hh; yy++) {
+      for (let yy = sy0; yy < sy1; yy++) {
         for (let xx = 0; xx < hw; xx++) {
           const i = yy * hw + xx, h0 = H2[i];
           let occ = 0;
@@ -710,11 +726,12 @@ var F72GEN = (function () {
       return a + (b - a) * ty;
     }
 
-    for (let y = 0; y < h; y++) {
-      const ym = y > 0 ? -w : 0, yp = y < h - 1 ? w : 0;
+    for (let y = y0; y < y1; y++) {
+      const ly = y - ya;
+      const ym = ly > 0 ? -w : 0, yp = ly < nh - 1 ? w : 0;
       const inBy = y >= by0 && y < by0 + bh;
       for (let x = 0; x < w; x++) {
-        const i = y * w + x, o = i * 4;
+        const i = ly * w + x, o = i * 4;
         const xm = x > 0 ? -1 : 0, xp = x < w - 1 ? 1 : 0;
         const nx = (H[i + xm] - H[i + xp]) * 0.5, ny = (H[i + ym] - H[i + yp]) * 0.5;
         const il = 1 / Math.sqrt(nx * nx + ny * ny + 1);
@@ -728,7 +745,7 @@ var F72GEN = (function () {
         const sA = (amb + (0.66 / LA[2]) * dA * shA) * ao;
         const ar = out[o], ag = out[o + 1], ab = out[o + 2];
         if (inBox) {
-          const bi = (y - by0) * bw + (x - bx0), bo = bi * 4;
+          const bi = (y - by0) * bw + (x - bx0), bo = ((y - by0 - fy0) * bw + (x - bx0)) * 4;
           let dB = Nx * LB[0] + Ny * LB[1] + Nz * LB[2]; if (dB < 0) dB = 0;
           const shB = samp2(SB, x, y);
           const sB = (amb + (0.66 / LB[2]) * dB * shB) * ao;
@@ -757,7 +774,7 @@ var F72GEN = (function () {
         out[o] = ar * sA; out[o + 1] = ag * sA; out[o + 2] = ab * sA;
       }
     }
-    return { x: bx0, y: by0, w: bw, h: bh, litB, specA, specB };
+    return { x: bx0, y: by0, w: bw, h: bh, fy0, fh, litB, specA, specB };
   }
 
   function run(type, P) {

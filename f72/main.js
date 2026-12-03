@@ -212,59 +212,82 @@
     layoutView();
     const P = { w, h, U: Wd.U, seed, cx, cy, R: Wd.R };
     const t0 = performance.now();
-    Promise.all([job('cover', Object.assign({ layer: 1 }, P)), job('cover', Object.assign({ layer: 2 }, P)), job('base', P)]).then(res => {
+    // 岩壁2層と母岩を、それぞれ上下2つに分けて並列に生成する（計6本）
+    const half = Math.round(h / 2);
+    const spec = [];
+    for (const type of ['cover1', 'cover2', 'base']) for (const r of [[0, half], [half, h]]) {
+      const Q = Object.assign({ y0: r[0], y1: r[1] }, P);
+      if (type !== 'base') Q.layer = type === 'cover1' ? 1 : 2;
+      spec.push({ type, Q });
+    }
+    const myGen = genId = (genId || 0) + 1;
+    Promise.all(spec.map(sp => job(sp.type === 'base' ? 'base' : 'cover', sp.Q))).then(res => {
+      if (myGen !== genId) return;
       genMs = performance.now() - t0;
       stats.genMs = Math.round(genMs);
-      stats.jobMs = { cover1: Math.round(res[0].ms), cover2: Math.round(res[1].ms), base: Math.round(res[2].ms), worker: workerOK };
+      stats.jobMs = { cover1: res.slice(0, 2).map(r => Math.round(r.ms)), cover2: res.slice(2, 4).map(r => Math.round(r.ms)), base: res.slice(4, 6).map(r => Math.round(r.ms)), worker: workerOK };
       build(res);
     });
   }
+  let genId = 0, loadingPainted = false;
 
+  function putRows(c, rgba, w, y) {
+    const rows = rgba.length / (w * 4);
+    if (rows > 0) c.getContext('2d').putImageData(new ImageData(rgba, w, rows), 0, y);
+  }
   function build(res) {
     const w = Wd.w, h = Wd.h;
-    colMap = { s: 8, w: Math.ceil(w / 8), h: Math.ceil(h / 8), c1: null, c2: null };
-    colMap.c1 = shrink(res[0].rgba, w, h, 8); colMap.c2 = shrink(res[1].rgba, w, h, 8);
-    c1Cv = toCanvas(res[0].rgba, w, h); c1x = c1Cv.getContext('2d');
-    c2Cv = toCanvas(res[1].rgba, w, h); c2x = c2Cv.getContext('2d');
-    baseCv = toCanvas(res[2].rgba, w, h);
-    const f = res[2].fx;
-    glints = pickGlints(f);
-    fx = { x: f.x, y: f.y, w: f.w, h: f.h, litB: toCanvas(f.litB, f.w, f.h), specA: toCanvas(f.specA, f.w, f.h), specB: toCanvas(f.specB, f.w, f.h), tmp: mk(f.w, f.h) };
+    colMap = { s: 8, w: Math.ceil(w / 8), h: Math.ceil(h / 8) };
+    colMap.c1 = new Uint8Array(colMap.w * colMap.h * 3); colMap.c2 = new Uint8Array(colMap.w * colMap.h * 3);
+    c1Cv = mk(w, h); c2Cv = mk(w, h); baseCv = mk(w, h);
+    for (let i = 0; i < 2; i++) {
+      putRows(c1Cv, res[i].rgba, w, res[i].y0); shrinkInto(colMap.c1, res[i].rgba, w, res[i].y0);
+      putRows(c2Cv, res[2 + i].rgba, w, res[2 + i].y0); shrinkInto(colMap.c2, res[2 + i].rgba, w, res[2 + i].y0);
+      putRows(baseCv, res[4 + i].rgba, w, res[4 + i].y0);
+    }
+    c1x = c1Cv.getContext('2d'); c2x = c2Cv.getContext('2d');
+    const f = res[4].fx;
+    fx = { x: f.x, y: f.y, w: f.w, h: f.h, litB: mk(f.w, f.h), specA: mk(f.w, f.h), specB: mk(f.w, f.h), tmp: mk(f.w, f.h) };
+    glints = [];
+    for (const r of [res[4], res[5]]) {
+      const p = r.fx;
+      putRows(fx.litB, p.litB, p.w, p.fy0); putRows(fx.specA, p.specA, p.w, p.fy0); putRows(fx.specB, p.specB, p.w, p.fy0);
+      glints = glints.concat(pickGlints(p));
+    }
+    glints.sort((a, b) => b.v - a.v);
+    glints = glints.filter((p, i) => glints.slice(0, i).every(q => Math.hypot(q.x - p.x, q.y - p.y) > Wd.R * 0.12)).slice(0, 36);
     sceneCv = mk(w, h); sctx = sceneCv.getContext('2d');
     tmpCv = mk(256, 256); tctx = tmpCv.getContext('2d');
     sctx.drawImage(baseCv, 0, 0);
     composeCover(sctx, 0, 0, w, h, true);
     buildGrid();
     buildVignette();
-    state = 'intro'; tState = 0; digStart = tAll;
+    state = 'intro'; tState = 0; digStart = tAll; forceDraw = true;
   }
 
-  function shrink(rgba, w, h, s) {
-    const sw = Math.ceil(w / s), sh = Math.ceil(h / s), o = new Uint8Array(sw * sh * 3);
-    for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
-      const sx = Math.min(w - 1, x * s + (s >> 1)), sy = Math.min(h - 1, y * s + (s >> 1)), i = (sy * w + sx) * 4, j = (y * sw + x) * 3;
-      o[j] = rgba[i]; o[j + 1] = rgba[i + 1]; o[j + 2] = rgba[i + 2];
-    }
-    return o;
-  }
   function colAt(map, x, y) {
     const sx = clamp((x / colMap.s) | 0, 0, colMap.w - 1), sy = clamp((y / colMap.s) | 0, 0, colMap.h - 1), j = (sy * colMap.w + sx) * 3;
     return [map[j], map[j + 1], map[j + 2]];
   }
-
+  function shrinkInto(map, rgba, w, y0) {
+    const s = colMap.s, rows = rgba.length / (w * 4);
+    for (let y = 0; y < colMap.h; y++) {
+      const sy = y * s + (s >> 1) - y0;
+      if (sy < 0 || sy >= rows) continue;
+      for (let x = 0; x < colMap.w; x++) {
+        const sx = Math.min(w - 1, x * s + (s >> 1)), i = (sy * w + sx) * 4, j = (y * colMap.w + x) * 3;
+        map[j] = rgba[i]; map[j + 1] = rgba[i + 1]; map[j + 2] = rgba[i + 2];
+      }
+    }
+  }
   function pickGlints(f) {
     const out = [], a = f.specA, st = Math.max(3, Math.round(6 * Wd.U));
-    for (let y = st; y < f.h - st; y += st) for (let x = st; x < f.w - st; x += st) {
+    for (let y = st; y < f.fh - st; y += st) for (let x = st; x < f.w - st; x += st) {
       const v = a[(y * f.w + x) * 4 + 3];
-      if (v > 120) out.push({ x: f.x + x, y: f.y + y, v });
+      if (v > 110) out.push({ x: f.x + x, y: f.y + f.fy0 + y, v });
     }
     out.sort((p, q) => q.v - p.v);
-    const pick = [];
-    for (const p of out) {
-      if (pick.length >= 36) break;
-      if (pick.every(q => Math.hypot(q.x - p.x, q.y - p.y) > Wd.R * 0.12)) pick.push(p);
-    }
-    return pick;
+    return out.slice(0, 400);
   }
 
   // ================= 合成（ベース＋岩2層、影とふち） =================
@@ -974,13 +997,15 @@
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
     if (!Wd || state === 'loading' || !sceneCv) {
-      ctx.fillStyle = '#1a110b'; ctx.fillRect(0, 0, cv.width, cv.height);
-      // 読み込み中：ゆっくり明滅する小さな灯り
-      const a = 0.25 + 0.2 * Math.sin(tAll * 3);
+      // 読み込み中：ゆっくり明滅する小さな灯り（生成の邪魔をしないよう、塗るのは小さな範囲だけ）
       const r = Math.min(cv.width, cv.height) * 0.02;
+      if (!loadingPainted) { ctx.fillStyle = '#1a110b'; ctx.fillRect(0, 0, cv.width, cv.height); loadingPainted = true; }
+      else { ctx.fillStyle = '#1a110b'; ctx.fillRect(cv.width / 2 - r - 2, cv.height / 2 - r - 2, r * 2 + 4, r * 2 + 4); }
+      const a = 0.25 + 0.2 * Math.sin(tAll * 3);
       ctx.globalAlpha = a; ctx.drawImage(moteSpr, cv.width / 2 - r, cv.height / 2 - r, r * 2, r * 2); ctx.globalAlpha = 1;
       return;
     }
+    loadingPainted = false;
     flushScene();
     const k = view.k, ox = view.ox + shakeX, oy = view.oy + shakeY;
     if (shakeX || shakeY || view.ox > 0 || view.oy > 0) { ctx.fillStyle = '#1a110b'; ctx.fillRect(0, 0, cv.width, cv.height); }
@@ -1174,7 +1199,8 @@
   // 何も動いていない時は描き直さない（iPad の発熱・電池を抑える）
   function wantsDraw() {
     if (forceDraw) { forceDraw = false; return true; }
-    if (state === 'loading' || state === 'intro' || state === 'turn' || state === 'finale' || state === 'fadeout') return true;
+    if (state === 'loading') return frameNo % 3 === 0;
+    if (state === 'intro' || state === 'turn' || state === 'finale' || state === 'fadeout') return true;
     if (parts.length || slabs.length || hint || shake || dirty) return true;
     if (state === 'after') return (frameNo & 1) === 0; // 余韻は 30fps で十分
     return false;
@@ -1195,6 +1221,7 @@
   // 検証用（ヘッドレス確認で使う）
   window.__f72 = {
     get state() { return state; },
+    get hint() { return !!hint; },
     get reveal() { return revealFrac(); },
     get tDig() { return tAll - digStart; },
     get world() { return Wd && { w: Wd.w, h: Wd.h, S: Wd.S, cx: Wd.cx, cy: Wd.cy, R: Wd.R }; },

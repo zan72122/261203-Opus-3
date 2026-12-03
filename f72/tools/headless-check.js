@@ -11,6 +11,7 @@ const outDir = process.argv[2] || '.';
 const seed = process.argv[3] || '12345';
 const throttle = +(process.argv[4] || 1);
 const tps = +(process.argv[5] || 2);
+const VW = +(process.argv[6] || 1366), VH = +(process.argv[7] || 1024);
 fs.mkdirSync(outDir, { recursive: true });
 
 const types = { '.html': 'text/html', '.js': 'application/javascript', '.md': 'text/plain' };
@@ -32,7 +33,7 @@ function stat(arr) {
   await new Promise(r => server.listen(0, r));
   const port = server.address().port;
   const browser = await chromium.launch();
-  const context = await browser.newContext({ viewport: { width: 1366, height: 1024 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+  const context = await browser.newContext({ viewport: { width: VW, height: VH }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
   const page = await context.newPage();
   const logs = [];
   page.on('console', m => logs.push(m.type() + ': ' + m.text()));
@@ -53,6 +54,10 @@ function stat(arr) {
   await page.waitForTimeout(1600);
   await frames('intro');
   await shot('01-start');
+  // 触らずに待つと「ここ」を示す波紋が出る
+  await page.waitForFunction(() => window.__f72.hint, null, { timeout: 15000 });
+  await page.waitForTimeout(700);
+  await shot('01b-hint');
   const W = await page.evaluate(() => window.__f72.world);
   // 5歳児らしい不正確なタップ：化石の周辺にばらつかせる
   let rs = 1234567;
@@ -63,7 +68,7 @@ function stat(arr) {
   while ((await st()) === 'dig' || (await st()) === 'intro') {
     const wx = W.cx + gauss() * W.R * 0.55, wy = W.cy + gauss() * W.R * 0.5;
     const css = await page.evaluate(([x, y]) => window.__f72.worldToCss(x, y), [wx, wy]);
-    await page.touchscreen.tap(Math.max(2, Math.min(1364, css[0])), Math.max(2, Math.min(1022, css[1])));
+    await page.touchscreen.tap(Math.max(2, Math.min(VW - 2, css[0])), Math.max(2, Math.min(VH - 2, css[1])));
     taps++;
     if (taps === 6) await shot('02-dig-6taps');
     if (taps === 16) await shot('03-dig-16taps');
