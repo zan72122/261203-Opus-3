@@ -8,6 +8,7 @@
   const jumps = [], flyers = [];
 
   FX.reset = function () { jumps.length = 0; flyers.length = 0; };
+  const FLC = ['250,236,120', '245,180,205', '250,250,245'];
 
   function blob(g, x, y, r, rad, rot) {
     const n = rad.length;
@@ -38,6 +39,36 @@
       blob(g, pd.x, pd.y, pd.rMax * (0.55 + 0.45 * pd.stain), pd.rad, pd.rot);
       g.fill();
     }
+    // 片付けたあとに咲いた花
+    for (const b of Gm.blooms) {
+      const a = Math.min(1, b.t / 1.2);
+      let sd = b.seed;
+      for (let k = 0; k < 16; k++) {
+        sd = (sd * 9301 + 49297) % 233280;
+        const an = (sd / 233280) * 6.283;
+        sd = (sd * 9301 + 49297) % 233280;
+        const rr = Math.sqrt(sd / 233280) * b.r;
+        g.fillStyle = `rgba(${FLC[k % 3]},${(0.9 * a).toFixed(3)})`;
+        g.beginPath(); g.arc(b.x + Math.cos(an) * rr, b.y + Math.sin(an) * rr, 1.8 * a + 0.5, 0, 6.283); g.fill();
+      }
+    }
+    // あふれている間は、川のまわりが一面の濁り水になる（雨がやむと川へもどる）
+    const ov = U.clamp((Gm.wl - Gm.K.FLOOD) / 0.22, 0, 1);
+    if (ov > 0.01) {
+      const w = Rv.width(st);
+      g.lineCap = 'round'; g.lineJoin = 'round';
+      const paths = [W.cur];
+      if (st.b > 0.2) paths.push(W.S);
+      for (const [ex, col] of [[22, 'rgba(70,74,44,0.3)'], [0, 'rgba(118,114,84,0.88)']]) {
+        g.strokeStyle = col;
+        g.lineWidth = w + 210 * ov + ex;
+        for (const p of paths) {
+          g.beginPath(); g.moveTo(p.x[0], p.y[0]);
+          for (let i = 3; i < p.n; i += 3) g.lineTo(p.x[i], p.y[i]);
+          g.stroke();
+        }
+      }
+    }
     // 水たまり（重なると一枚の水面になる）
     let any = false;
     const rim = new Path2D(), wat = new Path2D(), shn = new Path2D();
@@ -46,14 +77,14 @@
       any = true;
       blobP(rim, pd.x, pd.y, pd.r + 6, pd.rad, pd.rot);
       blobP(wat, pd.x, pd.y, pd.r, pd.rad, pd.rot);
-      blobP(shn, pd.x - pd.r * 0.1, pd.y - pd.r * 0.12, pd.r * 0.62, pd.rad, pd.rot + 1);
+      blobP(shn, pd.x + pd.r * 0.06, pd.y + pd.r * 0.08, pd.r * 0.6, pd.rad, pd.rot + 1);
     }
     if (any) {
-      g.fillStyle = 'rgba(92,80,48,0.32)';
+      g.fillStyle = 'rgba(70,74,44,0.22)';
       g.fill(rim);
-      g.fillStyle = 'rgba(136,124,86,0.86)';
+      g.fillStyle = 'rgba(118,114,84,0.88)';
       g.fill(wat);
-      g.fillStyle = 'rgba(150,150,128,0.35)';
+      g.fillStyle = 'rgba(84,86,62,0.3)';
       g.fill(shn);
       if (Rv.wpat) {
         g.globalAlpha = 0.35;
@@ -61,6 +92,19 @@
         g.fill(wat);
         g.globalAlpha = 1;
       }
+    }
+    // 水面のふちの光（水に見えるように）
+    if (any) {
+      g.strokeStyle = 'rgba(230,238,240,0.35)';
+      g.lineWidth = 1.6;
+      g.beginPath();
+      for (const pd of Gm.puddles) {
+        if (pd.r < 6) continue;
+        const a0 = pd.rot + 3.6, rr = pd.r * 0.78;
+        g.moveTo(pd.x + Math.cos(a0) * rr, pd.y + Math.sin(a0) * rr);
+        g.arc(pd.x, pd.y, rr, a0, a0 + 1.1);
+      }
+      g.stroke();
     }
     for (const pd of Gm.puddles) {
       if (pd.r < 1 || pd.drain <= 0) continue;
@@ -152,10 +196,18 @@
       // 川からの水路
       if (po.lx !== undefined) {
         g.lineCap = 'round';
-        g.strokeStyle = U.css(Rv.C.mud, 0.6); g.lineWidth = 14 * f + 4;
-        g.beginPath(); g.moveTo(po.lx, po.ly); g.lineTo(po.x, po.y); g.stroke();
+        if (!tex) {
+          g.strokeStyle = U.css(Rv.C.mud, 0.6); g.lineWidth = 14 * f + 4;
+          g.beginPath(); g.moveTo(po.lx, po.ly); g.lineTo(po.x, po.y); g.stroke();
+        }
         g.strokeStyle = U.css(e); g.lineWidth = 10 * f;
         g.beginPath(); g.moveTo(po.lx, po.ly); g.lineTo(po.x, po.y); g.stroke();
+        if (tex) {
+          g.globalCompositeOperation = 'destination-out';
+          g.strokeStyle = 'rgba(0,0,0,0.85)';
+          g.stroke();
+          g.globalCompositeOperation = 'source-over';
+        }
       }
       g.fillStyle = U.css(Rv.C.wet, 0.45);
       blob(g, po.x, po.y, po.r * f + 7, po.rad, po.rot); g.fill();
@@ -269,7 +321,8 @@
         g.globalAlpha = 1;
         continue;
       }
-      const col = q.kind === 'dirt' ? '118,92,58' : q.kind === 'mud' ? '92,74,46' : q.kind === 'foam' ? '245,245,235' : '210,225,235';
+      const col = q.kind === 'dirt' ? '118,92,58' : q.kind === 'mud' ? '92,74,46' : q.kind === 'foam' ? '245,245,235'
+        : q.kind === 'flower' ? FLC[q.c] : '210,225,235';
       if (q.z > 0.5) { g.fillStyle = 'rgba(20,30,15,0.18)'; g.beginPath(); g.arc(q.x, q.y, q.r, 0, 6.283); g.fill(); }
       g.fillStyle = `rgba(${col},${a.toFixed(3)})`;
       g.beginPath(); g.arc(q.x, q.y - q.z, q.r, 0, 6.283); g.fill();
@@ -395,7 +448,7 @@
       const dir = Math.sign(dk.v);
       const hx = tmp.tx * dir, hy = tmp.ty * dir;
       for (let k = 0; k < (dk.kid ? 3 : 1); k++) {
-        const sc = k ? 0.55 : 1, bx = x - hx * k * 7, by = y - hy * k * 7;
+        const sc = (k ? 0.55 : 1) * 1.8, bx = x - hx * k * 11, by = y - hy * k * 11;
         g.strokeStyle = 'rgba(240,248,250,0.45)'; g.lineWidth = 0.9;
         g.beginPath();
         g.moveTo(bx - hx * 3 * sc - hy * 2, by - hy * 3 * sc + hx * 2); g.lineTo(bx - hx * 12 * sc - hy * 6 * sc, by - hy * 12 * sc + hx * 6 * sc);

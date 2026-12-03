@@ -15,11 +15,11 @@
   const st = { W: 0, E: 0, b: 0, c: 0, calm: 0, veg: 0, mud: 0, riv: 0, dark: 0, lmud: 0, deep: 0 };
   const sim = { parts: [], glints: [], clumps: [], ripples: [], drops: [], clouds: [], trail: 0, postOn: false };
   F85.st = st; F85.sim = sim;
-  let tau = 0, lastTap = -99, tapCount = 0, nextAuto = T.RAIN0, baked = false;
+  let tau = 0, lastTap = -99, lastCloud = -99, tapCount = 0, nextAuto = T.RAIN0, baked = false;
   const G = { mode: 'top', descent: 0, w: 0, h: 0, dpr: 1, q: 1 };
   F85.G = G;
   F85.LOG = Q.has('log');
-  const rnd = U.rng(77);
+  const rnd = U.rng((Date.now() ^ 0x5f85) >>> 0);
 
   function initParticles() {
     sim.parts.length = 0;
@@ -208,6 +208,7 @@
     tg.x = x; tg.y = y;
     switch (tg.k) {
       case 'puddle': Gm.drain(tg.pd, 1); break;
+      case 'stain': Gm.clean(tg.pd, x, y); break;
       case 'lake':
       case 'pond':
         for (let k = 0; k < 3; k++) addRipple(x, y, 10 + k * 6, 0.9, 1.2 + k * 0.3);
@@ -229,8 +230,11 @@
           if (A) A.blip(2);
         } else {
           tg.k = 'cloud'; tg.c = addCloud(U.clamp(x, 100, 1500), U.clamp(y - 60, 0, 1000));
+          // 連打すると雨が強くなる
+          if (tau - lastCloud < 0.8) tg.c.heavy = 1.6;
           if (A) A.blip(0);
         }
+        lastCloud = tau;
       }
     }
     return tg;
@@ -426,7 +430,7 @@
   }
 
   F85.restart = function () {
-    tau = 0; lastTap = -99; tapCount = 0; nextAuto = T.RAIN0; baked = false;
+    tau = 0; lastTap = -99; lastCloud = -99; tapCount = 0; nextAuto = T.RAIN0; baked = false;
     T.DESC = 1e9; T.REPLAY = 1e9;
     sim.clouds.length = 0; sim.drops.length = 0; sim.ripples.length = 0; sim.glints.length = 0; sim.clumps.length = 0;
     sim.trail = 0;

@@ -223,7 +223,7 @@
     let le = U.mixc(re, C.ledge, cl), ls = U.mixc(rs, C.lsh, cl), ld = U.mixc(rd, C.ldp, cl);
     // 湖の出来ばえ：にごり（茶色）・すきとおった深い青
     const lm = st.lmud || 0, dp = st.deep || 0;
-    if (lm > 0.001) { le = U.mixc(le, C.medge, lm * 0.85); ls = U.mixc(ls, C.msh, lm * 0.85); ld = U.mixc(ld, C.mdp, lm * 0.8); }
+    if (lm > 0.001) { le = U.mixc(le, [168, 140, 92], lm); ls = U.mixc(ls, [150, 118, 70], lm); ld = U.mixc(ld, [122, 92, 52], lm); }
     if (dp > 0.001) { ls = U.mixc(ls, [52, 104, 132], dp * 0.45); ld = U.mixc(ld, [22, 58, 96], dp * 0.5); }
     const lk = lakeMode;
     fillL(layer('w0', w, bw, c, 1, 0, false), U.css(re), 1, lk ? U.css(le) : null);
@@ -235,7 +235,7 @@
     // 空の映り（水面のつや）
     if (!(opt && opt.tex)) {
       const sheen = layer('w2', w, bw, c, 0.5, 0, true);
-      g.globalAlpha = 0.1 - 0.04 * st.mud;
+      g.globalAlpha = (0.1 - 0.04 * st.mud) * (1 - 0.6 * (st.lmud || 0));
       g.fillStyle = st.mud > 0.5 ? 'rgb(225,212,180)' : 'rgb(200,215,225)';
       g.fill(lakeMode ? sheen.M : sheen.all);
       g.globalAlpha = 1;
@@ -274,11 +274,12 @@
     if (opt && opt.tex) {
       g.globalCompositeOperation = 'destination-out';
       g.fillStyle = '#000';
+      const lc = 1 - 0.62 * (st.lmud || 0); // にごった湖は空があまり映らない
       g.globalAlpha = 0.4;
       g.fill(layer('w1', w, bw, c, 0.9, 0, false).M);
-      g.globalAlpha = 0.7;
+      g.globalAlpha = 0.7 * lc;
       g.fill(layer('w0', w, bw, c, 1, -1, false).L);
-      g.globalAlpha = 1;
+      g.globalAlpha = lc;
       g.fill(layer('w1', w, bw, c, 0.86, -2, false).L);
       g.globalCompositeOperation = 'source-over';
     }

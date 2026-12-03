@@ -49,7 +49,7 @@
     const r = U.rng(4242);
     const b = W.base;
     spots = [];
-    for (let i = 6; i < b.n; i += 13) {
+    for (let i = 6; i < b.n; i += 19) {
       for (const sd of [-1, 1]) {
         const o = sd * (W.W0 / 2 + 52 + r() * 46);
         const x = b.x[i] + b.nx[i] * o, y = b.y[i] + b.ny[i] * o;
@@ -57,11 +57,11 @@
         if (W.riverDist(x, y) < W.W0 / 2 + 40) continue;
         if (W.distTo(W.chutes.mid, x, y, 2) < 40 || W.distTo(W.chutes.corner, x, y, 2) < 40) continue;
         let close = false;
-        for (const s of spots) if ((s.x - x) ** 2 + (s.y - y) ** 2 < 60 * 60) { close = true; break; }
+        for (const s of spots) if ((s.x - x) ** 2 + (s.y - y) ** 2 < 82 * 82) { close = true; break; }
         if (close) continue;
         const rad = [];
         for (let k = 0; k < 10; k++) rad.push(0.72 + r() * 0.5);
-        spots.push({ x, y, rMax: 36 + r() * 34, rad, rot: r() * 6.28, d: Math.hypot(x - 800, y - 520) });
+        spots.push({ x, y, rMax: 42 + r() * 34, rad, rot: r() * 6.28, d: Math.hypot(x - 800, y - 520) });
       }
     }
     Gm.reset();
@@ -74,10 +74,10 @@
       phase: 'meander', b: 0, bRate: 0.3, c: 0, calm: 0, veg: 0, mud: 0, lmud: 0, deep: 0, riv: 0,
       breachWl: 0, floodMax: 0, flood: 0, floodOn: false, grade: null, kind: null, lakeT: -1, breachT: -1,
       sunT: 0, sunGlow: 0, sunHot: 0, quietUntil: 0, clearAt: -1, loopDamAtBreach: false,
-      dams: [], ponds: [], holes: [], bits: [], waves: [], ducks: [], lilies: [], reeds: [],
+      dams: [], ponds: [], holes: [], bits: [], blooms: [], waves: [], ducks: [], lilies: [], reeds: [],
       found: new Set(), toasts: [], shovel: { x: W.neck.x - 6, y: W.neck.y + 12, t: 9, home: true }, washedN: 0,
     });
-    Gm.puddles = spots.map((s) => ({ ...s, r: 0, stain: 0, drain: 0 }));
+    Gm.puddles = spots.map((s) => ({ ...s, r: 0, stain: 0, drain: 0, bloom: false }));
     W.lakeK = 1;
     W.lastE = -1;
     W.setSite('neck');
@@ -119,6 +119,8 @@
     const ph = Gm.phase;
     // 水たまり
     for (const pd of Gm.puddles) if (pd.r > 10 && (pd.x - x) ** 2 + (pd.y - y) ** 2 < (pd.r * 1.05 + 8) ** 2) return { k: 'puddle', pd };
+    // 水が引いたあとの泥：触ると片付いて花が咲く
+    for (const pd of Gm.puddles) if (pd.stain > 0.15 && (pd.x - x) ** 2 + (pd.y - y) ** 2 < (pd.rMax * 0.95) ** 2) return { k: 'stain', pd };
     if (ph === 'lake') return F85.onWater(x, y) ? { k: 'lake' } : { k: 'field' };
     // 池
     for (const po of Gm.ponds) if (po.fill > 0.4 && po.kind !== 'straight' && Math.hypot(po.x - x, po.y - y) < po.r) return { k: 'pond', po };
@@ -319,6 +321,17 @@
     if (F85.A) F85.A.drain();
   };
 
+  // 泥を片付ける：花が咲く
+  Gm.clean = function (pd, x, y) {
+    pd.stain = Math.max(0, pd.stain - 0.4);
+    for (let k = 0; k < 7; k++) {
+      const a = rnd() * Math.PI * 2, v = 10 + rnd() * 25;
+      Gm.bits.push({ kind: 'flower', c: (k % 3), x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, z: 0, vz: 25 + rnd() * 25, r: 2 + rnd() * 1.6, life: 1.1 + rnd() * 0.5 });
+    }
+    if (pd.stain <= 0.02 && !pd.bloom) { pd.bloom = true; Gm.blooms.push({ x: pd.x, y: pd.y, r: pd.rMax * 0.6, t: 0, seed: (rnd() * 1000) | 0 }); }
+    if (F85.A) F85.A.blip(1);
+  };
+
   // ---------- 近道が切れる ----------
   function breach(site, tau) {
     if (site !== 'neck') {
@@ -376,7 +389,7 @@
       if (!q) continue;
       const m = 1 + ((rnd() * 3) | 0);
       for (let j = 0; j < m; j++) {
-        Gm.lilies.push({ x: q.x + (rnd() - 0.5) * 9, y: q.y + (rnd() - 0.5) * 9, r: 2.6 + rnd() * 2.2, a: rnd() * 6.28, fl: rnd() < 0.35, d: k * 0.25 + rnd() });
+        Gm.lilies.push({ x: q.x + (rnd() - 0.5) * 14, y: q.y + (rnd() - 0.5) * 14, r: 4.2 + rnd() * 2.8, a: rnd() * 6.28, fl: rnd() < 0.35, d: k * 0.25 + rnd() });
       }
     }
   }
@@ -483,7 +496,7 @@
         const near = 1 - U.smooth(250, 900, pd.d) * 0.6;
         pd.r = Math.min(pd.rMax, pd.r + dt * 170 * over * near * (1 - 0.6 * pd.r / pd.rMax));
       } else {
-        pd.r = Math.max(0, pd.r - dt * (0.9 + 2.6 * Gm.sunGlow + 5 * Gm.sunHot));
+        pd.r = Math.max(0, pd.r - dt * (1.5 + 3.5 * Gm.sunGlow + 5 * Gm.sunHot));
       }
       pd.drain = Math.max(0, pd.drain - dt * 1.5);
       pd.stain = Math.max(pd.stain, (pd.r / pd.rMax) * 0.9);
@@ -518,14 +531,14 @@
         else if (Gm.wl > 0.74) Gm.c = Math.max(0, Gm.c - dt * 0.07);
       }
       // 水びたしが残っているうちは、湖のふちが落ち着かない
-      if (Gm.c >= 1 && Gm.flood < 0.03 && Gm.phase === 'seal') complete(tau);
+      if (Gm.c >= 1 && Gm.flood < 0.07 && Gm.phase === 'seal') complete(tau);
       else if (Gm.c >= 1) Gm.c = 0.999;
     }
     if (Gm.phase === 'return') {
       Gm.b = Math.max(0, Gm.b - dt / 4);
       Gm.c = Math.max(0, Gm.c - dt / 2.5);
       const sp = Gm.ponds.find((p) => p.kind === 'straight');
-      if (Gm.b <= 0 && sp && sp.fill >= 1 && Gm.flood < 0.03) complete(tau);
+      if (Gm.b <= 0 && sp && sp.fill >= 1 && Gm.flood < 0.07) complete(tau);
     }
     // 湖が落ち着く・草が生える
     const calmT = Gm.phase === 'lake' ? 1 : U.smooth(0.45, 1, Gm.c);
@@ -565,6 +578,7 @@
     }
     for (let k = Gm.toasts.length - 1; k >= 0; k--) { Gm.toasts[k].t += dt; if (Gm.toasts[k].t > 4.5) Gm.toasts.splice(k, 1); }
     Gm.shovel.t += dt;
+    for (const b of Gm.blooms) b.t += dt;
     for (const dk of Gm.ducks) {
       dk.d = Math.max(0, dk.d - dt);
       dk.u += dk.v * dt;
