@@ -353,7 +353,7 @@
     f.frequency.setValueAtTime(380 + s * 200, t);
     f.frequency.linearRampToValueAtTime(900 + s * 1300, t + du * 0.35);
     f.frequency.linearRampToValueAtTime(500 + s * 300, t + du);
-    const g = ctx.createGain(), v = 0.12 + 0.5 * s;
+    const g = ctx.createGain(), v = 0.28 + 0.9 * s;
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + du * 0.25);
     g.gain.setValueAtTime(v * 0.85, t + du * 0.55); g.gain.linearRampToValueAtTime(0, t + du);
     n.connect(f); f.connect(g); route(g, 1, 0.5, pan || 0);
@@ -377,7 +377,7 @@
     const o = ctx.createOscillator(); o.type = 'sine';
     o.frequency.setValueAtTime(fr, t); o.frequency.exponentialRampToValueAtTime(fr * 1.25, t + 0.08);
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.05, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.075, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
     o.connect(g); route(g, 1, 0.2, -0.6); o.start(t); o.stop(t + 0.14);
   };
   // 観客の声（母音フォルマント）。amHz>0 で「は・は・は」と区切る
@@ -451,7 +451,7 @@
       const o = ctx.createOscillator(); o.type = 'sine';
       o.frequency.setValueAtTime(90, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.2);
       const g = ctx.createGain();
-      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime((v || 0.3) * (k ? 0.7 : 1), t + 0.008); g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime((v || 0.3) * (k ? 0.5 : 0.7), t + 0.008); g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
       o.connect(g); route(g, 1, 0.3, 0);
       o.start(t); o.stop(t + 0.32);
     }

@@ -593,8 +593,19 @@
     } else record('ok');
   }
 
+  // 次の絵: まだ出ていない絵の中から、タップした場所（左〜右）で選ぶ。ハートはいつも最後
+  let shown = 1;
+  function allShown() { return shown === (1 << PICS.length) - 1; }
+  function pickNext(tap) {
+    const cand = [];
+    for (let k = 1; k < PICS.length - 1; k++) if (!(shown & (1 << k))) cand.push(k);
+    if (!cand.length) return PICS.length - 1;
+    if (tap) return cand[clamp(Math.floor((tap.x + G.A / 2) / G.A * cand.length), 0, cand.length - 1)];
+    return cand[0];
+  }
   function nextPicture(pattern, tap) {
-    pic = (pic + 1) % PICS.length;
+    pic = pickNext(tap);
+    shown |= 1 << pic;
     transition(pattern, tap);
   }
   // 絵の切りかえ。リーダーの合図のあと（しっかり持っている間）なら、ぴったりそろう
@@ -705,7 +716,7 @@
     drawAllCells();
   }
   function resetToIdle() {
-    phase = 'idle'; phaseT = 0; pic = 0; flipped = false;
+    phase = 'idle'; phaseT = 0; pic = 0; flipped = false; shown = 1;
     computeTarget(now);
     ripples.length = 0; sweepStarted = false; signalT = -1; transEndT = -1; patIdx = 0;
     goldCount = 0; perfectN = 0; orderly = false; needFix = false; damaged = false; frozen = false;
@@ -764,7 +775,7 @@
     } else if (phase === 'after') {
       if (cnt.holes > 0 && nextAutoT < now + 2.5) nextAutoT = now + 2.5;
       if (now > nextAutoT && ptrs.size === 0) {
-        if (pic === PICS.length - 1) endRound(null);
+        if (allShown()) endRound(null);
         else { nextPicture(PATTERNS[patIdx % PATTERNS.length], null); patIdx++; }
       }
       if (transEndT > 0 && now > transEndT) {
@@ -1369,7 +1380,7 @@
       if (fixNear(p, 0.22)) return;
       if (now < transEndT - 0.15 && now - lastTransT > 0.35) { rushPatch(p, 0.13 + 0.03 * k); return; }
       if (now - lastTransT > 1.2) {
-        if (pic === PICS.length - 1) endRound(p);
+        if (allShown()) endRound(p);
         else nextPicture(rand() < 0.6 ? 'tap' : 'tapShine', p);
         return;
       }
@@ -1469,7 +1480,8 @@
   // 長押しの判定（毎フレーム）
   function checkHolds() {
     const t = rt();
-    ptrs.forEach(function (P) {
+    ptrs.forEach(function (P, id) {
+      if (t - P.rt0 > 10) { ptrs.delete(id); if (P.tgt === 'cloud') cloudRelease(false); if (P.tgt === 'leader' && P.long) leaderHoldEnd(); return; } // 離したのが届かなかった指
       if (P.moved || P.done || P.long) return;
       if (P.tgt === 'cloud') {
         const lv = cloudLevel();
