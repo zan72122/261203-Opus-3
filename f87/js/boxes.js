@@ -659,6 +659,11 @@
       { z: 282, depth: 50, lv: [1, 2], hmax: 90, big: 0, right: 720 },
       { z: 296, depth: 50, lv: [1, 2], hmax: 80, big: 0, from: 214, to: 400 },
     ];
+    // 縦長の画面は足もとの床が広く見えるので、すぐ手前にも少し置く
+    if (vr && vr.y1 > 1150) {
+      rows.push({ z: 226, depth: 46, lv: [1, 2], hmax: 85, big: 0, right: 930 });
+      rows.push({ z: 236, depth: 46, lv: [1, 2], hmax: 80, big: 0, from: 130, to: 236 });
+    }
     const boxes = [];
     const stacks = [];
     let id = 0;

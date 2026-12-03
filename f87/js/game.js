@@ -39,11 +39,12 @@
     V.ox = (W - 1600 * vs) / 2;
     V.oy = (H - 1000 * vs) / 2;
     if (W / H < 1.2) {
-      // 縦長の画面：左の箱の山を少し切って、圧縮機と置き場を大きく
-      vs = Math.min(W / 1300, H / 1000);
+      // 縦長の画面：左の箱の山を少し切って、圧縮機と置き場を大きく（縦長ほど寄る）
+      const span = F.lerp(1150, 1300, F.clamp((W / H - 0.7) / 0.5, 0, 1));
+      vs = Math.min(W / span, H / 1000);
       V.vs = vs;
       V.ox = W - 1590 * vs;
-      V.oy = (H - 1000 * vs) * 0.32;
+      V.oy = (H - 1000 * vs) * 0.3;
     }
     V.ds = vs * dpr;
     V.vr = { x0: -V.ox / vs, y0: -V.oy / vs, x1: (W - V.ox) / vs, y1: (H - V.oy) / vs };
@@ -58,6 +59,7 @@
     return F.clamp(V.ds * F.sc(Z) * 1.05, 1.2, 5);
   }
 
+  const SUN_BASE = 0.35;
   function buildCaches() {
     const t0 = performance.now();
     // 背景
@@ -65,6 +67,10 @@
     const g = C.bg.getContext('2d', { alpha: false });
     worldCtx(g, V.ds, V.ox * V.dpr, V.oy * V.dpr);
     F.renderRoom(g, V.vr);
+    // 閉じたシャッターと床の日だまり（ふだんの強さ）は動かないので背景に焼き込む
+    C.shutter = C.shutter || F.makeShutterTex();
+    F.drawShutter(g, C.shutter, 0, 0);
+    F.drawSunbeam(g, SUN_BASE, 0, 'floor');
     C.vign = makeVignette();
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.drawImage(C.vign, 0, 0, C.bg.width, C.bg.height);
@@ -91,7 +97,6 @@
     const res = texResAt(B.Z0 - 4);
     C.gate = F.makeGateTex(res);
     C.door = F.makeDoorTex(res);
-    C.shutter = F.makeShutterTex();
     C.pallet = F.makePalletTex(texResAt(500));
     C.soft = C.soft || F.makeSoftRect();
     C.dust = C.dust || makeDust();
@@ -265,8 +270,8 @@
       let i = 0;
       for (const b of G.order) {
         b.state = 'deliver';
-        b.dStart = 1.4 + i * 0.055;
-        b.dDur = 0.85 + r() * 0.2;
+        b.dStart = 1.4 + i * 0.065;
+        b.dDur = 0.7 + r() * 0.15;
         b.dFrom = [F.rr(r, S.X0 + 30, S.X1 - 80), 0, 770];
         b.dPeak = Math.max(b.restY + b.H, 60) + 50 + r() * 40;
         b.dLanded = false;
@@ -866,7 +871,7 @@
         G.shutterOpen = F.clamp(T / 1.6, 0, 1);
         G.outside = G.shutterOpen;
         if (G.stackLeaving) {
-          if (T < 2.6) G.stackDX = 600 * F.easeIn(F.clamp(T / 2.6, 0, 1));
+          if (T < 2.6) G.stackDX = Math.max(0.001, F.easeIn(F.clamp(T / 2.6, 0, 1)));
           else if (G.stack.length) {
             G.stack = [];
             G.stackDX = 0;
@@ -1183,29 +1188,35 @@
     worldCtx(ctx, V.ds, (V.ox + sx * V.vs) * dpr, (V.oy + sy * V.vs) * dpr);
 
     // シャッターと外光
-    F.drawShutter(ctx, C.shutter, G.shutterOpen, G.outside);
-
-    F.drawSunbeam(ctx, 0.35 + 0.65 * G.warm, G.t, 'floor');
+    if (G.shutterOpen > 0.001 || G.outside > 0.01) F.drawShutter(ctx, C.shutter, G.shutterOpen, G.outside);
+    // 余韻で強まる分だけ日だまりを足す（加算合成なので背景の分と合わせて同じ明るさ）
+    F.drawSunbeam(ctx, (1 - SUN_BASE) * G.warm, G.t, 'floor');
     // パレットとベールの山
-    const dx = G.stackDX;
+    // 満杯の山は手前右へ運び出され、空のパレットが同じ道で入ってくる
     const palIn = G.palletIn === undefined ? 1 : G.palletIn;
     for (let pi = 0; pi < G.pallets.length; pi++) {
       const p = G.pallets[pi];
       if (!p.spr) continue;
-      const off = dx + (1 - F.easeOut(palIn)) * 500;
-      const sOff = off * F.sc(p.Z0);
-      drawBoxShadow(PL, p.X0 + off, 0, p.Z0, 0.4);
-      ctx.drawImage(p.spr.c, p.spr.x + sOff, p.spr.y, p.spr.w, p.spr.h);
+      const m = G.stackDX > 0 ? G.stackDX : 1 - F.easeOut(palIn);
+      const mx = 70 * m,
+        mz = -330 * m;
+      drawBoxShadow(PL, p.X0 + mx, 0, p.Z0 + mz, 0.4);
+      if (m > 0) F.drawSpriteAt(ctx, p.spr, PL, p.X0 + mx, 0, p.Z0 + mz);
+      else ctx.drawImage(p.spr.c, p.spr.x, p.spr.y, p.spr.w, p.spr.h);
       for (const s of G.stack) {
         if (s.slot.X0 - p.X0 > PL.W || s.slot.X0 < p.X0) continue;
-        const so = dx * F.sc(s.slot.Z0);
+        if (m > 0) {
+          drawBoxShadow(BL, s.slot.X0 + mx, s.slot.Y0, s.slot.Z0 + mz, 0.3);
+          F.drawSpriteAt(ctx, s.spr, BL, s.slot.X0 + mx, s.slot.Y0, s.slot.Z0 + mz);
+          continue;
+        }
         const bounce = s.land > 0 ? Math.sin((s.land / 0.35) * Math.PI) * 4 : 0;
-        drawBoxShadow(BL, s.slot.X0 + dx, s.slot.Y0, s.slot.Z0, 0.3);
-        ctx.drawImage(s.spr.c, s.spr.x + so, s.spr.y - bounce, s.spr.w, s.spr.h);
+        drawBoxShadow(BL, s.slot.X0, s.slot.Y0, s.slot.Z0, 0.3);
+        ctx.drawImage(s.spr.c, s.spr.x, s.spr.y - bounce, s.spr.w, s.spr.h);
       }
     }
     // 日差し（午後の光。余韻で強く）
-    F.drawSunbeam(ctx, 0.35 + 0.65 * G.warm, G.t);
+    F.drawSunbeam(ctx, SUN_BASE + (1 - SUN_BASE) * G.warm, G.t);
     // 運搬中のベール（操作盤より奥）
     const bale = G.bale;
     const baleBehind = bale && bale.path && bale.Z0 > B.Z0 - 14 && bale.X0 > B.X1 + 20;
