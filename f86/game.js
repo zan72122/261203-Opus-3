@@ -659,11 +659,13 @@ function drawTearHoles(c, b, tears, nT) {
     for (let j = j0 + 1; j <= j1; j++) c.lineTo(sx0[rA + j], sy0[rA + j]);
     for (let j = j1; j >= j0; j--) c.lineTo(sx0[rB + j], sy0[rB + j]);
     c.closePath();
-    c.fillStyle = shades[2];
+    c.fillStyle = shades[4];
     c.fill();
-    c.strokeStyle = 'rgba(255,250,240,0.7)';
-    c.lineWidth = Math.max(0.8, c.lineWidth);
+    const lw0 = c.lineWidth;
+    c.strokeStyle = 'rgba(255,250,240,0.85)';
+    c.lineWidth = Math.max(1.5, lw0 * 2.2);
     c.stroke();
+    c.lineWidth = lw0;
   }
 }
 
@@ -1090,9 +1092,9 @@ function tearIt() {
   const glue = liveDrops();
   const n = clamp(1 + (S.overPeak > 1.25 || S.dsp > 3.4 ? 1 : 0) + (glue <= 1 ? 1 : 0), 1, 3);
   const base = Math.round(main.N / 2) - 1;
-  const spots = [[0, -0.38, 0.42], [-8, 0.22, 0.86], [7, -0.88, -0.24]];
+  const spots = [[0, -0.5, 0.36], [-5, 0.2, 0.84], [5, -0.86, -0.22]];
   const r = rng(S.seed + 3);
-  S.tears = spots.slice(0, n).map((s, i) => ({ k: base + s[0], l0: s[1], l1: s[2], g: 0, G: 0.14 + r() * 0.04, taped: false, pending: false, style: null, tapeT: 0, col: TAPE_COLS[(i + S.paletteIdx) % 4], rot: (r() - 0.5) * 0.4 }));
+  S.tears = spots.slice(0, n).map((s, i) => ({ k: base + s[0], l0: s[1], l1: s[2], g: 0, G: 0.26 + r() * 0.05, taped: false, pending: false, style: null, tapeT: 0, col: TAPE_COLS[(i + S.paletteIdx) % 4], rot: (r() - 0.5) * 0.4 }));
   SFX.tear();
   S.tilt = 0;
 }
@@ -1145,7 +1147,7 @@ function drawTapes(c, b, v, tears) {
     const cr = Math.cos(t.rot), sr = Math.sin(t.rot);
     const Ux = ux * cr + wx * sr, Uy = uy * cr + wy * sr, Uz = uz * cr + wz * sr;
     const Wx = wx * cr - ux * sr, Wy = wy * cr - uy * sr, Wz = wz * cr - uz * sr;
-    const L = R * (t.style === 'glue' ? 0.16 : 0.26) * (0.6 + 0.4 * ap), Wd = R * (t.style === 'glue' ? 0.13 : 0.085);
+    const L = R * (t.style === 'glue' ? 0.2 : 0.34) * (0.6 + 0.4 * ap), Wd = R * (t.style === 'glue' ? 0.16 : 0.11);
     const lift = R * 0.01;
     const pts = [];
     for (const [su, sw] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
@@ -1300,14 +1302,14 @@ function onDrag(p, dx, dy) {
       return;
     }
     const add = d / (2.3 * MIN);
-    S.target = Math.min(1.6, S.target + add); S.manualAmt += add;
+    // 紙は少し先までしか引っぱれない（ゆっくり続けても「のびすぎ」にはならない）
+    const nt = Math.min(1.3, S.open + 0.3, S.target + add);
+    if (nt > S.target) { S.manualAmt += nt - S.target; S.target = nt; }
     if (Math.random() < d * 0.02) crinkle(0.05 + Math.random() * 0.08);
   } else if (ph === 'stretch') {
     S.lastInput = S.t; S.dragAcc += d;
   } else if (ph === 'torn') {
     S.lastInput = S.t;
-    const t = nearestTear(p.x, p.y);
-    if (t) fixTear(t, 'tape');
   } else if (ph === 'after' || ph === 'toAfter') {
     if (p.tgt === 'main') mainDrag(p, dx, dy);
     else if (d > 2) poke(p.x, p.y, dx, dy, false);
@@ -1523,7 +1525,10 @@ function updateOpen(dt) {
   if (idle < 0.3 && S.open > 0.02) {
     if (S.dsp > ROUGH) S.roughT += dt; else if (S.dsp > 0.1 && S.dsp < SMOOTH_MAX) S.smoothT += dt;
   }
-  S.strain = clamp((S.target - 1.15) / 0.3, 0, 1);
+  // 終わりぎわに強く速く引くと、紙がきしむ（のびすぎの予告）
+  const late = smooth((S.open - 0.75) / 0.15);
+  if (idle < 0.25 && S.dsp > 2.2) S.over += (S.dsp - 2.0) * 0.1 * late * dt; else S.over = Math.max(0, S.over - 0.12 * dt);
+  S.strain = clamp(late * (S.dsp - 2.0) / 2, 0, 1) * (idle < 0.25 ? 1 : 0);
   setRustle(Math.min(0.32, S.rate * 2.4 + S.strain * 0.05));
   if (S.rate > 0.02 && Math.random() < S.rate * 0.9) crinkle(0.04 + Math.random() * 0.06);
   if (S.strain > 0.2 && Math.random() < dt * 6 * S.strain) SFX.creak();
@@ -1532,7 +1537,7 @@ function updateOpen(dt) {
 function meet() {
   if (S.mode === 'rev') { startFreeze('ring', false); return; }
   if (S.sealed) { doSnap(gradeNow()); return; }
-  S.over = Math.max(0, S.target - 1.2) * 1.6; S.overPeak = S.over;
+  S.overPeak = S.over;
   if (S.dsp > FAST_END || S.over > 0.3) { S.phase = 'stretch'; S.pt = 0; S.calm = 0; setRustle(0.1); }
   else doSnap(gradeNow());
 }
