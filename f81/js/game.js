@@ -714,6 +714,13 @@
             s.x = Math.cos(ang) * minR;
             s.z = Math.sin(ang) * minR;
           }
+          // じょうろが置かれる場所には落とさない（種がかくれてしまうので）
+          for (let k = 0; k < 6 && inCanZone(s.x, s.z); k++) {
+            const ang = Math.atan2(s.z, s.x) + (s.z > 0 ? 0.45 : -0.45);
+            const rr = Math.max(0.55, Math.hypot(s.x, s.z) * 0.85);
+            s.x = Math.cos(ang) * rr;
+            s.z = Math.sin(ang) * rr;
+          }
           s.state = 'ground';
           s.rot = Math.atan2(s.vz, s.vx) + (rnd() - 0.5) * 1.2;
           s.vx *= 0.3;
@@ -1110,9 +1117,17 @@
     }
   }
 
+  function inCanZone(x, z) {
+    if (!CAN) return false;
+    const r = canRestXY();
+    const p = cam.project(x, 0, z);
+    const cw = CAN.w / DPR, ch = CAN.h / DPR;
+    return p[0] > r.x - cw * 0.62 && p[0] < r.x + cw * 0.6 && p[1] > r.y - ch * 0.75 && p[1] < r.y + ch * 0.12;
+  }
   function canRestXY() {
-    const p = cam.project(1.35, 0, 0.55);
-    return { x: Math.min(W - CAN.w / DPR * 0.55, p[0]), y: p[1] };
+    // 縦長の画面では右に余白がないので、手前（画面の下側）の空いている所に置く
+    const p = H > W * 1.1 ? cam.project(0.78, 0, 1.22) : cam.project(1.35, 0, 0.55);
+    return { x: Math.min(W - CAN.w / DPR * 0.55, p[0]), y: Math.min(H - 12, p[1]) };
   }
   function canPoseXY() {
     const r = canRestXY();
