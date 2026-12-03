@@ -118,7 +118,7 @@ function resize() {
   shCv.style.width = W + 'px'; shCv.style.height = H + 'px';
   drawBackground();
   layoutAfter();
-  for (const h of hangers) h.cv = null;
+  for (const h of hangers) h.rYaw = 1e9;   // 古いスプライトは描き直すまで使い続ける（消えないように）
   replayIcon = null;
 }
 
@@ -479,6 +479,25 @@ function renderBall(c, b, v) {
 
 // 表紙（厚紙の半円）
 const coverPts = new Float32Array(2 * 40);
+// 厚紙の細かい繊維（一度だけ作ってパターンで重ねる）
+let grainCanvas = null;
+const grainCache = new WeakMap();
+function grainPattern(c) {
+  if (!grainCanvas) {
+    grainCanvas = document.createElement('canvas'); grainCanvas.width = grainCanvas.height = 128;
+    const g = grainCanvas.getContext('2d'); const r = rng(42);
+    for (let i = 0; i < 900; i++) {
+      const x = r() * 128, y = r() * 128, a = r() * Math.PI, l = 2 + r() * 7;
+      const dark = r() < 0.55;
+      g.strokeStyle = dark ? 'rgba(120,96,70,' + (0.05 + r() * 0.07).toFixed(3) + ')' : 'rgba(255,252,246,' + (0.08 + r() * 0.1).toFixed(3) + ')';
+      g.lineWidth = 0.6 + r() * 0.6;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l * 0.4); g.stroke();
+    }
+  }
+  let p = grainCache.get(c);
+  if (!p) { p = c.createPattern(grainCanvas, 'repeat'); grainCache.set(c, p); }
+  return p;
+}
 function drawCovers(c, b, v, m, Theta, th0, T, F) {
   const R = v.R, Rc = R * COVER_R, closed = v.closed, N = b.N;
   for (let side = 0; side < 2; side++) {
@@ -519,6 +538,8 @@ function drawCovers(c, b, v, m, Theta, th0, T, F) {
         gr.addColorStop(0, css(base.map((x) => clamp(x * (lum + 0.07), 0, 1))));
         gr.addColorStop(1, css(base.map((x) => clamp(x * (lum - 0.1), 0, 1))));
         c.fillStyle = gr;
+        c.fill();
+        c.fillStyle = grainPattern(c);
         c.fill();
         c.strokeStyle = 'rgba(128,104,78,0.6)'; c.lineWidth = Math.max(0.6, v.lw * 0.8); c.stroke();
       }
@@ -653,12 +674,13 @@ function resetGame() {
 // 余韻の配置（画面の向きで切り替え）
 function layoutAfter() {
   const land = W >= H;
+  // [x/W, y/H, R/MIN]。糸が手前のボールを横切らないように置く
   const list = land ? [
     [0.5, 0.5, 0.235],
-    [0.17, 0.36, 0.14], [0.31, 0.71, 0.11], [0.69, 0.69, 0.12], [0.84, 0.35, 0.15], [0.055, 0.75, 0.085], [0.95, 0.8, 0.085],
+    [0.17, 0.36, 0.14], [0.31, 0.71, 0.11], [0.69, 0.69, 0.12], [0.82, 0.35, 0.15], [0.055, 0.75, 0.085], [0.945, 0.8, 0.085],
   ] : [
-    [0.5, 0.45, 0.3],
-    [0.2, 0.17, 0.13], [0.8, 0.21, 0.14], [0.22, 0.74, 0.15], [0.79, 0.77, 0.13], [0.1, 0.47, 0.085], [0.91, 0.5, 0.085],
+    [0.5, 0.45, 0.29],
+    [0.26, 0.11, 0.1], [0.76, 0.15, 0.12], [0.15, 0.78, 0.14], [0.7, 0.84, 0.12], [0.07, 0.45, 0.07], [0.91, 0.58, 0.075],
   ];
   afterLayout = list.map((p) => ({ x: p[0] * W, y: p[1] * H, R: p[2] * MIN }));
   for (let i = 0; i < hangers.length; i++) {
@@ -961,7 +983,7 @@ function spriteFor(h) {
   c.setTransform(DPR, 0, 0, DPR, 0, 0);
   const half = size / 2 / DPR;
   renderBall(c, h.ball, { cx: half, cy: half, R: h.R, yaw: h.yaw, pitch: h.pitch, roll: 0, F: h.R * 6, open: 1, closed: 0, bands: Math.min(3, BANDS_K), lw: Math.max(0.6, h.R * 0.004), shadow: 0, overlay: true });
-  h.rYaw = h.yaw; h.rPitch = h.pitch; h.age = 0;
+  h.rYaw = h.yaw; h.rPitch = h.pitch; h.age = 0; h.cvDpr = DPR;
 }
 
 function drawHangerShadow(x, y, R, alpha) {
@@ -985,7 +1007,7 @@ function drawHanger(h) {
   const top = { x: p.x - Math.sin(h.a) * h.R, y: p.y - Math.cos(h.a) * h.R };
   drawHangerShadow(p.x, p.y, h.R, 1);
   drawString(h.px, h.pivotY(), top.x, top.y, 1);
-  const size = h.cv.width / DPR;
+  const size = h.cv.width / (h.cvDpr || DPR);
   ctx.save();
   ctx.translate(p.x, p.y); ctx.rotate(-h.a);
   ctx.drawImage(h.cv, -size / 2, -size / 2, size, size);
