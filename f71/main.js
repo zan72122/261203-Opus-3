@@ -19,7 +19,7 @@
   const OPW = 7.0, OPH = 7.2;               // 額縁（プロセニアム）開口
   const CYCZ = 11.2;
   const lipZ = x => -0.9 - 0.9 * (1 - (x / 7.4) * (x / 7.4));
-  const MAXPX = 3.0e6;
+  const MAXPX = 2.5e6;
 
   let W = 0, H = 0, SC = 1, F = 1, CX = 0, HY = 0, capSC = 2;
   let PX = 0, PY = 0, WX = 0, WZ = 0, CT = 1, ST = 0, theta = 0, camLx = 0, camLz = -22.6;
@@ -58,7 +58,7 @@
 
   // ---------------- テクスチャとレイヤー ----------------
   let T = null, ppmBuilt = 0, SPR = null, CURT = null, VEL = null;
-  let frameLit = null, frameDim = null, discPath = null, floorLines = null, floorPoly = null, apronPath = null;
+  let frameLit = null, frameDim = null, discPath = null, floorLines = null, floorPoly = null, apronPath = null, stageBg = null, bgRect = null, legsPath = null;
   let fr = { opL: 0, opR: 0, opT: 0, opB: 0, valB: 0 };
 
   function mk(w, h) { return TX.mk(w, h); }
@@ -70,8 +70,8 @@
     W = Math.round(vw * SC); H = Math.round(vh * SC);
     cv.width = W; cv.height = H;
     const d0 = -CAM.z;
-    const topS = -(9.5 - CAM.y) / d0, botS = (CAM.y + 1.05) / (d0 - 1.8);
-    F = Math.min(W * d0 / 16.9, H / (botS - topS));
+    const topS = -(8.9 - CAM.y) / d0, botS = (CAM.y + 1.05) / (d0 - 1.8);
+    F = Math.min(W * d0 / 15.4, H / (botS - topS));
     CX = W / 2; HY = H / 2 - F * (topS + botS) / 2;
     const ppm = clamp(Math.round(F / 21 / 8) * 8, 40, 136);
     if (!T || Math.abs(ppm - ppmBuilt) / ppmBuilt > 0.18) { T = TX.build(ppm); ppmBuilt = ppm; }
@@ -80,6 +80,7 @@
     if (!VEL) VEL = TX.velvet();
     buildStatic();
     buildFrame();
+    buildStageBg();
   }
 
   function buildStatic() {
@@ -101,13 +102,64 @@
     P(11, 0, CYCZ); floorPoly.lineTo(PX, PY); P(-11, 0, CYCZ); floorPoly.lineTo(PX, PY); floorPoly.closePath();
   }
 
+  // 舞台の床と袖幕は動かないので一枚の絵にしておく（照明は毎フレーム乗算）
+  function buildStageBg() {
+    const x0 = Math.max(0, Math.floor(fr.opL) - 2), x1 = Math.min(W, Math.ceil(fr.opR) + 2);
+    P(0, 9, 1.4); const y0 = Math.max(0, Math.floor(Math.min(fr.opT, PY)) - 2);
+    const y1 = Math.min(H, Math.ceil(fr.opB + (F / 15.2) * 0.4 * CAM.y / 1) + 2);
+    P(0, 0, -2.4); const yb = Math.min(H, Math.ceil(PY) + 2);
+    bgRect = [x0, y0, x1 - x0, Math.max(y1, yb) - y0];
+    stageBg = mk(bgRect[2], bgRect[3]);
+    const g = stageBg.getContext('2d');
+    g.translate(-x0, -y0);
+    g.fillStyle = '#3a2a1e'; g.fill(floorPoly);
+    // 床の板目の濃淡
+    for (let x = -10, i = 0; x <= 10; x += 0.19, i++) {
+      if (i % 3) continue;
+      const a = (Math.sin(i * 12.9898) * 43758.5453) % 1;
+      g.fillStyle = 'rgba(' + (a > 0 ? '255,230,200,' + (Math.abs(a) * 0.05).toFixed(3) : '0,0,0,' + (Math.abs(a) * 0.12).toFixed(3)) + ')';
+      g.beginPath(); P(x, 0, -2.4); g.moveTo(PX, PY); P(x + 0.19, 0, -2.4); g.lineTo(PX, PY); P(x + 0.19, 0, CYCZ); g.lineTo(PX, PY); P(x, 0, CYCZ); g.lineTo(PX, PY); g.closePath(); g.fill();
+    }
+    g.strokeStyle = 'rgba(0,0,0,0.38)'; g.lineWidth = Math.max(1, SC); g.stroke(floorLines);
+    g.fillStyle = '#e8d24a';
+    for (const m of [[-5.8, 1.2], [5.6, 2.1], [-6.0, 7.0], [6.1, 6.3]]) { const k = P(m[0], 0, m[1]); g.fillRect(PX - k * 0.12, PY - k * 0.01, k * 0.24, Math.max(1, k * 0.03)); }
+    // 袖幕（黒ビロード）
+    legsPath = new Path2D();
+    for (const z of [10.1, 7.2, 4.3, 1.4]) {
+      for (const sd of [-1, 1]) {
+        P(sd * 6.55, 9, z); const xa = PX, ya = PY; P(sd * 11, 0, z); const xb = PX, ybb = PY;
+        const l = Math.min(xa, xb), w = Math.abs(xb - xa);
+        const gr = g.createLinearGradient(l, 0, l + w, 0);
+        for (let i = 0; i <= 16; i++) { const f = 0.5 + 0.5 * Math.sin(i * 1.9 + z); const v = 10 + f * 26 | 0; gr.addColorStop(i / 16, 'rgb(' + v + ',' + (v * 0.82 | 0) + ',' + (v * 0.8 | 0) + ')'); }
+        g.fillStyle = gr; g.fillRect(l, ya, w, ybb - ya);
+        g.fillStyle = 'rgba(255,220,180,0.05)'; g.fillRect(sd < 0 ? l + w - Math.max(1, w * 0.02) : l, ya, Math.max(1, w * 0.02), ybb - ya);
+        legsPath.rect(l, ya, w, ybb - ya);
+      }
+    }
+    // 中央部は透明（ホリゾントが見える）にしたいので、床より上の空間を抜く
+    g.globalCompositeOperation = 'destination-out';
+    g.beginPath();
+    P(-6.55, 9, 10.1); const ax = PX, ay = PY; P(6.55, 0, CYCZ); const bx = PX, byy = PY;
+    g.rect(ax, ay - 2000, bx - ax, byy - ay + 2000);
+    g.fill();
+    g.globalCompositeOperation = 'source-over';
+    // 抜いた分のうち手前の袖幕を描き直す
+    g.save(); g.beginPath(); g.rect(ax, 0, bx - ax, byy); g.clip();
+    for (const z of [10.1, 7.2, 4.3, 1.4]) for (const sd of [-1, 1]) {
+      P(sd * 6.55, 9, z); const xa = PX, ya = PY; P(sd * 11, 0, z); const xb = PX, ybb = PY;
+      const l = Math.min(xa, xb), w = Math.abs(xb - xa);
+      g.fillStyle = '#100c0b'; g.fillRect(l, ya, w, ybb - ya);
+    }
+    g.restore();
+  }
+
   // ---------------- 額縁・客席（静的レイヤー） ----------------
   function buildFrame() {
     frameLit = mk(W, H); frameDim = mk(W, H);
     const g = frameLit.getContext('2d');
     const k0 = F / -CAM.z;
     const X = x => CX + x * k0, Y = y => HY - (y - CAM.y) * k0;
-    fr.opL = X(-OPW); fr.opR = X(OPW); fr.opT = Y(OPH); fr.opB = Y(0); fr.valB = Y(6.3);
+    fr.opL = X(-OPW); fr.opR = X(OPW); fr.opT = Y(OPH); fr.opB = Y(0); fr.valB = Y(6.05);
     // 壁
     let gr = g.createLinearGradient(0, 0, 0, H);
     gr.addColorStop(0, '#2c0a0e'); gr.addColorStop(0.5, '#3d0e13'); gr.addColorStop(1, '#1c0507');
@@ -232,7 +284,7 @@
     P(7.4, 0, lipZ(7.4)); apronPath.lineTo(PX, PY);
     for (let i = lipPts.length - 1; i >= 0; i--) apronPath.lineTo(lipPts[i][0], lipPts[i][1]);
     apronPath.lineTo(X(-OPW), Y(0)); apronPath.closePath();
-    g.globalCompositeOperation = 'destination-out'; g.fill(apronPath); g.globalCompositeOperation = 'source-over';
+    g.globalCompositeOperation = 'destination-out'; g.fillStyle = '#000'; g.fill(apronPath); g.globalCompositeOperation = 'source-over';
     // 一文字幕（上のドレープ）
     {
       const xl = X(-OPW) - 1, xr = X(OPW) + 1, yt = Y(OPH) - 1, yb = Y(6.75), sw = (xr - xl) / 5;
@@ -598,7 +650,7 @@
         const k2 = PL(o.cx + gp[0] * CT0(), gp[1], o.cz);
         ctx.fillStyle = 'rgb(' + (lerp(170, 255, on) | 0) + ',' + (lerp(165, 248, on) | 0) + ',' + (lerp(150, 225, on) | 0) + ')';
         ctx.beginPath(); ctx.arc(PX, PY, k2 * 0.11, 0, TAU); ctx.fill();
-        glow(PX, PY, k2 * 0.7, SPR.white, 0.5 * on * (0.3 + 0.7 * L.pal));
+        glow(PX, PY, k2 * 0.42, SPR.white, 0.4 * on * (0.3 + 0.7 * L.pal));
       }
     } else if (k === 'topi') {
       cyl(o.cx, o.cz, 0.32, 0, 0.5, [236, 230, 218], 1.1, shadeCol(70, 52, 34, 0.9));
@@ -691,20 +743,20 @@
     const t = S.t;
     for (const gp of tx.glows) {
       const u = gp[0] / tx.w, k = PL(PAL.ax + (PAL.bx - PAL.ax) * u, gp[1], PAL.az + (PAL.bz - PAL.az) * u);
-      glow(PX, PY, k * gp[2] * 1.3, SPR.warm, a * 0.55);
+      glow(PX, PY, k * gp[2] * 1.1, SPR.warm, a * 0.36);
     }
     for (let i = 0; i < tx.sparkles.length; i++) {
       const sp = tx.sparkles[i], u = sp[0] / tx.w;
       const ph = (t * 0.55 + i * 0.618) % 1, tw = Math.max(0, Math.sin(ph * PI)) ** 6;
       if (tw < 0.03) continue;
       const k = PL(PAL.ax + (PAL.bx - PAL.ax) * u, sp[1], PAL.az + (PAL.bz - PAL.az) * u);
-      glow(PX, PY, k * (0.25 + 0.35 * tw), SPR.star, a * tw);
+      glow(PX, PY, k * (0.2 + 0.28 * tw), SPR.star, a * tw);
     }
   }
 
   // ---------------- 床と回り舞台 ----------------
   function drawCyc() {
-    P(-12, 11, CYCZ); const x0 = PX, y0 = PY; P(12, 0, CYCZ); const x1 = PX, y1 = PY;
+    P(-12, 11, CYCZ); const x0 = Math.max(PX, fr.opL), y0 = Math.max(PY, fr.opT); P(12, 0, CYCZ); const x1 = Math.min(PX, fr.opR), y1 = PY;
     const gr = ctx.createLinearGradient(0, y0, 0, y1);
     const c = (a, m) => 'rgb(' + (a[0] * 255 * m | 0) + ',' + (a[1] * 255 * m | 0) + ',' + (a[2] * 255 * m | 0) + ')';
     gr.addColorStop(0, c(L.cycT, 1)); gr.addColorStop(0.75, c(L.cycB, 0.9)); gr.addColorStop(1, c(L.cycB, 1.15));
@@ -725,11 +777,7 @@
     ctx.closePath();
   }
   function drawFloor() {
-    ctx.fillStyle = '#3a2a1e'; ctx.fill(floorPoly);
-    ctx.strokeStyle = 'rgba(0,0,0,0.38)'; ctx.lineWidth = Math.max(1, SC); ctx.stroke(floorLines);
-    // バミリ（舞台の目印テープ）
-    ctx.fillStyle = '#e8d24a';
-    for (const m of [[-5.8, 1.2], [5.6, 2.1], [-6.0, 7.0], [6.1, 6.3]]) { const k = P(m[0], 0, m[1]); ctx.fillRect(PX - k * 0.12, PY - k * 0.01, k * 0.24, Math.max(1, k * 0.03)); }
+    ctx.drawImage(stageBg, bgRect[0], bgRect[1]);
     // 回り舞台
     ctx.fillStyle = '#4b3727'; ctx.fill(discPath);
     ctx.save(); ctx.clip(discPath);
@@ -748,9 +796,9 @@
     ctx.strokeStyle = 'rgba(55,45,38,0.5)'; ctx.lineWidth = Math.max(1, SC * 0.9);
     ctx.beginPath();
     let row = 0;
-    for (let lz = -4.35; lz < -0.15; lz += 0.24, row++) {
+    for (let lz = -4.35; lz < -0.15; lz += 0.3, row++) {
       PL(-4.95, 0, lz); ctx.moveTo(PX, PY); PL(4.95, 0, lz); ctx.lineTo(PX, PY);
-      for (let lx = -4.95 + (row % 2) * 0.17; lx < 4.95; lx += 0.34) { PL(lx, 0, lz); ctx.moveTo(PX, PY); PL(lx, 0, Math.min(-0.15, lz + 0.24)); ctx.lineTo(PX, PY); }
+      for (let lx = -4.95 + (row % 2) * 0.22; lx < 4.95; lx += 0.44) { PL(lx, 0, lz); ctx.moveTo(PX, PY); PL(lx, 0, Math.min(-0.15, lz + 0.3)); ctx.lineTo(PX, PY); }
     }
     ctx.stroke();
     // 大理石の市松（宮殿側）
@@ -780,6 +828,7 @@
     ctx.globalCompositeOperation = 'multiply';
     ctx.fillStyle = 'rgb(' + (clamp(L.wash[0] * 0.95, 0, 1) * 255 | 0) + ',' + (clamp(L.wash[1] * 0.95, 0, 1) * 255 | 0) + ',' + (clamp(L.wash[2] * 0.95, 0, 1) * 255 | 0) + ')';
     ctx.fillRect(0, ytop, W, H - ytop);
+    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, ytop); ctx.clip(); ctx.fill(legsPath); ctx.restore();
     // 舞台の奥と袖は暗く
     const k = P(0, 0, 2), yb = PY;
     const gr = ctx.createLinearGradient(0, ytop, 0, yb);
@@ -800,20 +849,6 @@
     pool(0, 2.6, 3.0, '255,240,215', 0.22 * L.spot);
     pool(0, 3.0, 6.5, '255,215,170', 0.08 * L.pal);
     ctx.globalCompositeOperation = 'source-over';
-  }
-  function drawLegs() {
-    const b = 0.35 + 0.4 * (L.wash[0] + L.wash[1] + L.wash[2]) / 3;
-    for (const z of [1.4, 4.3, 7.2, 10.1]) {
-      for (const s of [-1, 1]) {
-        P(s * 6.55, 9, z); const xa = PX, ya = PY; P(s * 11, 0, z); const xb = PX, yb = PY;
-        const l = Math.min(xa, xb), w = Math.abs(xb - xa);
-        ctx.drawImage(VEL, l, ya, w, yb - ya);
-        ctx.fillStyle = 'rgba(0,0,0,' + (1 - b * 0.7).toFixed(3) + ')'; ctx.fillRect(l, ya, w, yb - ya);
-        // 照明が当たる縁
-        ctx.fillStyle = 'rgba(255,220,180,' + (0.05 * b).toFixed(3) + ')';
-        ctx.fillRect(s < 0 ? l + w - Math.max(1, w * 0.02) : l, ya, Math.max(1, w * 0.02), yb - ya);
-      }
-    }
   }
   function shadows() {
     ctx.fillStyle = 'rgba(0,0,0,0.28)';
@@ -852,39 +887,46 @@
     const a = L.spot * (0.92 + 0.08 * Math.sin(S.t * 1.7));
     ctx.globalCompositeOperation = 'lighter';
     const g = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, s.r);
-    g.addColorStop(0, 'rgba(255,248,230,' + (0.3 * a).toFixed(3) + ')');
-    g.addColorStop(0.72, 'rgba(255,240,215,' + (0.24 * a).toFixed(3) + ')');
-    g.addColorStop(0.9, 'rgba(255,235,205,' + (0.1 * a).toFixed(3) + ')');
+    g.addColorStop(0, 'rgba(255,248,230,' + (0.2 * a).toFixed(3) + ')');
+    g.addColorStop(0.72, 'rgba(255,240,215,' + (0.15 * a).toFixed(3) + ')');
+    g.addColorStop(0.9, 'rgba(255,235,205,' + (0.06 * a).toFixed(3) + ')');
     g.addColorStop(1, 'rgba(255,235,205,0)');
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, TAU); ctx.fill();
     ctx.globalCompositeOperation = 'source-over';
   }
-  function drawBeams() {
-    const sun = L.sun, spot = L.spot;
+  function drawSunBeam() {
+    const sun = L.sun;
+    if (sun < 0.01) return;
+    // 上手奥から差し込む夕日のような光（ホコリが見える）
     ctx.globalCompositeOperation = 'lighter';
-    if (sun > 0.01) {
-      // 上手奥から差し込む夕日のような光（ホコリが見える）
-      const k1 = P(-8.5, 9.5, 2.5), sx = PX, sy = PY, sr = k1 * 0.6;
-      const k2 = P(-1.2, 0, 4.2), tx = PX, ty = PY, tr = k2 * 2.2;
+    const k1 = P(-8.5, 9.5, 2.5), sx = PX, sy = PY, sr = k1 * 0.6;
+    const k2 = P(-1.2, 0, 4.2), tx = PX, ty = PY, tr = k2 * 2.2;
+    for (const f of [1, 0.5]) {
       const g = ctx.createLinearGradient(sx, sy, tx, ty);
-      g.addColorStop(0, 'rgba(255,210,150,' + (0.0 * sun).toFixed(3) + ')');
-      g.addColorStop(0.25, 'rgba(255,210,150,' + (0.07 * sun).toFixed(3) + ')');
-      g.addColorStop(1, 'rgba(255,200,140,' + (0.03 * sun).toFixed(3) + ')');
+      g.addColorStop(0, 'rgba(255,210,150,0)');
+      g.addColorStop(0.3, 'rgba(255,210,150,' + (0.042 * sun).toFixed(3) + ')');
+      g.addColorStop(1, 'rgba(255,200,140,' + (0.012 * sun).toFixed(3) + ')');
       ctx.fillStyle = g;
-      ctx.beginPath(); ctx.moveTo(sx - sr, sy); ctx.lineTo(sx + sr, sy); ctx.lineTo(tx + tr, ty); ctx.lineTo(tx - tr, ty + tr * 0.1); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(sx - sr * f, sy); ctx.lineTo(sx + sr * f, sy); ctx.lineTo(tx + tr * f, ty); ctx.lineTo(tx - tr * f, ty + tr * 0.1 * f); ctx.closePath(); ctx.fill();
     }
-    if (spot > 0.01) {
-      const s = spotTarget();
-      for (const sd of [-1, 1]) {
-        const sx = CX + sd * W * 0.2, sy = -H * 0.05, sw = W * 0.05;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  function drawSpotBeams() {
+    const spot = L.spot;
+    if (spot < 0.01) return;
+    ctx.globalCompositeOperation = 'lighter';
+    const s = spotTarget();
+    for (const sd of [-1, 1]) {
+      const sx = CX + sd * W * 0.2, sy = -H * 0.05, sw = W * 0.05;
+      const ang = Math.atan2(s.y - sy, s.x - sx), nx = -Math.sin(ang), ny = Math.cos(ang);
+      for (const f of [1, 0.66, 0.33]) {
         const g = ctx.createLinearGradient(sx, sy, s.x, s.y);
-        g.addColorStop(0, 'rgba(235,240,255,' + (0.1 * spot).toFixed(3) + ')');
-        g.addColorStop(1, 'rgba(255,245,225,' + (0.05 * spot).toFixed(3) + ')');
+        g.addColorStop(0, 'rgba(225,232,255,' + (0.03 * spot).toFixed(3) + ')');
+        g.addColorStop(1, 'rgba(255,245,225,' + (0.02 * spot).toFixed(3) + ')');
         ctx.fillStyle = g;
-        const ang = Math.atan2(s.y - sy, s.x - sx), nx = -Math.sin(ang), ny = Math.cos(ang);
         ctx.beginPath();
-        ctx.moveTo(sx - nx * sw, sy - ny * sw); ctx.lineTo(sx + nx * sw, sy + ny * sw);
-        ctx.lineTo(s.x + nx * s.r * 0.9, s.y + ny * s.r * 0.9); ctx.lineTo(s.x - nx * s.r * 0.9, s.y - ny * s.r * 0.9);
+        ctx.moveTo(sx - nx * sw * f, sy - ny * sw * f); ctx.lineTo(sx + nx * sw * f, sy + ny * sw * f);
+        ctx.lineTo(s.x + nx * s.r * 0.88 * f, s.y + ny * s.r * 0.88 * f); ctx.lineTo(s.x - nx * s.r * 0.88 * f, s.y - ny * s.r * 0.88 * f);
         ctx.closePath(); ctx.fill();
       }
     }
@@ -950,7 +992,7 @@
       const k = P(c.x, c.y, c.z);
       if (PY < -20 || PY > H + 20) continue;
       const fade = c.land > 4 ? 1 - (c.land - 4) / 2 : 1;
-      const sz = k * 0.06, sq = c.y > 0.02 ? Math.cos(c.spin) : 0.25;
+      const sz = k * 0.085, sq = c.y > 0.02 ? Math.cos(c.spin) : 0.25;
       const lit = 0.55 + 0.45 * Math.abs(Math.sin(c.spin));
       ctx.globalAlpha = fade;
       ctx.fillStyle = shadeCol(c.c[0], c.c[1], c.c[2], c.y > 0.02 ? lit * 1.15 : 0.8);
@@ -960,13 +1002,13 @@
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1;
   }
   const taps = [];
-  function drawTaps(dt) {
+  function stepTaps(dt) { for (let i = taps.length - 1; i >= 0; i--) { taps[i].t += dt; if (taps[i].t >= 0.8) taps.splice(i, 1); } }
+  function drawTaps() {
     if (!taps.length) return;
     ctx.globalCompositeOperation = 'lighter';
     for (let i = taps.length - 1; i >= 0; i--) {
-      const t = taps[i]; t.t += dt;
-      const u = t.t / 0.8;
-      if (u >= 1) { taps.splice(i, 1); continue; }
+      const t = taps[i];
+      const u = Math.min(0.999, t.t / 0.8);
       const r = (14 + 70 * Math.sqrt(u)) * SC;
       ctx.globalAlpha = (1 - u) * 0.7;
       ctx.strokeStyle = 'rgb(255,226,160)'; ctx.lineWidth = (5 - 4 * u) * SC;
@@ -1119,32 +1161,37 @@
     const hT = S.t < 0.6 ? 1 : 0.12;
     L.house += (hT - L.house) * (1 - Math.exp(-dt * 0.9));
     stepConf(dt);
+    stepTaps(dt);
   }
 
+  const PROF = Q.has('prof') ? {} : null; let pt0 = 0;
+  function PT(name) { if (!PROF) return; ctx.getImageData(0, 0, 1, 1); const t = performance.now(); PROF[name] = (PROF[name] || 0) + (t - pt0); pt0 = t; }
   function render(dt) {
+    if (PROF) { ctx.getImageData(0, 0, 1, 1); pt0 = performance.now(); }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
-    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'low';
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
     glows.length = 0;
+    PT('clear');
     drawCyc();
-    drawFloor();
-    floorLight();
-    drawLegs();
-    shadows();
+    drawGlows(); PT('cyc');
+    drawFloor(); PT('floor');
+    floorLight(); PT('floorLight');
+    shadows(); PT('shadows');
     drawHint();
-    sortObjects();
-    for (const o of order) drawObj(o);
-    drawGlows();
+    sortObjects(); PT('sort');
+    for (const o of order) { drawObj(o); if (glows.length) drawGlows(); PT(o.k === 'flat' ? 'flat:' + o.tex : o.k); }
     drawSpots();
     drawConf();
-    drawDust(dt);
-    drawCurtains();
+    drawDust(dt); PT('fx');
+    drawSunBeam(); PT('sunbeam');
+    drawCurtains(); PT('curtains');
     drawFootlights(false);
-    drawFrame();
+    drawFrame(); PT('frame');
     drawFootlights(true);
-    drawBeams();
-    drawTaps(dt);
+    drawSpotBeams();
+    drawTaps(); PT('beams');
   }
 
   // ---------------- 入力 ----------------
@@ -1200,6 +1247,8 @@
     tap(x, y) { SND.init(); onTap(x == null ? W / 2 : x * SC, y == null ? H * 0.6 : y * SC); },
     state() { return { t: S.t, phase: S.phase, theta: theta, SC: SC, W: W, H: H, cost: cost, ppm: ppmBuilt }; },
     bench(n) { const t0 = performance.now(); for (let i = 0; i < n; i++) { step(1 / 60); render(1 / 60); } return (performance.now() - t0) / n; },
-    setTheta(t) { setTheta(t); render(0); }
+    setTheta(t) { setTheta(t); render(0); },
+    layers() { return { frameLit: frameLit, frameDim: frameDim, fr: fr }; },
+    prof() { return PROF; }
   };
 })();

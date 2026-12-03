@@ -259,10 +259,11 @@ window.TX = (function () {
         const [z0, z1, hgt] = segs[si];
         const col = cols[(si * 3 + (side > 0 ? 1 : 0)) % cols.length];
         quad([[px(X, z0), py(0, z0)], [px(X, z0), py(hgt, z0)], [px(X, z1), py(hgt, z1)], [px(X, z1), py(0, z1)]], col);
-        // 屋根
-        const rx = X - side * 3;
-        quad([[px(X, z0), py(hgt, z0)], [px(rx, z0), py(hgt + 2.4, z0)], [px(rx, z1), py(hgt + 2.4, z1)], [px(X, z1), py(hgt, z1)]], roofs[si % roofs.length]);
-        quad([[px(X, z0), py(hgt, z0)], [px(X, z0), py(hgt + 0.35, z0)], [px(X, z1), py(hgt + 0.35, z1)], [px(X, z1), py(hgt, z1)]], 'rgba(255,250,235,0.7)');
+        // 軒（下から見上げた軒裏と鼻先）
+        const ex = X - side * 0.8;
+        quad([[px(X, z0), py(hgt - 0.5, z0)], [px(X, z0), py(hgt, z0)], [px(X, z1), py(hgt, z1)], [px(X, z1), py(hgt - 0.5, z1)]], 'rgba(255,250,235,0.75)');
+        quad([[px(X, z0), py(hgt, z0)], [px(ex, z0), py(hgt, z0)], [px(ex, z1), py(hgt, z1)], [px(X, z1), py(hgt, z1)]], '#4a3328');
+        quad([[px(ex, z0), py(hgt, z0)], [px(ex, z0), py(hgt + 0.45, z0)], [px(ex, z1), py(hgt + 0.45, z1)], [px(ex, z1), py(hgt, z1)]], roofs[si % roofs.length]);
         // 窓
         for (let Y = 3.4; Y < hgt - 1.6; Y += 3) {
           for (let zz = z0 + 1.0; zz < z1 - 1.2; zz += 2.3) {
