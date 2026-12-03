@@ -1808,11 +1808,13 @@ function addConfetti(n, rainbow, bounce) {
 function addSpark(x, y, delay) { R.sparks.push({ x, y, t: -(delay || 0), life: 0.9 + Math.random() * 0.7, s: 6 + Math.random() * 12 }); }
 function updReveal(dt) {
   const rv = R.rv, w = R.wash;
-  if (!(w && w.started)) rv.t += dt;
+  const washing = w && w.started && !w.done && R.idle < 5;
+  if (w && w.started && !w.done && R.idle >= 5 && w.prog > 0.3) w.prog = 1; // stopped rubbing half way: the rinse finishes it
+  if (!washing) rv.t += dt;
   if (rv.starShown < rv.stars && rv.t > 1.0 + rv.starShown * 0.45) { SFX.star(rv.starShown); rv.starShown++; }
   if (R.res.grade !== 'fail' && Math.random() < dt * (R.res.grade === 'great' ? 6 : R.res.grade === 'good' ? 4 : 1.5)) addSpark(Math.random() * W, Math.random() * H, 0);
   if (w) updWash(dt);
-  if (rv.t > rv.dur && !(w && w.started)) toHang();
+  if (rv.t > rv.dur && !washing && !(w && w.done)) toHang();
 }
 // ---- wash & start again (repairing a failed cloth is a rubbing / bubble game)
 const WM = 96;
@@ -1824,7 +1826,7 @@ function washAt(x, y, amt) {
   const w = R.wash; if (!w || w.done) return;
   w.started = true; R.idle = 0;
   const mx = (x - (L.cx - L.Sf)) / (2 * L.Sf) * WM, my = (y - (L.cy - L.Sf)) / (2 * L.Sf) * WM;
-  const rr = WM * 0.075;
+  const rr = WM * 0.095;
   const gr = w.g.createRadialGradient(mx, my, 0, mx, my, rr);
   const a = clamp(0.22 * amt, 0.05, 0.5);
   gr.addColorStop(0, rgbs(CLOTH[0], CLOTH[1], CLOTH[2], a)); gr.addColorStop(0.7, rgbs(CLOTH[0], CLOTH[1], CLOTH[2], a * 0.6)); gr.addColorStop(1, rgbs(CLOTH[0], CLOTH[1], CLOTH[2], 0));
@@ -1843,8 +1845,8 @@ function updWash(dt) {
   const w = R.wash;
   if (w.started && !w.done) {
     w.chk -= dt;
-    if (w.chk <= 0) { w.chk = 0.25; w.prog = washProgress(w); }
-    if (w.prog > 0.7) {
+    if (w.chk <= 0) { w.chk = 0.25; w.prog = Math.max(w.prog, washProgress(w)); }
+    if (w.prog > 0.62) {
       w.done = true; w.doneT = 0; SFX.rinse(); SFX.small();
       for (let i = 0; i < 20; i++) addSpark(Math.random() * W, Math.random() * H, 0.3 + Math.random() * 0.8);
       SV.found.wash = (SV.found.wash || 0) + 1; persist();
