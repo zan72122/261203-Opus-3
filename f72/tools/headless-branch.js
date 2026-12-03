@@ -76,7 +76,8 @@ async function emergence(browser, port, name, pattern, q) {
   R.taps = i;
   R.mode = await T.ev(() => window.__f72.mode);
   R.turnAt = await T.ev(() => window.__f72.stats.turnAt);
-  await sleep(1150);
+  const sp = +((q || '').match(/speed=([\d.]+)/) || [0, 1])[1];
+  await sleep(1150 / sp);
   await T.shot('e-' + name + '-1-falling');
   await T.page.waitForFunction(() => window.__f72.state === 'clean', null, { timeout: 20000 });
   await sleep(300);
