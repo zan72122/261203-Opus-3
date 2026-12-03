@@ -85,7 +85,7 @@
   const S_DECAY = 0.011;    // 室温でのゆっくりした戻り（1 → 0 に約90秒）
   const S_COLD = 3.2;       // 冷やした時の戻り（冷たさ × これ / s）
   // 手を長く当てた跡（M）：冷めてもうっすら手形が残る
-  const GHOST_K = 0.25;     // 残った跡が色に効く量
+  const GHOST_K = 0.24;     // 残った跡が色に効く量
   const M_DECAY = 0.0030;   // 1 → 0 に約5分半
   // 物
   const ICE_T = -0.85, ICE_H = 3.6;     // 氷
@@ -1179,7 +1179,7 @@
   const ices = [];      // { id, x, y, size, rot, state:'held'|'sheet', t0, puddle, eraseT, hot }
   let iceSeq = 0;
   const mug = { x: 0, y: 0, state: 'home', fill: 1, heat: 1, t0: 0, vx: 0, vy: 0, tilt: 0, tiltA: 0,
-    lastSpill: -1e9, sumS: 0, ringU: 0, hotT: 0, warnT: 0, slosh: 0, pourT: 0 };
+    lastSpill: -1e9, sumS: 0, ringU: 0, hotT: 0, warnT: 0, slosh: 0, pourT: 0, steamUntil: 5 };
   const towel = { x: 0, y: 0, state: 'home', wet: 0, dirt: 0, vx: 0, vy: 0, lx: 0, ly: 0, dripT: 0, rot: 0 };
   const puddles = [];   // { x, y (画面座標), vol, r, seed, cocoa, warm, onSheet, byIce }
 
@@ -1603,8 +1603,8 @@
       const row = (st.y0 + j) * gw + st.x0;
       for (let i = 0; i < w; i++) {
         const c = C[j * w + i];
-        if (c < 0.12) continue;
-        const v = Math.min(1, (c - 0.08) * 1.15) * k;
+        if (c < 0.06) continue;
+        const v = smooth01((c - 0.06) / 0.38) * k;
         if (v > M[row + i]) M[row + i] = v;
       }
     }
@@ -1737,7 +1737,7 @@
         const avg = applyIce(ic.x - sheet.x, ic.y - sheet.y, half, ic.rot, ICE_H * dt, T);
         ic.hot = avg;
         // 温かい所に置くと早く溶ける
-        const melt = dt * (0.02 + 0.09 * Math.max(0, avg));
+        const melt = dt * (0.03 + 0.09 * Math.max(0, avg));
         ic.size -= melt;
         if (ic.puddle) {
           ic.puddle.vol += melt * 0.9;
@@ -1794,11 +1794,11 @@
       if (mug.state === 'return') {
         const k = Math.min(1, dt * 9);
         mug.x += (homes.mug.x - mug.x) * k; mug.y += (homes.mug.y - mug.y) * k;
-        if (Math.hypot(homes.mug.x - mug.x, homes.mug.y - mug.y) < 1.5) { mug.state = 'home'; mug.x = homes.mug.x; mug.y = homes.mug.y; }
+        if (Math.hypot(homes.mug.x - mug.x, homes.mug.y - mug.y) < 1.5) { mug.state = 'home'; mug.x = homes.mug.x; mug.y = homes.mug.y; mug.steamUntil = now + 3.5; }
       }
       // コースターの上：あたため直し、ココアをつぎ足す
       if (mug.fill < 0.98) {
-        if (mug.pourT <= 0) { audio.pour(); mug.pourT = 1.2; }
+        if (mug.pourT <= 0) { audio.pour(); mug.pourT = 1.2; mug.steamUntil = now + 3.5; }
         mug.fill = Math.min(1, mug.fill + dt * 0.5);
       }
       mug.pourT -= dt;
@@ -1894,7 +1894,9 @@
         const ax = (mug.x - ic.x) / (d || 1), ay = (mug.y - ic.y) / (d || 1);
         const R = Math.max(d * 0.66, handL * 0.32);
         const holes = [[mug.x - sheet.x, mug.y - sheet.y, mugR * 0.95], [ic.x - sheet.x, ic.y - sheet.y, iceHalf * 1.2]];
+        const tb = performance.now();
         const st = buildPatternStamp(kind, cx, cy, ax, ay, R, holes);
+        stats.patMs = Math.max(stats.patMs || 0, performance.now() - tb);
         if (st) patterns.push({ st, kind, ice: ic, iceT0: ic.t0, mugT0: mug.t0, applied: 0, done: false, x: cx + sheet.x, y: cy + sheet.y, R });
       }
     }
@@ -2039,9 +2041,11 @@
     if (t > 1) { finaleAt = -1; return; }
     const x = t * sheet.w;
     const n = Math.ceil(sheet.h / (fingerR * 0.8));
+    // 行ごとに温度を変えて、横じまの虹を残していく
     for (let k = 0; k <= n; k++) {
       const y = (k / n) * sheet.h;
-      applyFinger(x + Math.sin(y * 0.012 + t * 6) * fingerR * 2, y, fingerR * 1.6, 6 * dt, 1.25);
+      const band = 0.5 + 0.5 * Math.sin((y / sheet.h) * Math.PI * 7 + t * 3);
+      applyFinger(x + Math.sin(y * 0.012 + t * 6) * fingerR * 2, y, fingerR * 1.3, 5 * dt, 0.45 + 0.85 * band);
     }
     if (rand() < 0.5) addSparkles(sheet.x + x, sheet.y + rand() * sheet.h, 10, 1, 'rainbow');
   }
@@ -2100,7 +2104,7 @@
   })();
 
   // 手形の跡は、シートの大きさによらない 120×90 にして保存する（次に開いた時も残っている）
-  const GSW = 120, GSH = 90;
+  const GSW = 160, GSH = 120;
   let ghostDirty = false, ghostSavedAt = 0;
   function saveGhost() {
     if (!M) return;
@@ -2128,11 +2132,17 @@
     try { bin = atob(o.ghost); } catch (_) { return; }
     if (bin.length !== GSW * GSH) return;
     let x0 = gw, y0 = gh, x1 = -1, y1 = -1;
+    // なめらかに引き伸ばす（双一次補間）
+    const at = (xx, yy) => bin.charCodeAt(yy * GSW + xx);
     for (let y = 0; y < gh; y++) {
-      const sy = Math.min(GSH - 1, ((y + 0.5) / gh * GSH) | 0);
+      const fy = clamp((y + 0.5) / gh * GSH - 0.5, 0, GSH - 1.001);
+      const sy = fy | 0, ty = fy - sy;
       for (let x = 0; x < gw; x++) {
-        const sx = Math.min(GSW - 1, ((x + 0.5) / gw * GSW) | 0);
-        const v = bin.charCodeAt(sy * GSW + sx) / 255;
+        const fxx = clamp((x + 0.5) / gw * GSW - 0.5, 0, GSW - 1.001);
+        const sx = fxx | 0, tx = fxx - sx;
+        const a = at(sx, sy) + (at(sx + 1, sy) - at(sx, sy)) * tx;
+        const b2 = at(sx, sy + 1) + (at(sx + 1, sy + 1) - at(sx, sy + 1)) * tx;
+        const v = (a + (b2 - a) * ty) / 255;
         if (v > 0) {
           M[y * gw + x] = v;
           if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
@@ -2750,7 +2760,9 @@
     if (towel.state !== 'held') drawTowel(c, towel.x + (hintWho === 2 ? hintK * 4 : 0), towel.y, 0);
     if (mug.state !== 'held') drawMug(c, mug.x, mug.y, 0, hintWho === 1 ? hintK * 0.06 : 0);
     // 湯気（マグ）
-    if (mug.fill > 0.05 && mug.heat > 0.3 && rand() < dt * 7 * mug.heat) {
+    // 置き場では、戻した直後だけ湯気（ずっと出していると絵を毎フレーム描き直すことになるので）
+    const steamy = mug.state !== 'home' || now < mug.steamUntil;
+    if (steamy && mug.fill > 0.05 && mug.heat > 0.3 && rand() < dt * 7 * mug.heat) {
       addSteam(mug.x + (rand() - 0.5) * mugR * 0.8, mug.y - (mug.state === 'held' ? 10 : 0) + (rand() - 0.5) * mugR * 0.5, 0.9);
     }
     for (const ic of heldIces) {
@@ -3050,7 +3062,16 @@
   // ------------------------------------------------------------------
   const stats = { frames: 0, simMs: 0, maxMs: 0, avgMs: 0, cells: 0, stampMs: 0, fxMs: 0 };
   let lastT = performance.now();
-  let fpsAcc = 0, fpsN = 0, fps = 0, ghostAcc = 0;
+  let fpsAcc = 0, fpsN = 0, fps = 0, ghostAcc = 0, fxAcc = 0;
+  function fxBusy() {
+    if (sparks.length || steams.length || drops.length || snows.length || crystals.length || flyers.length) return true;
+    for (const k in stickerPop) return true; // eslint-disable-line no-unused-vars
+    if (now - shineAt < 1.3 || now - hintAt < 1.1 || boardDirtyAt >= 0 || mug.slosh > 0) return true;
+    if (mug.state !== 'home' || towel.state !== 'home') return true;
+    for (const ic of ices) if (ic.state === 'held') return true;
+    for (const pd of puddles) if (Math.abs(pd.r - puddleR(pd.vol)) > 0.3) return true;
+    return false;
+  }
 
   function frame(t) {
     let dt = (t - lastT) / 1000;
@@ -3088,9 +3109,15 @@
       renderRegion(rx0, ry0, rx1, ry1);
       stats.cells = (rx1 - rx0 + 1) * (ry1 - ry0 + 1);
     } else stats.cells = 0;
-    const tf = performance.now();
-    drawFx(dt);
-    stats.fxMs = performance.now() - tf;
+    // fx レイヤー：動いている物がある時は毎フレーム、ゆっくり変わる物（乾いていく水など）だけなら 1/4 秒ごと
+    fxAcc += dt;
+    if (fxBusy() || fxAcc >= 0.25) {
+      const tf = performance.now();
+      drawFx(fxAcc);
+      fxAcc = 0;
+      stats.fxMs = performance.now() - tf;
+      stats.fxFrames = (stats.fxFrames || 0) + 1;
+    }
     const ms = performance.now() - t0;
     stats.frames++;
     stats.simMs += ms;
@@ -3130,6 +3157,15 @@
   // ヘッドレス確認用
   window.__f88 = {
     stats,
+    benchPattern(kind) {
+      const out = [];
+      for (let k = 0; k < 4; k++) {
+        const t = performance.now();
+        buildPatternStamp(kind || 'spots', sheet.w * 0.5, sheet.h * 0.5, 1, 0, handL * 0.62, [[0, 0, 40], [100, 100, 30]]);
+        out.push(+(performance.now() - t).toFixed(2));
+      }
+      return out;
+    },
     // 確認用：決まった向きの手を置いて secs 秒後に離す
     press(x, y, side, rot, secs) {
       const h = placeHand(x - sheet.x, y - sheet.y, side, rot);
