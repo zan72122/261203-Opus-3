@@ -436,9 +436,9 @@
   prop('lamp', -2.3, -2.85, 0.16, 0.16, 3.7, { tall: 1, topple: 9.5 });
   prop('lamp', 2.4, -3.05, 0.16, 0.16, 3.7, { tall: 1, topple: 9.5 });
   prop('bench', 1.35, -1.05, 0.72, 0.26, 0.95, { grip: 5.6, lie: 0.35 });
-  prop('barrel', -2.35, -0.95, 0.28, 0.28, 0.82, { grip: 4.3, rolls: 1, lie: PI / 2 });
-  prop('barrel', -1.75, -1.45, 0.28, 0.28, 0.82, { grip: 4.3, rolls: 1, lie: PI / 2 });
-  prop('crate', 2.45, -0.85, 0.3, 0.3, 0.6, { grip: 4.9, lie: PI / 2 });
+  prop('barrel', -2.35, -0.95, 0.28, 0.28, 0.82, { grip: 5.4, rolls: 1, lie: PI / 2 });
+  prop('barrel', -1.75, -1.45, 0.28, 0.28, 0.82, { grip: 5.4, rolls: 1, lie: PI / 2 });
+  prop('crate', 2.45, -0.85, 0.3, 0.3, 0.6, { grip: 5.6, lie: PI / 2 });
   prop('tub', -1.0, -3.75, 0.32, 0.32, 0.95, { grip: 4.0, lie: 1.35, fl: ['#e94a6a', '#ffd23f', '#ffffff'] });
   prop('tub', 0.85, -3.9, 0.32, 0.32, 0.95, { grip: 4.0, lie: 1.35, fl: ['#b05cd6', '#ff7f50', '#ffffff'] });
   prop('stairs', 0, 2.25, 1.5, 0.9, 0.9);
@@ -1481,6 +1481,7 @@
   }
 
   // ---------------- 小道具の物理（滑る・倒れる・落ちる・跳ねて戻る） ----------------
+  const FLX = 5.9, FLZ = DC.z + 0.6;   // 落ちた物がとどまる床の範囲
   function toLocal(o) {
     const dX = o.wx - DC.x, dZ = o.wz - DC.z;
     setPos(o, dX * CT - dZ * ST, dX * ST + dZ * CT);
@@ -1511,7 +1512,7 @@
     let sx, sz;
     if (o.st === 'floor') { sx = o.wx; sz = o.wz; } else { PL(o.cx, 0, o.cz); sx = WX; sz = WZ; }
     PL(o.hx, 0, o.hz);
-    const d = Math.hypot(WX - sx, WZ - sz), lim = full ? 99 : 2.4;
+    const d = Math.hypot(WX - sx, WZ - sz), lim = 99;   // ひと跳びで元の場所へ（途中で隠れないように）
     o.hopS = [sx, sz]; o.hopFinal = d <= lim; o.hopD = Math.min(d, lim); o.hopT = 0; o.hopDur = 0.4 + 0.12 * Math.min(2.4, o.hopD);
     o.hopTilt0 = o.tilt; o.st = 'hop'; o.sliding = false; o.vx = o.vz = 0; o.wvx = o.wvz = 0;
     o.hopN = Math.min(6, (o.hopN || 0) + 1); SND.boing(o.hopN);
@@ -1570,10 +1571,11 @@
           if (sp <= fr) { o.wvx = o.wvz = 0; } else { o.wvx -= o.wvx / sp * fr; o.wvz -= o.wvz / sp * fr; }
           o.wx += o.wvx * dt; o.wz += o.wvz * dt;
           // 舞台の外へは出ない（やさしく跳ね返る）
-          if (o.wx < -6.2) { o.wx = -6.2; o.wvx = Math.abs(o.wvx) * 0.35; SND.bump(); }
-          if (o.wx > 6.2) { o.wx = 6.2; o.wvx = -Math.abs(o.wvx) * 0.35; SND.bump(); }
+          // （セットの裏や幕の陰に隠れて見えなくならない範囲にとどまる）
+          if (o.wx < -FLX) { o.wx = -FLX; o.wvx = Math.abs(o.wvx) * 0.35; SND.bump(); }
+          if (o.wx > FLX) { o.wx = FLX; o.wvx = -Math.abs(o.wvx) * 0.35; SND.bump(); }
           if (o.wz < -0.35) { o.wz = -0.35; o.wvz = Math.abs(o.wvz) * 0.35; }
-          if (o.wz > 9.2) { o.wz = 9.2; o.wvz = -Math.abs(o.wvz) * 0.35; }
+          if (o.wz > FLZ) { o.wz = FLZ; o.wvz = -Math.abs(o.wvz) * 0.35; }
         }
         // 回る床の上には乗らない
         const dx = o.wx - DC.x, dz = o.wz - DC.z, d = Math.hypot(dx, dz) || 1, m = DR + o.hw + 0.05;
@@ -1595,6 +1597,7 @@
           if (o.hopFinal) {
             o.st = 'on'; setPos(o, o.hx, o.hz); o.tilt = 0; o.tiltTgt = 0; o.path.length = 0; o.hopN = 0;
             SND.click(); const k = PL(o.hx, 0.6, o.hz); sparkBurst(PX, PY, k, 8);
+            if (o.petOut > 0) recallPetals(o);   // 鉢が戻ると、花びらもついてくる
           } else if (Math.hypot(o.cx, o.cz) < DR - o.hw) { o.st = 'on'; o.tiltTgt = 0; }
           else { o.st = 'floor'; o.tiltTgt = 0; o.path.length = 0; }
         }
@@ -1628,6 +1631,11 @@
     SND.petals(); award('petals'); failEvent();
     if (!S.turn) setAud('oh', 2);
   }
+  function recallPetals(o) {
+    let n = 0;
+    for (const p of petalsA) if (p.tub === o && p.st !== 'ret') { p.st = 'ret'; p.t = -n * 0.03; p.sx = p.x; p.sy = p.y; p.sz = p.z; n++; }
+    if (n) SND.petal();
+  }
   function collectPetals(wx, wz, r) {
     let n = 0;
     for (const p of petalsA) if (p.st !== 'ret' && Math.hypot(p.x - wx, p.z - wz) < r) { p.st = 'ret'; p.t = 0; p.sx = p.x; p.sy = p.y; p.sz = p.z; n++; }
@@ -1642,7 +1650,7 @@
       if (p.st === 'fly') {
         p.vy -= 5 * dt; p.vx *= Math.exp(-dt * 1.5); p.vz *= Math.exp(-dt * 1.5);
         p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.rot += dt * 6;
-        p.x = clamp(p.x, -6.3, 6.3); p.z = clamp(p.z, -0.4, 9);
+        p.x = clamp(p.x, -FLX, FLX); p.z = clamp(p.z, -0.4, 9);
         if (p.y <= 0.01) { p.y = 0.01; p.st = 'rest'; }
       } else if (p.st === 'rest') {
         const dx = p.x - DC.x, dz = p.z - DC.z;
@@ -1826,14 +1834,30 @@
     }
   }
   // 倒れた物・ずれた物をそっと光らせて「ここを触ると直る」と伝える
-  function fixHints() {
+  function needsFix(o) { return o.st === 'floor' || o.st === 'down' || (o.st === 'on' && (displaced(o) || o.petOut > 0)); }
+  function fixHints() {   // 床に金色の輪
     if (S.phase !== 'play') return;
-    const a = 0.25 + 0.2 * Math.sin(S.t * 4);
+    const pu = 0.5 + 0.5 * Math.sin(S.t * 4);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = 'rgba(255,214,120,' + (0.3 + 0.35 * pu).toFixed(3) + ')';
     for (const o of PROPS) {
-      if (!(o.st === 'floor' || o.st === 'down' || (o.st === 'on' && displaced(o)))) continue;
-      const k = PL(o.cx, 0.3, o.cz);
-      glow(PX, PY, k * 0.9, SPR.gold, a);
+      if (!needsFix(o)) continue;
+      const k = PL(o.cx, 0.02, o.cz), r = (o.hw + 0.4 + 0.12 * pu) * k, q = CAM.y / (WZ - CAM.z);
+      ctx.lineWidth = Math.max(2, k * 0.07);
+      ctx.beginPath(); ctx.ellipse(PX, PY, r, r * q * 1.3, 0, 0, TAU); ctx.stroke();
     }
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  function fixStars() {   // 上でぴょこぴょこ跳ねる星
+    if (S.phase !== 'play') return;
+    ctx.globalCompositeOperation = 'lighter';
+    for (const o of PROPS) {
+      if (!needsFix(o)) continue;
+      const b = Math.abs(Math.sin(S.t * 3.2 + o.hx)), k = PL(o.cx, (o.st === 'on' ? o.top : 0.6) + 0.35 + 0.35 * b, o.cz), r = k * 0.3;
+      ctx.globalAlpha = 0.85; ctx.drawImage(SPR.star, PX - r, PY - r, r * 2, r * 2);
+      ctx.globalAlpha = 0.45; ctx.drawImage(SPR.gold, PX - r * 1.6, PY - r * 1.6, r * 3.2, r * 3.2);
+    }
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   }
 
   // ---------------- 客席（後ろ姿のお客さん） ----------------
@@ -2011,7 +2035,7 @@
     }
     ctx.restore();
   }
-  function drawBadges(dt) {
+  function drawBadges() {
     for (let i = 0; i < BADGES.length; i++) {
       const id = BADGES[i], b = BS[i]; if (!b) continue;
       const flying = flyB.some(f => f.id === id), on = !!found[id] && !flying;
@@ -2022,15 +2046,14 @@
       if (on) icon(id, b[0], b[1], BR * 0.68);
       else { ctx.fillStyle = 'rgba(200,160,80,0.25)'; ctx.beginPath(); ctx.arc(b[0], b[1], BR * 0.16, 0, TAU); ctx.fill(); }
       if (bGlow[id] > 0) {
-        bGlow[id] -= dt;
         ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = Math.min(1, bGlow[id]) * (0.6 + 0.4 * Math.sin(S.t * 8));
         ctx.drawImage(SPR.gold, b[0] - BR * 2.2, b[1] - BR * 2.2, BR * 4.4, BR * 4.4);
         ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
       }
     }
     for (let i = flyB.length - 1; i >= 0; i--) {
-      const f = flyB[i]; f.t += dt;
-      const bi = BADGES.indexOf(f.id), b = BS[bi]; if (!b) { flyB.splice(i, 1); continue; }
+      const f = flyB[i];
+      const bi = BADGES.indexOf(f.id), b = BS[bi]; if (!b) continue;
       const u = clamp((f.t - 0.5) / 1.1, 0, 1), e = easeIO(u);
       const x = lerp(f.x, b[0], e), y = lerp(f.y, b[1], e) - Math.sin(u * PI) * H * 0.12, sc = f.t < 0.5 ? 1 + f.t * 2.4 : lerp(2.2, 1, e);
       ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.8;
@@ -2039,7 +2062,13 @@
       ctx.fillStyle = 'rgba(52,14,20,0.92)'; ctx.beginPath(); ctx.arc(x, y, BR * sc, 0, TAU); ctx.fill();
       ctx.strokeStyle = '#ffe9a0'; ctx.lineWidth = BR * 0.15 * sc; ctx.beginPath(); ctx.arc(x, y, BR * 0.94 * sc, 0, TAU); ctx.stroke();
       icon(f.id, x, y, BR * 0.68 * sc);
-      if (u >= 1) { flyB.splice(i, 1); bGlow[f.id] = 3; SND.badge(); }
+    }
+  }
+  function stepBadges(dt) {
+    for (const k in bGlow) if (bGlow[k] > 0) bGlow[k] -= dt;
+    for (let i = flyB.length - 1; i >= 0; i--) {
+      const f = flyB[i]; f.t += dt;
+      if (f.t >= 1.6) { flyB.splice(i, 1); bGlow[f.id] = 3; SND.badge(); }
     }
   }
 
@@ -2405,7 +2434,7 @@
     const hT = S.t < 0.6 ? 1 : 0.12;
     L.house += (hT - L.house) * (1 - Math.exp(-dt * 0.9));
     for (const o of [HOUSE_A, HOUSE_B]) if (o.glowT > 0) o.glowT = Math.max(0, o.glowT - dt * 0.22);
-    stepConf(dt); stepTaps(dt); stepAud(dt); stepBouq(dt);
+    stepConf(dt); stepTaps(dt); stepAud(dt); stepBouq(dt); stepBadges(dt);
     if (saveT > 0) { saveT -= dt; if (saveT <= 0) flushSave(); }
   }
 
@@ -2432,7 +2461,7 @@
     drawPetals(true); fixHints(); if (glows.length) drawGlows();
     sortObjects(); PT('sort');
     for (const o of order) { drawObj(o); if (glows.length) drawGlows(); PT(o.k === 'flat' ? 'flat:' + o.tex : o.k); }
-    drawPetals(false);
+    drawPetals(false); fixStars();
     drawFx(); PT('fx2');
     drawSpots();
     drawConf(false);
@@ -2445,7 +2474,7 @@
     drawFrame(); PT('frame');
     drawFootlights(true);
     drawSpotBeams();
-    drawAud(); drawBadges(dt);
+    drawAud(); drawBadges();
     drawTaps(); PT('beams');
   }
 
@@ -2467,6 +2496,7 @@
     if (S.phase === 'play' && S.curtain > 0.95 && curtainHit(x, y)) return { t: 'curtain' };
     if (y > audTop) for (let i = AUD.length - 1; i >= 0; i--) { const h = AUD[i]; if (Math.hypot(x - h.x, y - h.y) < h.r * 1.15) return { t: 'aud', h: h }; }
     for (let i = puffs.length - 1; i >= 0; i--) { const p = puffs[i]; if (p.small) continue; const k = P(p.x, p.y, p.z); if (Math.hypot(x - PX, y - PY) < p.r * k * 1.3 + 16 * SC) return { t: 'puff', i: i }; }
+    for (const p of petalsA) if (p.st === 'rest' && p.z < DC.z) { P(p.x, p.y, p.z); if (Math.hypot(PX - x, PY - y) < 18 * SC) return { t: 'petals', fp: [p.x, p.z] }; }
     for (let i = order.length - 1; i >= 0; i--) {
       const o = order[i];
       if (o.k === 'div') {
@@ -2524,8 +2554,12 @@
     if (p.mode === 'pending' && dist > 12 * SC) startDrag(p);
     if (p.mode === 'grab') { if (S.grab && S.grab.id === id) S.grab.x = x; }
     else if (p.mode === 'sweep') { const fp = floorPt(x, y); if (fp) collectPetals(fp[0], fp[1], 0.9); }
-    else if (p.mode === 'carry') { const fp = floorPt(x, y), o = p.h.o; if (fp && o.st === 'carry') { o.wx = clamp(fp[0], -6.2, 6.2); o.wz = clamp(fp[1], -0.35, 9.2); } }
-    else if (p.mode === 'curtain' && dist > 30 * SC) { closeCurtain(); p.mode = 'done'; }
+    else if (p.mode === 'carry') { const fp = floorPt(x, y), o = p.h.o; if (fp && o.st === 'carry') { o.wx = clamp(fp[0], -FLX, FLX); o.wz = clamp(fp[1], -0.35, FLZ); } }
+    else if (p.mode === 'curtain' && dist > 30 * SC) {   // 幕を真ん中へ引くと閉まる。ほかの向きなら何もしない
+      const toward = (p.x0 < CX ? 1 : -1) * (x - p.x0);
+      if (toward > 30 * SC) closeCurtain();
+      p.mode = 'done';
+    }
   }
   function dropCarry(o) {
     if (o.st !== 'carry') return;
@@ -2549,6 +2583,12 @@
     const h = p.h;
     if (S.phase === 'curtain') { tapClapper(); return; }
     if (S.phase !== 'play') { SND.chime(); return; }
+    // はじめての回転までは、どこを触っても盆が回る（最初のつかみ）
+    if (S.firstShow && !S.turned && h.t !== 'aud' && h.t !== 'puff') { tapClapper(); return; }
+    // 回っている間は、盆の上の物をたたいても拍子木になる（連打で速くできるように）
+    const moving = S.level > 0 || Math.abs(S.omega) > 0.15;
+    if (moving && ((h.t === 'prop' && (h.o.st === 'on' || h.o.st === 'down') && h.o.k !== 'mouse') || h.t === 'flat')) { tapClapper(); return; }
+    if (h.t === 'backdrop' && S.roll[h.f] && S.roll[h.f].t < 0.9) { tapClapper(); return; }
     switch (h.t) {
       case 'curtain': closeCurtain(); break;
       case 'prop': tapProp(h.o, y); break;
@@ -2584,7 +2624,8 @@
         if (!o.bird) { PL(o.cx + 0.3, 1, o.cz + 0.2); spawnBird(WX, 1.0, WZ, 1, 1.6); }
         break;
       case 'tub':
-        if (o.bloom < 0.5) { SND.pop(); break; }
+        if (o.petOut > 0) { recallPetals(o); o.hopV = 1.2; break; }   // 空っぽの鉢をたたくと、散らばった花びらが帰ってくる
+        if (o.bloom < 0.5) { SND.pop(); o.bloom = Math.min(1, o.bloom + 0.3); break; }
         o.bloom += 0.75; SND.chime(); sparkBurst(sx, sy, k, 4); o.hopV = 1.2;
         if (o.bloom > 3.1) spill(o, 16);   // 咲かせすぎると花があふれる
         break;
@@ -2663,7 +2704,7 @@
       return {
         t: S.t, phase: S.phase, th: S.th, omega: S.omega, level: S.level, heat: S.heat, hot: S.hot, pres: S.pres && S.pres.kind, face: S.pres && S.pres.face,
         aud: A.mode, paint: S.paint.slice(), day: S.day, fails: countFails(), found: Object.keys(found), end: S.end && S.end.kind,
-        props: PROPS.map(o => o.k + ':' + o.st), petals: petalsA.length, puffs: puffs.length, mouse: MOUSE.hidden ? '-' : MOUSE.ms,
+        props: PROPS.map(o => o.k + ':' + o.st), fix: PROPS.map(needsFix), petals: petalsA.length, puffs: puffs.length, mouse: MOUSE.hidden ? '-' : MOUSE.ms,
         SC: SC, W: W, H: H, cost: cost, ppm: ppmBuilt
       };
     },
@@ -2676,6 +2717,10 @@
     bench(n) { const t0 = performance.now(); for (let i = 0; i < n; i++) { step(1 / 60); render(1 / 60); } return (performance.now() - t0) / n; },
     setTheta(t) { S.th = t; setTheta(t); render(0); },
     layers() { return { frameLit: frameLit, frameDim: frameDim, fr: fr }; },
-    prof() { return PROF; }
+    prof() { return PROF; },
+    hitAt(x, y) { const h = hit(x * SC, y * SC); return h.t + (h.o ? ':' + (h.o.k || h.o.tex) : ''); },
+    dbg() { return PROPS.map(o => ({ k: o.k, st: o.st, cx: +o.cx.toFixed(2), cz: +o.cz.toFixed(2), hx: o.hx, hz: o.hz, pet: o.petOut, bloom: +o.bloom.toFixed(2) })); },
+    petalsScr() { return petalsA.filter(p => p.st === 'rest').map(p => { P(p.x, p.y, p.z); return [PX / SC, PY / SC]; }); },
+    mouseScr() { setTheta(S.th); PL(MOUSE.cx, 0.4, MOUSE.cz); return [PX / SC, PY / SC]; }
   };
 })();
