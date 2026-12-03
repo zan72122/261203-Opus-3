@@ -2856,7 +2856,7 @@
     else if (seen < 9 && run.seenCloud > seen && run.seenCloud >= run.seenGlasses) out = 'cloudy';
     else if (seen < 9 && run.seenGlasses > seen) out = 'missed';
     else if (run.flicker) out = 'flicker';
-    else if (seen >= 24) out = 'great';
+    else if (seen >= 22) out = 'great';
     else if (seen >= 9) out = 'normal';
     else out = 'short';
     run.outcome = out;
