@@ -57,6 +57,8 @@
 
   const params = new URLSearchParams(location.search);
   const DEBUG = params.has('debug');
+  const SKIP = {};
+  (params.get('skip') || '').split(',').forEach((k) => { if (k) SKIP[k] = true; });
 
   // ------------------------------------------------------- eclipse geometry
   // All in units of the sun radius. Sun at origin.
@@ -196,14 +198,25 @@
 
   // ------------------------------------------------------------- canvas
   const cvs = document.getElementById('c');
-  const ctx = cvs.getContext('2d', { alpha: false });
+  const mainCtx = cvs.getContext('2d', { alpha: false });
+  let ctx = mainCtx;
+  // Layer caches (re-rendered only when their slowly-changing state changes):
+  //   skyC  = sky gradient, stars, horizon glow, glare, corona, prominences  (opaque, full screen)
+  //   landC = landscape day/night composite                                   (transparent, lower part)
+  const bgC = document.createElement('canvas');
+  const bgCtx = bgC.getContext('2d', { alpha: false });
+  const landC = document.createElement('canvas');
+  const landCtx = landC.getContext('2d');
+  const bgSig = new Float32Array(20).fill(-99);
+  let bgDirty = true, bgRefreshes = 0, landNightCached = -9, landRefreshes = 0, landTopDev = 0;
+  const sigHits = new Int32Array(20);
 
   let W = 0, H = 0, S = 1, m = 1, Rs = 40, sunX = 0, sunY = 0, horizonY = 0, landTop = 0;
   let qual = 1;
   let spr = {};            // sprites
   let land = { day: null, night: null };
   let tree = {}, people = [], birds = [], houseWins = [], dapples = [], stars = [], planets = [];
-  let vignetteGrad = null, horizonGrad = null;
+  let horizonGrad = null;
   let framesSinceLayout = 0;
 
   function farY(x) {
@@ -229,7 +242,7 @@
     W = Math.max(1, window.innerWidth);
     H = Math.max(1, window.innerHeight);
     const dpr = window.devicePixelRatio || 1;
-    const cap = 3.2e6 * qual * qual;           // pixel budget (iPad Pro 12.9" ~ 1.5x)
+    const cap = 2.4e6 * qual * qual;           // pixel budget (iPad Pro 12.9" ~ 1.33x)
     S = Math.min(dpr, 2 * qual);
     if (W * H * S * S > cap) S = Math.sqrt(cap / (W * H));
     S = Math.max(S, 0.5);
@@ -237,6 +250,10 @@
     cvs.height = Math.round(H * S);
     cvs.style.width = W + 'px';
     cvs.style.height = H + 'px';
+    bgC.width = cvs.width;
+    bgC.height = cvs.height;
+    bgDirty = true;
+    landNightCached = -9;
 
     m = Math.min(W, H);
     const portrait = H > W * 1.05;
@@ -266,6 +283,9 @@
     tree.sry = tree.cr * 0.3;
 
     landTop = Math.floor(Math.min(horizonY - m * 0.13, tree.top - 6));
+    landTopDev = Math.floor(landTop * S);
+    landC.width = cvs.width;
+    landC.height = Math.max(1, cvs.height - landTopDev);
 
     // light spots under the tree (pinhole images of the sun)
     dapples = [];
@@ -313,12 +333,8 @@
     ];
 
     // cached gradients
-    const big = Math.max(W, H);
-    vignetteGrad = ctx.createRadialGradient(W * 0.5, H * 0.45, big * 0.32, W * 0.5, H * 0.45, big * 0.8);
-    vignetteGrad.addColorStop(0, 'rgba(0,0,0,0)');
-    vignetteGrad.addColorStop(1, 'rgba(0,0,0,0.38)');
     const top = horizonY - m * 0.34;
-    horizonGrad = ctx.createLinearGradient(0, top, 0, horizonY);
+    horizonGrad = bgCtx.createLinearGradient(0, top, 0, horizonY);
     horizonGrad.addColorStop(0, 'rgba(70,50,110,0)');
     horizonGrad.addColorStop(0.45, 'rgba(118,72,124,0.26)');
     horizonGrad.addColorStop(0.75, 'rgba(218,118,82,0.55)');
@@ -354,29 +370,6 @@
         g.fillStyle = 'rgba(40,12,2,0.9)';
         g.beginPath(); g.arc(cx + x * R, cx + y * R, r * R, 0, TAU); g.fill();
       }
-    }
-    return c;
-  }
-
-  function buildRays() {
-    const size = 512, c = mk(size, size), g = c.getContext('2d');
-    const cx = size / 2;
-    g.globalCompositeOperation = 'lighter';
-    const rnd = mulberry32(7);
-    for (let i = 0; i < 18; i++) {
-      const a = (i / 18) * TAU + (rnd() - 0.5) * 0.15;
-      const len = cx * (0.45 + 0.55 * rnd());
-      const w = 0.012 + rnd() * 0.02;
-      const gr = g.createRadialGradient(cx, cx, 0, cx, cx, len);
-      gr.addColorStop(0, 'rgba(255,255,245,0.9)');
-      gr.addColorStop(0.3, 'rgba(255,252,235,0.35)');
-      gr.addColorStop(1, 'rgba(255,250,230,0)');
-      g.fillStyle = gr;
-      g.beginPath();
-      g.moveTo(cx + Math.cos(a - w) * 8, cx + Math.sin(a - w) * 8);
-      g.lineTo(cx + Math.cos(a) * len, cx + Math.sin(a) * len);
-      g.lineTo(cx + Math.cos(a + w) * 8, cx + Math.sin(a + w) * 8);
-      g.closePath(); g.fill();
     }
     return c;
   }
@@ -558,37 +551,41 @@
     g.beginPath(); g.arc(cx, cx, R * 1.02, 0, TAU); g.stroke();
     g.lineWidth = R * 0.02; g.strokeStyle = 'rgba(255,90,130,0.85)';
     g.beginPath(); g.arc(cx, cx, R * 1.008, 0, TAU); g.stroke();
+    g.globalCompositeOperation = 'source-over';
     const blob = (x, y, r, a) => {
       const gr = g.createRadialGradient(x, y, 0, x, y, r);
-      gr.addColorStop(0, 'rgba(255,120,160,' + a + ')');
-      gr.addColorStop(0.5, 'rgba(255,70,120,' + a * 0.5 + ')');
-      gr.addColorStop(1, 'rgba(255,40,100,0)');
+      gr.addColorStop(0, 'rgba(255,120,160,' + a.toFixed(3) + ')');
+      gr.addColorStop(0.45, 'rgba(250,64,112,' + (a * 0.6).toFixed(3) + ')');
+      gr.addColorStop(1, 'rgba(240,40,90,0)');
       g.fillStyle = gr;
       g.fillRect(x - r, y - r, r * 2, r * 2);
     };
     const proms = [
-      { a: 3.3, h: 0.16, type: 'loop', w: 0.09 },
+      { a: 3.3, h: 0.15, type: 'loop', w: 0.09 },
       { a: 2.62, h: 0.12, type: 'flame' },
       { a: 0.18, h: 0.13, type: 'flame' },
-      { a: 5.65, h: 0.17, type: 'loop', w: 0.07 },
+      { a: 5.65, h: 0.16, type: 'loop', w: 0.07 },
       { a: 4.35, h: 0.1, type: 'flame' },
       { a: 1.25, h: 0.1, type: 'flame' },
       { a: 3.85, h: 0.12, type: 'flame' },
     ];
     for (const p of proms) {
-      const n = 46;
-      for (let i = 0; i < n; i++) {
-        let ang, r;
-        if (p.type === 'loop') {
+      if (p.type === 'loop') {
+        const n = 22;
+        for (let i = 0; i < n; i++) {
           const s = i / (n - 1);
-          ang = p.a - p.w + 2 * p.w * s + (rnd() - 0.5) * 0.01;
-          r = 1 + p.h * Math.sin(Math.PI * s) * (0.9 + rnd() * 0.15);
-        } else {
-          const q = Math.pow(rnd(), 0.7);
-          r = 1 + p.h * q;
-          ang = p.a + gauss(rnd) * 0.025 * (0.4 + q) + Math.sin(q * 5) * 0.012;
+          const ang = p.a - p.w + 2 * p.w * s + (rnd() - 0.5) * 0.01;
+          const r = 1 + p.h * Math.sin(Math.PI * s) * (0.85 + rnd() * 0.2);
+          blob(cx + Math.cos(ang) * r * R, cx + Math.sin(ang) * r * R, R * (0.028 + rnd() * 0.018), 0.4 + rnd() * 0.25);
         }
-        blob(cx + Math.cos(ang) * r * R, cx + Math.sin(ang) * r * R, R * (0.014 + rnd() * 0.02), (0.45 + rnd() * 0.35).toFixed(3));
+      } else {
+        const n = 16;
+        for (let i = 0; i < n; i++) {
+          const q = Math.pow(rnd(), 0.8);
+          const r = 1 + p.h * q;
+          const ang = p.a + gauss(rnd) * 0.03 * (0.5 + q) + Math.sin(q * 5) * 0.015;
+          blob(cx + Math.cos(ang) * r * R, cx + Math.sin(ang) * r * R, R * (0.02 + 0.035 * (1 - q)), 0.45 + rnd() * 0.3);
+        }
       }
     }
     return c;
@@ -606,10 +603,8 @@
     spr.sunFilter = buildSunSprite([[0, [255, 178, 72]], [0.55, [250, 150, 50]], [0.85, [236, 118, 30]], [1, [196, 78, 16]]], true);
     spr.visSun = mk(spr.sunWhite.width, spr.sunWhite.height);
     spr.visFilter = mk(spr.sunWhite.width, spr.sunWhite.height);
-    spr.glareWide = radialSprite(512, [[0, 1], [0.08, 0.82], [0.15, 0.42], [0.3, 0.15], [0.5, 0.05], [0.75, 0.012], [1, 0]], '255,255,246');
     spr.glareCore = radialSprite(256, [[0, 1], [0.35, 0.95], [0.48, 0.62], [0.65, 0.22], [0.82, 0.06], [1, 0]], '255,255,250');
     spr.glowOrange = radialSprite(256, [[0, 0.9], [0.4, 0.5], [0.6, 0.15], [1, 0]], '255,140,40');
-    spr.rays = buildRays();
     spr.flare = buildFlare();
     spr.corona = buildCorona();
     spr.prom = buildProm();
@@ -618,8 +613,8 @@
 
   // ------------------------------------------------------------ landscape
   function buildLandWith(pal) {
-    const c = mk(W * S, (H - landTop) * S), g = c.getContext('2d');
-    g.setTransform(S, 0, 0, S, 0, -landTop * S);
+    const c = mk(landC.width, landC.height), g = c.getContext('2d');
+    g.setTransform(S, 0, 0, S, 0, -landTopDev);
     const rnd = mulberry32(4242);
     const vgrad = (y0, y1, c0, c1) => {
       const gr = g.createLinearGradient(0, y0, 0, y1);
@@ -733,6 +728,15 @@
       g.fillStyle = rgba(up ? pal.leaf[0] : pal.leaf[1], 0.35);
       g.beginPath(); g.arc(x, y, T.cr * (0.02 + rnd() * 0.03), 0, TAU); g.fill();
     }
+    // soft vignette on the ground (baked)
+    const big = Math.max(W, H);
+    const vg = g.createRadialGradient(W * 0.5, H * 0.45, big * 0.32, W * 0.5, H * 0.45, big * 0.8);
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(1, 'rgba(0,0,0,0.34)');
+    g.globalCompositeOperation = 'source-atop';
+    g.fillStyle = vg;
+    g.fillRect(0, landTop, W, H - landTop);
+    g.globalCompositeOperation = 'source-over';
     return c;
   }
   function buildLand() {
@@ -802,13 +806,13 @@
     st.Lp = Lp;
     st.L = Lp * (1 - T);
     st.night = Math.pow(clamp(1 - st.L, 0, 1), 1.25);
-    st.glare = (1 - T) * Math.sqrt(f);
+    st.glare = (1 - T) * Math.pow(f, 0.28) * smooth(0, 0.004, f + 0.001 * (st.thMax > 0 ? 1 : 0));
     st.direct = (1 - T) * smooth(0, 0.04, f);
 
     // diamond ring
     let dia = 0;
     if (near) {
-      if (st.thMax > 0) dia = smooth(0.055, 0.004, st.thMax);
+      if (st.thMax > 0) dia = smooth(0.032, 0.004, st.thMax);
       else if (t < T_MID) dia = 1 - smooth(tC2, tC2 + 0.45, t);
       if (t > T_MID) dia *= smooth(tC3 - 0.02, tC3 + 0.2, t);
     }
@@ -817,9 +821,10 @@
     else if (t < T_MID) { st.fx = flareC2[0]; st.fy = flareC2[1]; }
     else { st.fx = flareC3[0]; st.fy = flareC3[1]; }
 
-    const pre = near && st.thMax > 0 ? smooth(0.09, 0.0, st.thMax) : (near ? 1 : 0);
+    const pre = near && st.thMax > 0 ? smooth(0.022, 0.0, st.thMax) : (near ? 1 : 0);
+    const preP = near && st.thMax > 0 ? smooth(0.012, 0.0, st.thMax) : (near ? 1 : 0);
     st.corona = clamp(Math.max(T, 0.6 * pre), 0, 1);
-    st.prom = clamp(Math.max(T * 0.95, 0.55 * pre), 0, 1);
+    st.prom = clamp(Math.max(T * 0.95, 0.6 * preP), 0, 1);
     st.stars = smooth(tC2 + 0.2, tC2 + 2.5, t) * (1 - smooth(tC3 - 0.6, tC3 + 1.0, t));
     st.venus = Math.max(st.stars, 0.8 * smooth(0.5, 0.3, st.L));
     st.horizon = Math.max(T, 0.45 * smooth(0.45, 0.25, st.L));
@@ -897,7 +902,7 @@
   function drawStars(s, clock) {
     if (s.stars > 0.005) {
       for (const p of stars) {
-        const a = s.stars * p.a * (0.72 + 0.28 * Math.sin(clock * p.tw + p.ph));
+        const a = s.stars * p.a;
         ctx.fillStyle = 'rgba(235,240,255,' + a.toFixed(3) + ')';
         if (p.r < 1) ctx.fillRect(p.x - p.r, p.y - p.r, p.r * 2, p.r * 2);
         else { ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, TAU); ctx.fill(); }
@@ -925,34 +930,57 @@
     ctx.globalAlpha = 1;
   }
 
-  function drawSun(s, clock) {
+  // draw a device-resolution sprite 1:1 at integer device pixels (fast path, no resampling)
+  function blitCentered(img, cx, cy) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(img, Math.round(cx * S - img.width / 2), Math.round(cy * S - img.height / 2));
+    ctx.setTransform(S, 0, 0, S, 0, 0);
+  }
+  function radialFill(x, y, r, color, stops, alpha) {
+    const gr = ctx.createRadialGradient(x, y, 0, x, y, r);
+    for (const [p, a] of stops) gr.addColorStop(p, 'rgba(' + color + ',' + clamp(a * alpha, 0, 1).toFixed(4) + ')');
+    ctx.fillStyle = gr;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  const GLARE_WIDE = [[0, 1], [0.17, 0.62], [0.33, 0.26], [0.5, 0.11], [0.7, 0.045], [1, 0]];
+  const GLARE_CORE = [[0, 1], [0.35, 0.95], [0.48, 0.62], [0.65, 0.22], [0.82, 0.06], [1, 0]];
+  const RAYS = (() => {
+    const rnd = mulberry32(7), out = [];
+    for (let i = 0; i < 18; i++) out.push({ a: (i / 18) * TAU + 0.1 + (rnd() - 0.5) * 0.15, l: 0.45 + 0.55 * rnd(), w: 0.012 + rnd() * 0.02 });
+    return out;
+  })();
+
+  function drawSunBack(s) {
     const R = Rs;
-    const mxp = sunX + s.mx * R, myp = sunY + s.my * R;
     // glare (behind the moon so the bite stays visible)
     if (s.glare > 0.003) {
       ctx.globalCompositeOperation = 'lighter';
       const gx = sunX + s.lcx * R, gy = sunY + s.lcy * R;
-      let rad = R * (4 + 7.5 * s.glare);
-      ctx.globalAlpha = 0.72 * s.glare;
-      ctx.drawImage(spr.glareWide, gx - rad, gy - rad, rad * 2, rad * 2);
-      rad = R * (1.5 + 1.0 * s.glare);
-      ctx.globalAlpha = Math.min(1, 1.1 * Math.pow(s.glare, 0.6));
-      ctx.drawImage(spr.glareCore, gx - rad, gy - rad, rad * 2, rad * 2);
-      ctx.save();
-      ctx.translate(gx, gy);
-      ctx.rotate(clock * 0.03);
-      rad = R * 7 * (0.45 + 0.55 * s.glare);
-      ctx.globalAlpha = 0.32 * Math.pow(s.glare, 1.3);
-      ctx.drawImage(spr.rays, -rad, -rad, rad * 2, rad * 2);
-      ctx.restore();
+      radialFill(gx, gy, R * (3 + 3 * s.glare), '255,255,246', GLARE_WIDE, 0.8 * s.glare);
+      radialFill(gx, gy, R * (1.5 + 1.0 * s.glare), '255,255,250', GLARE_CORE, Math.min(1, 1.1 * Math.pow(s.glare, 0.6)));
+      // glare rays (thin triangles: small area, cheap)
+      const rad = R * 6 * (0.45 + 0.55 * s.glare);
+      const gr = ctx.createRadialGradient(gx, gy, 0, gx, gy, rad);
+      const ra = 0.6 * Math.pow(s.glare, 1.3);
+      gr.addColorStop(0, 'rgba(255,255,245,' + (0.9 * ra).toFixed(4) + ')');
+      gr.addColorStop(0.3, 'rgba(255,252,235,' + (0.5 * ra).toFixed(4) + ')');
+      gr.addColorStop(1, 'rgba(255,250,230,0)');
+      ctx.fillStyle = gr;
+      ctx.beginPath();
+      for (const r of RAYS) {
+        const len = rad * r.l, c0 = R * 0.03;
+        ctx.moveTo(gx + Math.cos(r.a - r.w) * c0, gy + Math.sin(r.a - r.w) * c0);
+        ctx.lineTo(gx + Math.cos(r.a) * len, gy + Math.sin(r.a) * len);
+        ctx.lineTo(gx + Math.cos(r.a + r.w) * c0, gy + Math.sin(r.a + r.w) * c0);
+        ctx.closePath();
+      }
+      ctx.fill();
     }
     // corona
     if (s.corona > 0.003) {
       ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = s.corona;
-      const breathe = 1 + 0.006 * Math.sin(clock * 0.7);
-      const rad = CORONA_EXT * R * breathe;
-      ctx.drawImage(spr.corona, sunX - rad, sunY - rad, rad * 2, rad * 2);
+      blitCentered(spr.corona, sunX, sunY);
     }
     // diamond-ring flare (behind the moon: the moon stays black)
     if (s.diamond > 0.005) {
@@ -966,10 +994,14 @@
     // prominences: pink on top of the white inner corona
     if (s.prom > 0.003) {
       ctx.globalAlpha = s.prom;
-      const rad = 1.35 * R;
-      ctx.drawImage(spr.prom, sunX - rad, sunY - rad, rad * 2, rad * 2);
+      blitCentered(spr.prom, sunX, sunY);
     }
     ctx.globalAlpha = 1;
+  }
+
+  function drawSunFront(s) {
+    const R = Rs;
+    const mxp = sunX + s.mx * R, myp = sunY + s.my * R;
     // the moon (smooth disc; the bumpy limb is used for the sunlight cut-out)
     if (s.dist < 4) {
       ctx.fillStyle = rgba(s.moonCol);
@@ -996,19 +1028,18 @@
       ctx.globalAlpha = 1;
     }
     // visible sun (sun minus bumpy moon)
-    const half = spr.sunWhite.width / S / 2;
     if (s.dist >= 1 + RM + 0.02) {
-      ctx.drawImage(spr.sunWhite, sunX - half, sunY - half, half * 2, half * 2);
+      blitCentered(spr.sunWhite, sunX, sunY);
     } else if (s.f > 0 || s.thMax > 0) {
       updateVis(spr.visSun, spr.sunWhite, s);
-      ctx.drawImage(spr.visSun, sunX - half, sunY - half, half * 2, half * 2);
+      blitCentered(spr.visSun, sunX, sunY);
     }
     ctx.globalCompositeOperation = 'lighter';
     // bloom over the bright crescent
     if (s.glare > 0.01) {
       const gx = sunX + s.lcx * R, gy = sunY + s.lcy * R;
-      const rad = R * (0.9 + 0.7 * s.glare);
-      ctx.globalAlpha = 0.4 * Math.pow(s.glare, 0.7);
+      const rad = R * (0.55 + 0.75 * s.glare);
+      ctx.globalAlpha = 0.35 * Math.pow(s.glare, 0.9);
       ctx.drawImage(spr.glareCore, gx - rad, gy - rad, rad * 2, rad * 2);
     }
     // Baily's beads
@@ -1022,7 +1053,7 @@
     // diamond: brilliant point spilling just over the lunar edge
     if (s.diamond > 0.005) {
       const x = sunX + s.fx * R, y = sunY + s.fy * R;
-      const rad = R * 0.6 * s.diamond;
+      const rad = R * 0.32 * s.diamond;
       ctx.globalAlpha = Math.min(1, s.diamond * 1.2);
       ctx.drawImage(spr.glareCore, x - rad, y - rad, rad * 2, rad * 2);
     }
@@ -1050,14 +1081,24 @@
     ctx.globalCompositeOperation = 'source-over';
   }
 
-  function drawLand(s) {
-    ctx.globalAlpha = 1;
-    if (s.night < 0.997) ctx.drawImage(land.day, 0, landTop, W, H - landTop);
-    if (s.night > 0.003) {
-      ctx.globalAlpha = s.night;
-      ctx.drawImage(land.night, 0, landTop, W, H - landTop);
-      ctx.globalAlpha = 1;
-    }
+  function refreshLand(s) {
+    const n = s.night < 0.003 ? 0 : s.night > 0.997 ? 1 : s.night;
+    if (n === landNightCached) return;
+    if (n !== 0 && n !== 1 && landNightCached >= 0 && Math.abs(n - landNightCached) < 0.005) return;
+    landNightCached = n;
+    landRefreshes++;
+    const g = landCtx;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalCompositeOperation = 'source-over';
+    g.globalAlpha = 1;
+    g.clearRect(0, 0, landC.width, landC.height);
+    if (n < 1) g.drawImage(land.day, 0, 0);
+    if (n > 0) { g.globalAlpha = n; g.drawImage(land.night, 0, 0); g.globalAlpha = 1; }
+  }
+  function drawLand() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(landC, 0, landTopDev);
+    ctx.setTransform(S, 0, 0, S, 0, 0);
   }
 
   function updateDapple(s) {
@@ -1262,12 +1303,6 @@
     }
   }
 
-  function drawVignette(s) {
-    ctx.globalAlpha = 0.7 + 0.3 * s.T;
-    ctx.fillStyle = vignetteGrad;
-    ctx.fillRect(0, 0, W, H);
-    ctx.globalAlpha = 1;
-  }
 
   function drawGlassesView(s, g) {
     // looking through solar-filter glasses: everything black except the sun
@@ -1276,7 +1311,6 @@
     ctx.fillRect(0, 0, W, H);
     ctx.globalAlpha = g;
     const R = Rs;
-    const half = spr.sunFilter.width / S / 2;
     if (s.f > 0.0005 || (s.dist < 0.6 && s.thMax > 0)) {
       ctx.globalCompositeOperation = 'lighter';
       const gx = sunX + s.lcx * R, gy = sunY + s.lcy * R;
@@ -1285,10 +1319,10 @@
       ctx.drawImage(spr.glowOrange, gx - rad, gy - rad, rad * 2, rad * 2);
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = g;
-      if (s.dist >= 1 + RM + 0.02) ctx.drawImage(spr.sunFilter, sunX - half, sunY - half, half * 2, half * 2);
+      if (s.dist >= 1 + RM + 0.02) blitCentered(spr.sunFilter, sunX, sunY);
       else {
         updateVis(spr.visFilter, spr.sunFilter, s);
-        ctx.drawImage(spr.visFilter, sunX - half, sunY - half, half * 2, half * 2);
+        blitCentered(spr.visFilter, sunX, sunY);
       }
     }
     // cardboard frame of the glasses
@@ -1605,21 +1639,52 @@
     }
   }
 
+  // signature of the slowly-changing state; the background is re-rendered only when it changes
+  function bgChanged(s) {
+    const pos = 1.5 / Rs;
+    const gOn = s.glare > 0.003, dOn = s.diamond > 0.005;
+    const v = [s.Lp, s.T, s.glare, gOn ? s.lcx : 0, gOn ? s.lcy : 0, s.corona, s.prom, s.diamond, dOn ? s.fx : 0, dOn ? s.fy : 0,
+      s.umbraIn, s.umbraOut, s.horizon, 0, s.venus, s.stars];
+    const tol = [0.006, 0.004, 0.008, pos, pos, 0.004, 0.008, 0.004, pos, pos,
+      0.006, 0.006, 0.006, 1, 0.02, 0.008];
+    let changed = bgDirty;
+    for (let i = 0; i < v.length && !changed; i++) {
+      if (Math.abs(v[i] - bgSig[i]) > tol[i]) { changed = true; sigHits[i]++; }
+    }
+    if (changed) { for (let i = 0; i < v.length; i++) bgSig[i] = v[i]; bgDirty = false; }
+    return changed;
+  }
+  function renderBackground(s) {
+    bgRefreshes++;
+    ctx = bgCtx;
+    ctx.setTransform(S, 0, 0, S, 0, 0);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+    if (!SKIP.sky) drawSky(s);
+    if (!SKIP.umbra) drawUmbra(s);
+    if (!SKIP.stars) drawStars(s);
+    if (!SKIP.horizon) drawHorizonGlow(s);
+    if (!SKIP.sun) drawSunBack(s);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+    ctx = mainCtx;
+  }
+
   function render(dt) {
     const s = st;
     ctx.setTransform(S, 0, 0, S, 0, 0);
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
     if (glassesAmt < 0.995) {
-      drawSky(s);
-      drawUmbra(s);
-      drawStars(s, clock);
-      drawHorizonGlow(s);
-      drawSun(s, clock);
-      drawLand(s);
-      drawGroundLife(s, clock);
-      drawLensGhosts(s);
-      drawVignette(s);
+      if (bgChanged(s)) renderBackground(s);
+      refreshLand(s);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(bgC, 0, 0);
+      ctx.setTransform(S, 0, 0, S, 0, 0);
+      if (!SKIP.sun) drawSunFront(s);
+      if (!SKIP.land) drawLand();
+      if (!SKIP.life) drawGroundLife(s, clock);
+      if (!SKIP.ghosts) drawLensGhosts(s);
     }
     if (glassesAmt > 0.003) drawGlassesView(s, glassesAmt);
 
@@ -1644,7 +1709,7 @@
       ctx.font = '12px monospace';
       ctx.fillText('t=' + tl.toFixed(2) + ' C2=' + tC2.toFixed(2) + ' C3=' + tC3.toFixed(2) + ' T=' + s.T.toFixed(2), 10, 20);
       ctx.fillText('f=' + s.f.toFixed(4) + ' th=' + s.thMax.toFixed(4) + ' S=' + S.toFixed(2), 10, 36);
-      ctx.fillText('render ' + renderMsAvg.toFixed(2) + 'ms  px=' + cvs.width + 'x' + cvs.height, 10, 52);
+      ctx.fillText('render ' + renderMsAvg.toFixed(2) + 'ms  px=' + cvs.width + 'x' + cvs.height + ' bg#' + bgRefreshes, 10, 52);
     }
   }
 
@@ -1653,6 +1718,17 @@
     info: () => ({ tl, tC1, tC2, tC3, tC4, T_END, S, W, H, Rs, qual, renderMs: renderMsAvg, started, glassesAmt }),
     setTime: (t) => { started = true; tl = t; prevTl = t; },
     press: (on) => { if (on) pointers.add(-1); else pointers.delete(-1); },
+    // synchronous benchmark: render n frames and force rasterization each time
+    bench: (n, t, force) => {
+      if (t !== undefined) { started = true; tl = t; }
+      const t0 = performance.now();
+      for (let i = 0; i < n; i++) { if (force) { bgDirty = true; landNightCached = -9; } compute(tl); render(1 / 60); ctx.getImageData(0, 0, 1, 1); }
+      return (performance.now() - t0) / n;
+    },
+    setSkip: (list) => { for (const k in SKIP) delete SKIP[k]; list.forEach((k) => { SKIP[k] = true; }); bgDirty = true; },
+    bgRefreshes: () => bgRefreshes,
+    landRefreshes: () => landRefreshes,
+    sigHits: () => Array.from(sigHits),
   };
 
   layout();
