@@ -175,7 +175,7 @@ var F72GEN = (function () {
         top: yy, th, tone,
         recess: rng(),
         groove: gr,
-        xbed: rng() < 0.22 ? (0.25 + rng() * 0.45) * (rng() < 0.5 ? -1 : 1) : 0,
+        xbed: 0, _x: rng() + rng() + rng(),
         xsp: (7 + rng() * 7) * U,
         rough: 0.5 + rng() * 1.0,
         stain: rng()
@@ -246,14 +246,17 @@ var F72GEN = (function () {
         const li = Math.max(1, Math.min(layers.length - 2, lut[lk]));
         const L = layers[li];
         const f = clamp01((yw - L.top) / L.th);
-        const eW = 3.5 * U / L.th, gW = (2.5 + 3 * L.groove) * U / L.th;
+        const eW = 6 * U / L.th, gW = (5 + 6 * L.groove) * U / L.th;
         // 層ごとの出っ張り・引っ込み（境界で連続）
         let rec = L.recess;
         if (f < eW) rec = (L.recess + layers[li - 1].recess) * 0.5 + (L.recess - (L.recess + layers[li - 1].recess) * 0.5) * sm(0, eW, f);
         else if (f > 1 - eW) rec = (L.recess + layers[li + 1].recess) * 0.5 + (L.recess - (L.recess + layers[li + 1].recess) * 0.5) * sm(0, eW, 1 - f);
         const gmod = sm(-0.9, 0.9, gm[x] + L.groove - 0.5);
-        const groove = (1 - sm(0, gW, f)) * L.groove * gmod;
-        let hg = -rec * 7 * U * (0.45 + 0.55 * gmod) - groove * 1.8 * U;
+        // 層理面の溝：上下の境界から連続的に（段差の線にならないように）
+        const Ln = layers[li + 1];
+        const gWn = (5 + 6 * Ln.groove) * U / L.th;
+        const groove = ((1 - sm(0, gW, f)) * L.groove + (1 - sm(0, gWn, 1 - f)) * Ln.groove * 0.5) * gmod;
+        let hg = -rec * 7 * U * (0.45 + 0.55 * gmod) - groove * 2.6 * U;
         // 斜交葉理（クロスラミナ）
         let xline = 0;
         if (L.xbed !== 0) {
@@ -268,7 +271,7 @@ var F72GEN = (function () {
         const crack = jmask > 0 ? (1 - sm(0.0, 0.07 + 0.05 * jmask, Math.abs(jt[x] + pit[x] * 0.045))) * jmask : 0;
         hg -= crack * 7 * U;
         // 風化の小さな穴（タフォニ）
-        const thr = 2.0 - 0.9 * sm(-0.2, 1.2, pitM[x]) - 0.55 * (L.rough - 0.5);
+        const thr = 2.25 - 0.9 * sm(-0.2, 1.2, pitM[x]) - 0.55 * (L.rough - 0.5);
         const pd = sm(thr, thr + 0.6, pit[x]);
         hg -= pd * 5 * U;
         // 化石を包むノジュールのわずかな膨らみ
@@ -356,6 +359,36 @@ var F72GEN = (function () {
     };
   }
 
+  // 化石の外形（画面上の角度ごとの外縁半径）。殻口の段差は円錐状にならして連続にする。
+  function outline(F, R, NA) {
+    NA = NA || 360;
+    const raw = new Float32Array(NA), out = new Float32Array(NA);
+    for (let i = 0; i < NA; i++) {
+      const a = i / NA * TAU;
+      const th = (F.dir > 0 ? a : Math.PI - a) - F.th0;
+      const k = Math.floor((F.phiMax - th) / TAU);
+      const phi = th + TAU * k;
+      raw[i] = R * Math.pow(F.W, (phi - F.phiMax) / TAU);
+    }
+    const slope = 0.9 * R * TAU / NA;
+    for (let i = 0; i < NA; i++) {
+      let m = 0;
+      for (let j = 0; j < NA; j++) {
+        let d = Math.abs(i - j); if (d > NA / 2) d = NA - d;
+        const v = raw[j] - slope * d;
+        if (v > m) m = v;
+      }
+      out[i] = m;
+    }
+    return out;
+  }
+  function outlineAt(tab, a) {
+    const NA = tab.length;
+    let f = (a / TAU) * NA; f = ((f % NA) + NA) % NA;
+    const i = f | 0, t = f - i;
+    return tab[i] * (1 - t) + tab[(i + 1) % NA] * t;
+  }
+
   // 縫合線の形 S(u) と導関数（u: 0=へそ側, 1=外側）
   function suture(u, F, outD) {
     const a1 = TAU * 2.2 * u + 0.35 + F.s1, a2 = TAU * 4.6 * u + 1.6 + F.s2, a3 = TAU * 9.5 * u + F.s3, a4 = TAU * 19 * u + 2.1;
@@ -373,9 +406,9 @@ var F72GEN = (function () {
     const rng = rngOf(P.seed * 101 + 9);
     const H = new Float32Array(n);
     // 母岩：きめの細かい泥岩
-    addNoise(H, w, h, 50 * U, 320 * U, 3.2 * U, 0.5, rng);
-    addNoise(H, w, h, 4 * U, 24 * U, 0.7 * U, 0.6, rng);
-    addNoise(H, w, h, 1.4, 3, 0.22, 0.7, rng);
+    addNoise(H, w, h, 50 * U, 320 * U, 4 * U, 0.5, rng);
+    addNoise(H, w, h, 6 * U, 36 * U, 1.3 * U, 0.6, rng);
+    addNoise(H, w, h, 1.4, 3, 0.3, 0.7, rng);
     const Fcol = coarse(w, h, 5 * U, 20 * U, 320 * U, 0.6, rng);
     const Fstain = coarse(w, h, 6 * U, 40 * U, 300 * U, 0.55, rng);
     const Fshell = coarse(w, h, 3 * U, 14 * U, 120 * U, 0.6, rng);
@@ -393,7 +426,7 @@ var F72GEN = (function () {
     const Sc = rowSampler(Fcol, w), Ss = rowSampler(Fstain, w), Sj = rowSampler(Fjit, w);
     const Ssh = rowSampler(Fshell, w), Ser = rowSampler(Fero, w), Sir = rowSampler(Fir, w);
     const seedM = (P.seed * 5 + 11) | 0;
-    const palM = [[0, 92, 80, 68], [0.5, 116, 101, 85], [1, 140, 123, 102]];
+    const palM = [[0, 98, 78, 58], [0.5, 124, 100, 76], [1, 150, 124, 94]];
     const c = [0, 0, 0];
     // 化石を横切るひび
     const ca = F.crackA, cnx = Math.cos(ca), cny = Math.sin(ca);
@@ -412,10 +445,10 @@ var F72GEN = (function () {
         // うっすらとした葉理（細い縞）
         const yl = y + lam[x] * 30 * U + 100000;
         const lb = fsin(yl * iL1) * 0.5 + fsin(yl * iL2 + 1.3) * 0.5;
-        let ti = ((0.5 + col[x] * 0.2 + lb * 0.06) * 255) | 0; ti = ti < 0 ? 0 : ti > 255 ? 255 : ti; ti *= 3;
+        let ti = ((0.5 + col[x] * 0.24 + lb * 0.07) * 255) | 0; ti = ti < 0 ? 0 : ti > 255 ? 255 : ti; ti *= 3;
         let r = PM[ti], g = PM[ti + 1], b = PM[ti + 2];
         const st = sm(0.5, 1.8, stn[x]);
-        r += st * 18; g += st * 6; b -= st * 6;
+        r += st * 22; g += st * 8; b -= st * 8;
         // 粗い粒・小石のくぼみ
         const gp = sm(2.0, 2.8, ero[x]) * 0.8;
         H[i] -= gp * 1.2 * U; r *= 1 - gp * 0.12; g *= 1 - gp * 0.12; b *= 1 - gp * 0.1;
@@ -448,7 +481,7 @@ var F72GEN = (function () {
     const Nrib = F.Nrib, bend = F.bend, ub = F.ub;
     const rMin = R * 0.004, R2 = (R * 1.04) * (R * 1.04);
     const dS = [0];
-    const edgeCol = [150, 128, 96];
+    const edgeCol = [156, 128, 92];
     for (let y = by0; y < by1; y++) {
       const shl = Ssh.fill(y), ero = Ser.fill(y), stn = Ss.fill(y), ir = Sir.fill(y), jit = Sj.fill(y);
       for (let x = bx0; x < bx1; x++) {
@@ -527,9 +560,9 @@ var F72GEN = (function () {
 
         // ---- 色 ----
         const stain = sm(-0.2, 1.6, stn[x] + 0.35 * Math.sin(phi * 0.7));
-        let cr = 214 - stain * 34, cg = 189 - stain * 52, cb = 146 - stain * 62;
+        let cr = 222 - stain * 30, cg = 190 - stain * 52, cb = 138 - stain * 60;
         const grey = Math.min(1, Math.max(0, kf - 0.4) * 0.17);
-        cr += (150 - cr) * grey; cg += (136 - cg) * grey; cb += (114 - cb) * grey;
+        cr += (168 - cr) * grey; cg += (142 - cg) * grey; cb += (108 - cb) * grey;
         const seam = (1 - sm(0, 0.09, u)) + (1 - sm(0.91, 1, u)) * 0.7;
         cr *= 1 - 0.22 * seam; cg *= 1 - 0.25 * seam; cb *= 1 - 0.27 * seam;
         cr *= 1 - Math.max(0, er - 0.9) * 0.08; cg *= 1 - Math.max(0, er - 0.9) * 0.08;
@@ -543,11 +576,11 @@ var F72GEN = (function () {
           const sl = r * As * dS[0] / ww;
           const dist = arc / Math.sqrt(1 + sl * sl);
           const sut = (1 - sm(0.45 * U, 1.5 * U, dist)) * (1 - shellP) * sm(9 * U, 22 * U, ww) * sm(0.02, 0.08, u) * (1 - sm(0.94, 0.99, u));
-          cr *= 1 - 0.36 * sut; cg *= 1 - 0.42 * sut; cb *= 1 - 0.46 * sut;
+          cr *= 1 - 0.3 * sut; cg *= 1 - 0.36 * sut; cb *= 1 - 0.4 * sut;
           hh -= sut * 0.3 * U;
         }
         // 殻の色（灰褐色・つや）
-        const sr = 150 + ir[x] * 10, sg = 128 + ir[x] * 6, sb = 104;
+        const sr = 162 + ir[x] * 10, sg = 132 + ir[x] * 6, sb = 98;
         cr += (sr - cr) * shellP; cg += (sg - cg) * shellP; cb += (sb - cb) * shellP;
         // ひびは化石の上も通る
         const dc = (x - cpx) * cny - (y - cpy) * cnx + jit[x] * 7 * U;
@@ -579,7 +612,7 @@ var F72GEN = (function () {
 
     // --- 陰影 ---
     tm.mark('shells');
-    const fx = shadeBase(H, out, w, h, U, R, cx, cy, bx0, by0, bw, bh, gloss, irid);
+    const fx = shadeBase(H, out, w, h, U, R, cx, cy, bx0, by0, bw, bh, gloss, irid, P.seed);
     tm.mark('shade');
     return { rgba: out, fx, shells: shells.map(s => ({ x: s.x, y: s.y, sz: s.sz })), prof: tm.prof };
   }
@@ -623,7 +656,7 @@ var F72GEN = (function () {
     }
   }
 
-  function shadeBase(H, out, w, h, U, R, cx, cy, bx0, by0, bw, bh, gloss, irid) {
+  function shadeBase(H, out, w, h, U, R, cx, cy, bx0, by0, bw, bh, gloss, irid, seedF) {
     const n = w * h;
     const B = new Float32Array(n), T = new Float32Array(n);
     boxBlur(H, B, T, w, h, Math.max(2, Math.round(9 * U)));
@@ -638,7 +671,7 @@ var F72GEN = (function () {
     const HA = nrm([LA[0], LA[1], LA[2] + 1]), HB = nrm([LB[0], LB[1], LB[2] + 1]);
     const litB = new Uint8ClampedArray(bw * bh * 4), specA = new Uint8ClampedArray(bw * bh * 4), specB = new Uint8ClampedArray(bw * bh * 4);
     const aoK = 0.075 / U;
-    const R0 = R * 1.0, R1 = R * 1.09;
+    const OT = outline(fossilParams({ seed: seedF }), R, 360);
 
     // 影は半分の解像度で求めて補間する（やわらかい影なので十分）
     const hw = (bw >> 1) + 2, hh = (bh >> 1) + 2;
@@ -700,7 +733,8 @@ var F72GEN = (function () {
           const shB = samp2(SB, x, y);
           const sB = (amb + (0.66 / LB[2]) * dB * shB) * ao;
           const dx = x - cx, dy = y - cy, rr = Math.sqrt(dx * dx + dy * dy);
-          const fe = 1 - sm(R0, R1, rr);
+          const ro = outlineAt(OT, Math.atan2(dy, dx));
+          const fe = 1 - sm(ro + 0.015 * R, ro + 0.06 * R, rr);
           litB[bo] = ar * sB; litB[bo + 1] = ag * sB; litB[bo + 2] = ab * sB; litB[bo + 3] = fe * 255;
           const gl = gloss[bi] / 255;
           if (gl > 0.01 && fe > 0) {
@@ -713,9 +747,9 @@ var F72GEN = (function () {
             if (sharp) { pA *= pA; pA *= pA * hA; pB *= pB; pB *= pB * hB; }
             const iA = Math.min(1, pA * gl * 1.6) * shA * fe, iB = Math.min(1, pB * gl * 1.6) * shB * fe;
             // 真珠層の虹色（殻の部分のみ）
-            const t = irid[bi] / 255, m = sm(0.35, 0.8, gl);
+            const t = irid[bi] / 255, m = sm(0.35, 0.8, gl) * 0.7;
             const hr = 0.5 + 0.5 * Math.cos(TAU * (t + 0.0)), hg = 0.5 + 0.5 * Math.cos(TAU * (t + 0.33)), hbl = 0.5 + 0.5 * Math.cos(TAU * (t + 0.67));
-            const r = 255 * (1 - m) + (150 + 105 * hr) * m, g = 238 * (1 - m) + (150 + 105 * hg) * m, b = 210 * (1 - m) + (150 + 105 * hbl) * m;
+            const r = 255 * (1 - m) + (170 + 85 * hr) * m, g = 236 * (1 - m) + (165 + 85 * hg) * m, b = 200 * (1 - m) + (160 + 85 * hbl) * m;
             specA[bo] = r; specA[bo + 1] = g; specA[bo + 2] = b; specA[bo + 3] = iA * 255;
             specB[bo] = r; specB[bo + 1] = g; specB[bo + 2] = b; specB[bo + 3] = iB * 255;
           }
@@ -732,7 +766,7 @@ var F72GEN = (function () {
     throw new Error('unknown job ' + type);
   }
 
-  return { run, genCover, genBase, fossilParams, LA, LB };
+  return { run, genCover, genBase, fossilParams, outline, outlineAt, LA, LB };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = F72GEN;

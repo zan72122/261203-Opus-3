@@ -143,7 +143,7 @@
   let introA = 1;
   let restartBtn = { a: 0, x: 0, y: 0, r: 0 };
   let genMs = 0, timeScale = +(qs.get('speed') || 1);
-  const stats = { frames: [], turnAt: -1, finaleAt: -1, genMs: 0, jobMs: {} };
+  const stats = { frames: [], drawMs: [], turnAt: -1, finaleAt: -1, genMs: 0, jobMs: {} };
   let sprites = null;
 
   // ---------- 画面サイズ ----------
@@ -165,7 +165,7 @@
       view.k = k; view.ox = (cv.width - Wd.w * k) / 2; view.oy = (cv.height - Wd.h * k) / 2;
     }
   }
-  window.addEventListener('resize', () => { layoutView(); });
+  window.addEventListener('resize', () => { layoutView(); forceDraw = true; });
 
   // ================= 生成 =================
   let workerOK = true;
@@ -198,7 +198,7 @@
     state = 'loading'; tState = 0;
     freeCanvases();
     parts = []; slabs = []; cracks = null; finale = null; hint = null; sprites = null;
-    firstTap = -1; lastTap = -1; tapCount = 0; tapsAfterTurn = 0; introA = 1; restartBtn.a = 0;
+    firstTap = -1; lastTap = -1; tapCount = 0; tapsAfterTurn = 0; introA = 1; restartBtn.a = 0; baked = false;
     stats.turnAt = -1; stats.finaleAt = -1;
     const m = measure();
     const w = Math.round(m.cw * m.S), h = Math.round(m.ch * m.S);
@@ -208,6 +208,7 @@
     const cx = w * 0.5 + (R() - 0.5) * minD * 0.05, cy = h * 0.5 + (R() - 0.5) * minD * 0.04;
     Wd = { w, h, S: m.S, U: minD / 1000, minD, cx, cy, R: minD * (0.355 + R() * 0.02), seed };
     Wd.F = F72GEN.fossilParams({ seed });
+    Wd.OT = F72GEN.outline(Wd.F, Wd.R, 360);
     layoutView();
     const P = { w, h, U: Wd.U, seed, cx, cy, R: Wd.R };
     const t0 = performance.now();
@@ -322,6 +323,22 @@
     rim(c, c1Cv, ex, ey, ew, eh, Math.max(1, Math.round(3 * U)), 'rgb(28,16,8)', 0.55);
     rim(c, c1Cv, ex, ey, ew, eh, -Math.max(1, Math.round(2.4 * U)), 'rgb(250,214,168)', 0.3);
   }
+  // 余韻の最終的な光を scene に焼き込む（以後は毎フレーム重ねなくてよい）
+  const BAKE_W = 0.62, BAKE_SPEC = 0.32;
+  let baked = false;
+  function applyBake(c) {
+    c.globalAlpha = BAKE_W; c.drawImage(fx.litB, fx.x, fx.y);
+    c.globalCompositeOperation = 'lighter';
+    c.globalAlpha = BAKE_SPEC * (1 - BAKE_W); c.drawImage(fx.specA, fx.x, fx.y);
+    c.globalAlpha = BAKE_SPEC * BAKE_W; c.drawImage(fx.specB, fx.x, fx.y);
+    c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
+  }
+  function bakeLight() {
+    flushScene();
+    applyBake(sctx);
+    baked = true;
+    forceDraw = true;
+  }
   function markDirty(x0, y0, x1, y1) {
     if (!dirty) dirty = [x0, y0, x1, y1];
     else { dirty[0] = Math.min(dirty[0], x0); dirty[1] = Math.min(dirty[1], y0); dirty[2] = Math.max(dirty[2], x1); dirty[3] = Math.max(dirty[3], y1); }
@@ -339,6 +356,7 @@
     sctx.globalCompositeOperation = 'source-over'; sctx.globalAlpha = 1;
     sctx.drawImage(baseCv, x0, y0, rw, rh, x0, y0, rw, rh);
     composeCover(sctx, x0, y0, rw, rh, true);
+    if (baked) applyBake(sctx);
     sctx.restore();
   }
 
@@ -477,7 +495,7 @@
     for (let i = 0; i < n; i++) { const a = (i / n) * TAU + (r0() - 0.5) * 0.9, r = 0.55 + r0() * 0.5; pts.push(Math.cos(a) * r, Math.sin(a) * r); }
     SHAPES.push(pts);
   }
-  let dustSpr = null, moteSpr = null, glintSpr = null, vignCv = null, beamCv = null;
+  let dustSpr = null, moteSpr = null, glintSpr = null, vignCv = null, vignFin = null, beamCv = null;
   function makeSprites() {
     dustSpr = mk(64, 64);
     let c = dustSpr.getContext('2d');
@@ -516,6 +534,13 @@
     g = c.createRadialGradient(vw * 0.5, vh * 0.48, Math.min(vw, vh) * 0.35, vw * 0.5, vh * 0.5, Math.hypot(vw, vh) * 0.58);
     g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(8,4,0,0.5)');
     c.fillStyle = g; c.fillRect(0, 0, vw, vh);
+    // 余韻用：周辺の暗さを足した版
+    vignFin = mk(vw, vh);
+    const vf = vignFin.getContext('2d');
+    vf.drawImage(vignCv, 0, 0);
+    const fg = vf.createRadialGradient(Wd.cx / 4, Wd.cy / 4, Wd.R * 0.9 / 4, Wd.cx / 4, Wd.cy / 4, Math.hypot(vw, vh) * 0.6);
+    fg.addColorStop(0, 'rgba(10,5,0,0)'); fg.addColorStop(0.35, 'rgba(10,5,0,0.22)'); fg.addColorStop(1, 'rgba(8,4,0,0.5)');
+    vf.fillStyle = fg; vf.fillRect(0, 0, vw, vh);
     // 余韻の光の帯（左上から化石へ）
     beamCv = mk(vw, vh);
     const b = beamCv.getContext('2d');
@@ -624,10 +649,10 @@
   }
 
   // ================= 転機：亀裂 → 岩板が落ちる =================
-  function jaggedLoop(rBase, jit, NA) {
+  function jaggedLoop(baseFn, f, jit, NA) {
     const a = new Float32Array(NA);
     let v = 0;
-    for (let i = 0; i < NA; i++) { v = v * 0.55 + (R() - 0.5) * jit; a[i] = rBase * (1 + v); }
+    for (let i = 0; i < NA; i++) { v = v * 0.55 + (R() - 0.5) * jit; a[i] = baseFn(i / NA * TAU) * f * (1 + v); }
     // 終わりを始まりへなめらかにつなぐ
     const M = 8;
     for (let j = 0; j < M; j++) { const t = (j + 1) / (M + 1); a[NA - M + j] = a[NA - M + j] * (1 - t) + a[0] * t; }
@@ -639,10 +664,10 @@
     const f = a / TAU * NA, i = f | 0, t = f - i;
     return arr[i % NA] * (1 - t) + arr[(i + 1) % NA] * t;
   }
-  function makePartition(cx, cy, Rs, rings, m, K) {
-    // rings: 半径の比の配列（例 [0.38, 0.72, 1]）。最初の輪の内側が中央の一枚。
+  function makePartition(cx, cy, baseFn, rings, m, K) {
+    // baseFn(角度) = 外周の半径。rings: その比の配列（例 [0.36, 0.7, 1]）。最初の輪の内側が中央の一枚。
     const NA = 120;
-    const loops = rings.map((f, i) => jaggedLoop(Rs * f, i === rings.length - 1 ? 0.06 : 0.1, NA));
+    const loops = rings.map((f, i) => jaggedLoop(baseFn, f, i === rings.length - 1 ? 0.06 : 0.1, NA));
     const a0 = R() * TAU;
     const rad = [];
     for (let j = 0; j < m; j++) {
@@ -699,7 +724,8 @@
     flushScene();
     state = 'turn'; tState = 0;
     stats.turnAt = +(tAll - digStart).toFixed(2);
-    const part = makePartition(Wd.cx, Wd.cy, Wd.R * 0.9, [0.36, 0.7, 1], 6 + ((R() * 2) | 0), 3);
+    const OT = Wd.OT;
+    const part = makePartition(Wd.cx, Wd.cy, a => F72GEN.outlineAt(OT, a) * 0.98, [0.36, 0.7, 1], 6 + ((R() * 2) | 0), 3);
     // 亀裂は最後に叩いた所から広がる
     const o = lastTapPos && Math.hypot(lastTapPos[0] - Wd.cx, lastTapPos[1] - Wd.cy) < Wd.R ? lastTapPos : [Wd.cx, Wd.cy];
     const segs = [];
@@ -736,35 +762,25 @@
     return {
       sp, ed, x: x0, y: y0, w, h, px: cxp, py: cyp,
       t0: opts.t0, vx: Math.cos(dir) * (60 + R() * 120) * U, vy: -(40 + R() * 80) * U,
-      vr: (R() - 0.5) * 1.6, tilt: 1.6 + R() * 1.6, thick: (5 + R() * 4) * U, done: false, started: false, big: opts.big
+      vr: (R() - 0.5) * 1.6, tilt: 1.6 + R() * 1.6, thick: (5 + R() * 4) * U, done: false, started: false, big: opts.big, poly
     };
   }
-  function eraseSlabs(polys) {
-    for (const p of polys) {
-      erase(c1x, grid.g1, p.pts);
-      erase(c2x, grid.g2, p.pts);
-    }
-  }
-
   // ================= 余韻 =================
   function startFinale() {
     flushScene();
     state = 'finale'; tState = 0;
     stats.finaleAt = +(tAll - digStart).toFixed(2);
-    const part = makePartition(Wd.cx, Wd.cy, Wd.R * 1.11, [0.74, 1], 16, 2);
-    const polys = part.polys.slice(1); // 中央はすでに無い
+    const OT = Wd.OT, mg = Wd.R * 0.1;
+    const part = makePartition(Wd.cx, Wd.cy, a => F72GEN.outlineAt(OT, a) + mg, [0.72, 1], 16, 2);
+    // 内側の取り残しは静かに消す（砂ぼこりだけ）
+    const inner = part.polys[0];
+    erase(c1x, grid.g1, inner.pts); erase(c2x, grid.g2, inner.pts);
+    const polys = part.polys.slice(1);
     // 上から時計回りに順番に崩れる
     const startA = -Math.PI / 2;
     polys.forEach(p => { p.ord = ((p.ang - startA) % TAU + TAU) % TAU; });
     polys.sort((a, b) => a.ord - b.ord);
-    // 中央の残りも一緒に（内側の取り残し）
-    const inner = part.polys[0];
-    const list = [];
-    const s0 = makeSlab(inner, { t0: 0.0, big: false }); if (s0) list.push(s0);
-    polys.forEach((p, i) => { const s = makeSlab(p, { t0: 0.05 + i * 0.055, big: false }); if (s) list.push(s); });
-    eraseSlabs([inner].concat(polys));
-    slabs = slabs.concat(list);
-    finale = { tL: -1, motes: [], glintT: 0, nextGlint: 0.5, sweepT: -1, sweepNext: 9 };
+    finale = { tL: -1, motes: [], glintT: 0, nextGlint: 0.5, sweepT: -1, sweepNext: 9, queue: polys.map((p, i) => ({ poly: p, t0: 0.05 + i * 0.055 })) };
     for (let i = 0; i < 46; i++) finale.motes.push(newMote(true));
     AU.thud(0, false);
   }
@@ -853,7 +869,7 @@
 
     if (state === 'intro') {
       introA = 1 - ease(tState / 1.4);
-      if (tState > 1.4) { state = 'dig'; tState = 0; introA = 0; }
+      if (tState > 1.4) { state = 'dig'; tState = 0; introA = 0; forceDraw = true; }
     }
     if (state === 'intro' || state === 'dig') {
       const tDig = tAll - digStart;
@@ -883,7 +899,6 @@
       }
       if (tState >= cracks.dur && sprites.made >= sprites.polys.length && !sprites.fell) {
         sprites.fell = true;
-        eraseSlabs(sprites.polys);
         sprites.list.sort((a, b) => a.ord - b.ord);
         sprites.list.forEach((s, i) => { s.t0 = tState + 0.05 + i * 0.07 + (s.big ? 0 : 0.12); });
         slabs = slabs.concat(sprites.list);
@@ -903,10 +918,14 @@
 
     // 落ちる岩板
     for (const s of slabs) {
-      if (!s.started && tState >= s.t0 && (state === 'turn' || state === 'finale')) { s.started = true; s.ts = 0; dustSlab(s); }
+      if (!s.started && tState >= s.t0) {
+        s.started = true; s.ts = 0;
+        if (s.poly) { erase(c1x, grid.g1, s.poly.pts); erase(c2x, grid.g2, s.poly.pts); }
+        dustSlab(s);
+      }
       if (s.started) { s.ts += dt; if (s.ts > 1.3) s.done = true; }
     }
-    if (slabs.some(s => s.done)) slabs = slabs.filter(s => !s.done);
+    if (slabs.some(s => s.done)) slabs = slabs.filter(s => { if (s.done) { s.sp.width = s.sp.height = 1; s.ed.width = s.ed.height = 1; } return !s.done; });
   }
   function dustSlab(s) {
     const n = s.big ? 10 : 4;
@@ -918,9 +937,17 @@
 
   function updateFinale(dt) {
     const f = finale;
+    // 崩れる順に、その時の岩の絵を切り出して落とす
+    while (f.queue.length && f.queue[0].t0 <= tState && state === 'finale') {
+      const q = f.queue.shift();
+      flushScene();
+      const s = makeSlab(q.poly, { t0: tState, big: false });
+      if (s) slabs.push(s);
+      else { erase(c1x, grid.g1, q.poly.pts); erase(c2x, grid.g2, q.poly.pts); }
+    }
     if (f.tL < 0 && state === 'finale' && tState > 1.45) { f.tL = 0; AU.chime(0.1, [NOTES[0], NOTES[2], NOTES[3], NOTES[5]], 0.06); }
     if (f.tL >= 0) f.tL += dt;
-    if (state === 'finale' && f.tL > 5.5) { state = 'after'; tState = 0; }
+    if (state === 'finale' && f.tL > 5.5) { state = 'after'; tState = 0; bakeLight(); }
     for (let i = 0; i < f.motes.length; i++) {
       const m = f.motes[i];
       m.life += dt; m.x += m.vx * dt + Math.sin(tAll * 0.7 + m.ph) * 4 * Wd.U * dt; m.y += m.vy * dt + Math.cos(tAll * 0.5 + m.ph) * 3 * Wd.U * dt;
@@ -970,7 +997,12 @@
     ctx.setTransform(k, 0, 0, k, ox, oy);
 
     // 光の加減（周辺を落とす）
-    ctx.drawImage(vignCv, 0, 0, Wd.w, Wd.h);
+    const fa = finale && finale.tL >= 0 ? ease(finale.tL / 1.6) : 0;
+    if (fa >= 0.999) ctx.drawImage(vignFin, 0, 0, Wd.w, Wd.h);
+    else {
+      ctx.drawImage(vignCv, 0, 0, Wd.w, Wd.h);
+      if (fa > 0) { ctx.globalAlpha = fa; ctx.drawImage(vignFin, 0, 0, Wd.w, Wd.h); ctx.globalAlpha = 1; }
+    }
     if (finale && finale.tL >= 0) drawFinaleOverlay(finale);
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -983,11 +1015,7 @@
 
   function drawSlab(s, k, ox, oy) {
     const U = Wd.U;
-    if (!s.started) {
-      ctx.setTransform(k, 0, 0, k, ox, oy);
-      ctx.drawImage(s.sp, s.x, s.y);
-      return;
-    }
+    if (!s.started) return; // まだ壁の一部（シーンに描かれている）
     const t = s.ts, g = 2400 * U;
     const dy = s.vy * t + 0.5 * g * t * t, dx = s.vx * t;
     const tilt = Math.min(1.35, t * s.tilt);
@@ -1038,16 +1066,17 @@
 
   function drawFinaleLight(f) {
     const tL = f.tL;
-    // 光の向きがゆっくり右上へ動き、肋の影が移ろう
-    let w = ease((tL - 0.3) / 3.4) * 0.8;
-    if (state === 'after') w = 0.8 - 0.32 * (0.5 - 0.5 * Math.cos(tState * 0.55));
-    const specI = ease((tL - 0.4) / 1.6) * (0.85 - 0.3 * ease((tL - 2.6) / 2));
-    if (w > 0.002) { ctx.globalAlpha = w; ctx.drawImage(fx.litB, fx.x, fx.y); }
-    ctx.globalCompositeOperation = 'lighter';
-    if (specI > 0.002) {
-      ctx.globalAlpha = specI * (1 - w); ctx.drawImage(fx.specA, fx.x, fx.y);
-      ctx.globalAlpha = specI * w; ctx.drawImage(fx.specB, fx.x, fx.y);
-    }
+    // 光の向きがゆっくり右上へ動き、肋の影が移ろう（最後は焼き込んだ値に落ち着く）
+    let w = ease((tL - 0.3) / 3.4) * 0.8, specI = ease((tL - 0.4) / 1.6) * 0.62;
+    if (tL > 3.7) { const k = ease((tL - 3.7) / 1.8); w = w + (BAKE_W - w) * k; specI = specI + (BAKE_SPEC - specI) * k; }
+    if (!baked) {
+      if (w > 0.002) { ctx.globalAlpha = w; ctx.drawImage(fx.litB, fx.x, fx.y); }
+      ctx.globalCompositeOperation = 'lighter';
+      if (specI > 0.002) {
+        ctx.globalAlpha = specI * (1 - w); ctx.drawImage(fx.specA, fx.x, fx.y);
+        ctx.globalAlpha = specI * w; ctx.drawImage(fx.specB, fx.x, fx.y);
+      }
+    } else { w = BAKE_W; ctx.globalCompositeOperation = 'lighter'; }
     // 光の帯が化石の上をすべる
     let sw = -1;
     if (tL > 0.5 && tL < 3.6) sw = (tL - 0.5) / 3.1;
@@ -1070,7 +1099,7 @@
       g.addColorStop(1, 'rgba(0,0,0,0)');
       c.fillStyle = g; c.fillRect(0, 0, fx.w, fx.h);
       c.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = (state === 'after' ? 0.7 : 1.1) * Math.sin(Math.PI * clamp(sw, 0, 1));
+      ctx.globalAlpha = (baked ? 0.6 : 0.95) * Math.sin(Math.PI * clamp(sw, 0, 1));
       ctx.drawImage(fx.tmp, fx.x, fx.y);
       ctx.globalAlpha = 1;
     }
@@ -1080,16 +1109,12 @@
 
   function drawFinaleOverlay(f) {
     const tL = f.tL, a = ease(tL / 1.6);
-    // まわりを少し暗くし、化石に温かい光を集める
-    const g = ctx.createRadialGradient(Wd.cx, Wd.cy, Wd.R * 0.9, Wd.cx, Wd.cy, Math.hypot(Wd.w, Wd.h) * 0.6);
-    g.addColorStop(0, 'rgba(10,5,0,0)'); g.addColorStop(0.35, `rgba(10,5,0,${0.22 * a})`); g.addColorStop(1, `rgba(8,4,0,${0.5 * a})`);
-    ctx.fillStyle = g; ctx.fillRect(0, 0, Wd.w, Wd.h);
     ctx.globalCompositeOperation = 'lighter';
     const breathe = state === 'after' ? 0.85 + 0.15 * Math.sin(tState * 0.8) : 1;
     ctx.globalAlpha = a * breathe;
     ctx.drawImage(beamCv, 0, 0, Wd.w, Wd.h);
     const gl = ctx.createRadialGradient(Wd.cx - Wd.R * 0.2, Wd.cy - Wd.R * 0.25, 0, Wd.cx, Wd.cy, Wd.R * 1.15);
-    gl.addColorStop(0, 'rgba(255,214,160,0.13)'); gl.addColorStop(0.6, 'rgba(255,200,140,0.06)'); gl.addColorStop(1, 'rgba(255,200,140,0)');
+    gl.addColorStop(0, 'rgba(255,210,150,0.10)'); gl.addColorStop(0.6, 'rgba(255,196,130,0.05)'); gl.addColorStop(1, 'rgba(255,200,140,0)');
     ctx.fillStyle = gl; ctx.fillRect(Wd.cx - Wd.R * 1.2, Wd.cy - Wd.R * 1.2, Wd.R * 2.4, Wd.R * 2.4);
     // 塵
     for (const m of f.motes) {
@@ -1145,14 +1170,25 @@
   }
 
   // ================= ループ =================
-  let last = performance.now();
+  let last = performance.now(), frameNo = 0, forceDraw = true;
+  // 何も動いていない時は描き直さない（iPad の発熱・電池を抑える）
+  function wantsDraw() {
+    if (forceDraw) { forceDraw = false; return true; }
+    if (state === 'loading' || state === 'intro' || state === 'turn' || state === 'finale' || state === 'fadeout') return true;
+    if (parts.length || slabs.length || hint || shake || dirty) return true;
+    if (state === 'after') return (frameNo & 1) === 0; // 余韻は 30fps で十分
+    return false;
+  }
   function frame(now) {
     const raw = (now - last) / 1000;
-    last = now;
+    last = now; frameNo++;
     if (stats.frames.length < 4000) stats.frames.push(raw * 1000);
     const dt = Math.min(0.05, raw) * timeScale;
     requestAnimationFrame(frame);
-    try { update(dt); draw(); }
+    try {
+      update(dt);
+      if (wantsDraw()) { const t0 = performance.now(); draw(); if (stats.drawMs.length < 4000) stats.drawMs.push(performance.now() - t0); }
+    }
     catch (e) { if (!frame.err) { frame.err = true; console.error(e); } }
   }
 
@@ -1164,7 +1200,7 @@
     get world() { return Wd && { w: Wd.w, h: Wd.h, S: Wd.S, cx: Wd.cx, cy: Wd.cy, R: Wd.R }; },
     get view() { return view; },
     stats,
-    resetFrames() { stats.frames.length = 0; },
+    resetFrames() { stats.frames.length = 0; stats.drawMs.length = 0; },
     // CSS 座標で叩く
     worldToCss(x, y) { return [(x * view.k + view.ox) / view.S, (y * view.k + view.oy) / view.S]; }
   };

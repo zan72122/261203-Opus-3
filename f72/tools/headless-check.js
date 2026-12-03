@@ -47,7 +47,7 @@ function stat(arr) {
   const tReady = Date.now() - t0;
   const report = { seed, throttle, tapsPerSec: tps, readyMs: tReady, phases: {}, shots: [] };
   const shot = async (name) => { const f = path.join(outDir, name + '.png'); await page.screenshot({ path: f }); report.shots.push(name); };
-  const frames = async (name) => { const fr = await page.evaluate(() => { const f = window.__f72.stats.frames.slice(); window.__f72.resetFrames(); return f; }); report.phases[name] = stat(fr); };
+  const frames = async (name) => { const fr = await page.evaluate(() => { const s = window.__f72.stats; const f = [s.frames.slice(), s.drawMs.slice()]; window.__f72.resetFrames(); return f; }); report.phases[name] = { frameInterval: stat(fr[0]), drawCost: stat(fr[1]) }; };
   const st = () => page.evaluate(() => window.__f72.state);
 
   await page.waitForTimeout(1600);
