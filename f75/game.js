@@ -224,7 +224,7 @@
     S.seaE = 0; S.lastSeaT = -10; S.seaHold = null; S.wet = 0; S.umbT = -100; S.umbCrowd = false;
     S.rainbow = null; S.saluteT = -100; S.saluteDur = 0;
     S.pushN = 0; S.lastPushT = -10; S.pushFx = 0; S.brake = false; S.brakeUsed = false; S.bathT = 0; S.bath = false; S.squeakT = 0;
-    S.zoom = false; S.fetched = false; S.chainSnap = false;
+    S.zoom = false; S.fetched = false; S.chainSnap = false; S.towT = -10; S.far = false;
     S.grade = 0; S.slapV = 0; S.tags = {}; S.doneT = -1; S.board = null;
     S.hornN = 0; S.hornLastT = -10; S.perchFly = -1;
     S.cheerOffT = -1; S.gullLand = null; S.wrongN = 0; S.autoNext = 0; S.waitT = -1; S.releaseAt = -1; S.fixFlash = 0;
@@ -1056,6 +1056,7 @@
       if (S.zoom && !S.fetched) {
         // 勢いがよすぎて引き鎖が外れた → ゆっくり遠くまで流れていく
         fx -= ship.vx * (ship.x > 2380 ? 0.5 : 0.075);
+        if (S.t - S.towT < 1.3 && ship.vx > -62) fx -= 48; // タグボートが押してくれている
         if (ship.x > 2520 && ship.vx > 0) fx -= ship.vx * 1.2;
       } else {
         // 引き鎖とタグの減速
@@ -1118,7 +1119,8 @@
     const v = Math.hypot(ship.vx, ship.vy); S.slapV = v;
     const r = v / SLAP_V0;
     // 結果の段階：1=いまいち 2=ふつう 3=大成功 4=やりすぎ
-    let grade = r < 0.72 ? 1 : r < 1.2 ? 2 : r < 1.85 ? 3 : 4;
+    let grade = r < 0.72 ? 1 : r < 1.2 ? 2 : 3;
+    if (S.pushN >= 15 && r > 1.4) grade = 4; // 連打しすぎ
     if (grade === 3 && (rope.bottle || Math.abs(ship.tilt) > 0.02 || S.ropeFirst)) grade = 2;
     S.grade = grade;
     let pw = [0, 0.38, 1.0, 1.2, 1.4][grade];
@@ -1417,7 +1419,7 @@
   }
   function kusuTap() {
     if (S.kusuT >= 0) { kusuLeak(6); Snd.pop(); S.kusuWob = 0.6; return; }
-    S.kusuTaps++; S.kusuWob = 1;
+    S.kusuTaps++; S.kusuWob = 1; S.kusuZoomT = S.t;
     if (S.kusuTaps === 1) { kusuLeak(8); Snd.boing(); }
     else if (S.kusuTaps === 2) { kusuLeak(20); Snd.boing(); S.kusuPeekT = S.t; }
     else openKusudama(true);
@@ -1574,12 +1576,12 @@
   }
   function fetchTap() {
     // 遠くへ行きすぎた船をタグボートで連れもどす
-    ship.vx -= 24; Snd.toot();
-    for (const tg of tugs) { tg.push = 1; }
-    if (ship.x < shipRestX() + 260 && !S.fetched) {
-      S.fetched = true; Snd.fix(); S.fixFlash = 1; sparkleAt(L2W(0, -120));
-      S.cheerTarget = 0.9; setTimeout0(() => Snd.applause(5), 0.3);
-    }
+    ship.vx = Math.max(ship.vx - 10, -62); S.towT = S.t; Snd.toot();
+    for (const tg of tugs) { tg.push = 1; tg.spray = S.t; }
+  }
+  function fetchDone() {
+    S.fetched = true; Snd.fix(); S.fixFlash = 1; sparkleAt(L2W(0, -120));
+    S.cheerTarget = 0.9; setTimeout0(() => Snd.applause(5), 0.3); setTimeout0(() => Snd.horn(), 1.0);
   }
   function sparkleAt(p) {
     for (let k = 0; k < 30; k++) glints.push({ x: p[0] + R(-20, 20), y: p[1] + R(-20, 20), vx: R(-90, 90), vy: R(-160, -30), life: 0, max: R(0.6, 1.2), c: k % 2 ? '#fff6a0' : '#ffffff' });
@@ -1776,7 +1778,8 @@
       S.brakeUsed = true;
       if (S.t - S.squeakT > 0.3) { S.squeakT = S.t; Snd.squeak(); }
       const sp = Math.hypot(ship.vx, ship.vy);
-      if (ship.onWays && sp < 6 && ship.sub[NST - 1] > 2) { S.bathT += dt; if (S.bathT > 0.6 && !S.bath) startBath(); }
+      let wetStern = 0; for (let i = NST - 1; i >= 0 && STX[i] > 150; i--) wetStern = Math.max(wetStern, ship.sub[i]);
+      if (ship.onWays && sp < 8 && wetStern > 2) { S.bathT += dt; if (S.bathT > 0.5 && !S.bath) startBath(); }
       if (Math.random() < 0.5 && ship.onWays) { const [wx, wy] = L2W(R(-280, 240), CRADLE); smokes.push({ x: wx, y: wy, vx: R(-10, 10), vy: R(-26, -10), r: R(4, 7), gr: R(10, 16), life: 0, max: R(1, 1.8) }); }
     }
 
@@ -1800,6 +1803,10 @@
       if (S.doneT >= 0) S.replay = Math.min(1, Math.max(0, (S.t - S.doneT - 3.5) * 0.8));
       else S.replay = Math.min(1, Math.max(0, (S.t - S.calmT - 20) * 0.8)); // 直さなくても、もう一回はできる
     }
+    if (S.zoom && !S.fetched && !ship.onWays) {
+      if (ship.x > shipRestX() + 330) S.far = true;
+      if (S.far && ship.x < shipRestX() + 300) { fetchDone(); ship.vx *= 0.5; }
+    }
     // タグボートが寄ってくる
     if (S.phase === 'free' || S.phase === 'calm') {
       if (S.zoom && !S.fetched) { tugs[0].tx = ship.x + 470; tugs[1].tx = ship.x + 420; }
@@ -1819,7 +1826,7 @@
     if (!ship.onWays && S.slideSnd !== 'off') { Snd.stopSlide(); S.slideSnd = 'off'; }
     updateCam(dt);
   }
-  function pendingFix() { return Math.abs(S.trimD) > 0.5 || (S.zoom && !S.fetched); }
+  function pendingFix() { return Math.abs(S.trimD) > 0.5 || (S.zoom && !S.fetched && S.far); }
 
   // ---------------- 追加の演出（傘・虹・放水・花火・あひる・かもめ） ----------------
   function stepExtras(dt) {
@@ -2015,6 +2022,7 @@
     if (PROF) pmark('blitSP.stand');
     drawStandPeople();
     drawStandUmbrellas();
+    drawBigAxe();
     drawChargeRing();
     if (PROF) pmark('drawStandPeople');
     drawForeground(vx0, vx1, vy1);
@@ -2774,6 +2782,51 @@
     }
   }
 
+  // ---------------- 式台の銀の斧（大きく見せる） ----------------
+  const AXE_P = [POST[0] + 13, POST[1] - 21], AXE_L = 24, AXE_REST = -2.0, AXE_HIT = -4.07;
+  function drawBigAxe() {
+    let a = AXE_REST, alpha = 1, glow = 0;
+    if (S.charge >= 0 && S.tCut < 0) {
+      const k = smooth(clamp(S.charge / 1.0, 0, 1));
+      a = AXE_REST + 0.75 * k + (S.charge > 2.6 ? Math.sin(S.t * 38) * 0.07 : 0);
+      glow = S.chargeLv >= 2 ? 1 : k * 0.4;
+    } else if (S.axeStuck > 0) {
+      a = AXE_HIT + 0.05 + Math.sin(S.t * 30) * 0.08 * S.axeWob;
+    } else if (S.tCut >= 0) {
+      const tc = S.t - S.tCut;
+      const back = smooth(clamp((tc - 0.9) / 0.6, 0, 1));
+      a = lerp(lerp(AXE_REST + 0.6 * (S.cutPower > 1.2 ? 1 : 0.4), AXE_HIT, smooth(S.axe)), AXE_REST - TAU, back);
+      alpha = 1 - clamp((tc - 2.4) / 0.8, 0, 1);
+    }
+    if (alpha <= 0) return;
+    ctx.save(); ctx.globalAlpha = alpha;
+    ctx.translate(AXE_P[0], AXE_P[1]); ctx.rotate(a);
+    const L = AXE_L;
+    if (glow > 0) {
+      ctx.fillStyle = `rgba(255,225,120,${(0.35 * glow + 0.15 * Math.sin(S.t * 12) * glow).toFixed(3)})`;
+      ctx.beginPath(); ctx.arc(L - 1, -6, 15, 0, TAU); ctx.fill();
+    }
+    ctx.fillStyle = '#8a5a2e'; ctx.fillRect(-2, -1.4, L + 2, 2.8);
+    ctx.fillStyle = '#e8323f'; ctx.fillRect(2, -1.6, 3, 3.2); ctx.fillStyle = '#ffffff'; ctx.fillRect(5, -1.6, 2.4, 3.2); ctx.fillStyle = '#e8323f'; ctx.fillRect(7.4, -1.6, 3, 3.2);
+    const gr = ctx.createLinearGradient(L - 6, -2, L + 4, -12);
+    gr.addColorStop(0, '#9aa6ae'); gr.addColorStop(0.5, '#eef3f6'); gr.addColorStop(1, '#c4ced5');
+    ctx.fillStyle = gr;
+    ctx.beginPath(); ctx.moveTo(L - 4, 2); ctx.lineTo(L + 2.5, 2); ctx.lineTo(L + 3.5, -3); ctx.quadraticCurveTo(L + 8, -9, L + 6, -13); ctx.quadraticCurveTo(L - 1, -10.5, L - 8, -13); ctx.quadraticCurveTo(L - 9, -8, L - 4.5, -3); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 0.9;
+    ctx.beginPath(); ctx.moveTo(L + 6, -13); ctx.quadraticCurveTo(L - 1, -10.5, L - 8, -13); ctx.stroke();
+    ctx.strokeStyle = '#d9a520'; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(L - 4.2, -2.6); ctx.lineTo(L + 3.2, -2.6); ctx.stroke();
+    ctx.restore();
+    if (S.axeStuck > 0) {
+      // 刃が台に食いこんでいる
+      ctx.fillStyle = '#5b3a1e'; ctx.fillRect(POST[0] - 7, POST[1] + 3, 14, 6);
+      ctx.fillStyle = '#c8102e'; ctx.fillRect(POST[0] - 7, POST[1] + 5, 14, 2);
+      // 汗のしずく（こまった感じ・こわくない）
+      const sw = 0.5 + 0.5 * Math.sin(S.t * 5);
+      ctx.fillStyle = `rgba(120,200,255,${(0.6 + 0.4 * sw).toFixed(2)})`;
+      for (const [dx, dy] of [[-16, -30], [-22, -24]]) { const x = POST[0] + dx, y = POST[1] + dy + sw * 2; ctx.beginPath(); ctx.moveTo(x, y - 4); ctx.quadraticCurveTo(x + 3, y + 1, x, y + 2); ctx.quadraticCurveTo(x - 3, y + 1, x, y - 4); ctx.fill(); }
+    }
+  }
+
   // ---------------- 傘（しぶきがかかる！） ----------------
   const UMB = (() => {
     const r = rng(77), a = [];
@@ -3166,7 +3219,7 @@
       const lv = d < 0.3 ? 0 : d < 1.0 ? 1 : d <= 2.6 ? 2 : 3;
       if (lv !== S.chargeLv) { S.chargeLv = lv; Snd.tick(lv); }
     } else if (tg.type === 'kusu' && S.kusuT < 0) {
-      if (d > 0.35) S.kusuPeek = Math.min(1, (d - 0.35) / 0.6);
+      if (d > 0.35) { S.kusuPeek = Math.min(1, (d - 0.35) / 0.6); S.kusuZoomT = S.t; }
       if (d > 2.6) { tg.done = true; S.kusuPeek = 0; openKusudama(true); }
     } else if (tg.type === 'ship' && !ship.held && ship.onWays) {
       if (d > 0.28) S.brake = true;
@@ -3388,6 +3441,8 @@
       ptr.tg = null; ptr.id = -1; upAct(tg, S.t - ptr.t0);
       return tg.type;
     },
+    holdStart(wx, wy) { const tg = pickTarget(wx, wy); ptr.tg = tg; ptr.t0 = S.t; ptr.wx = wx; ptr.wy = wy; ptr.id = 1; S.idle = 0; downAct(tg, wx, wy); return tg.type; },
+    holdEnd() { const tg = ptr.tg; if (!tg) return; ptr.tg = null; ptr.id = -1; upAct(tg, S.t - ptr.t0); },
     propPt(i) { const [tx, ty] = propTop(i), p = S.props[i]; return [lerp(tx, p.fx, 0.5), lerp(ty, p.fy, 0.5)]; },
     ropePt() { const A = ropeAnchorW(); return [lerp(A[0], POST[0], 0.6), lerp(A[1], POST[1], 0.6)]; },
     kusuPt: () => kusuW(), L2W, rope, tugs: () => tugs, surfY: x => surfY(x), toWorld, loadBook,
