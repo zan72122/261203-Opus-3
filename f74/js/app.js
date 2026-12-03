@@ -1034,9 +1034,7 @@
     }
     // 鉄の玉のはりねずみ
     for (let k = 0; k < sim.balls.length; k++) {
-      let n = 0;
-      for (let i = 0; i < sim.ns; i++) if (sim.er[i] && sim.dom[i] === -1 - k && sim.hs[i] > 0.03) n++;
-      if (n >= 6) {
+      if (sim.balls[k].spk > 0.45) {
         const B = sim.balls[k];
         const s = scr(B.x, B.y, 0.08);
         if (!autoOn) outcome('hedgehog', s.x, s.y, 8);

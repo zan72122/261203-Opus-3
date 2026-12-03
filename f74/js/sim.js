@@ -10,8 +10,8 @@
 
   const MAXS = 560;
   const NB = 72; // 壁のまわりの区画数
-  const RB = 0.055; // 鉄の玉の半径（磁場の広がり）
-  const RD = 0.07; // 玉を包む液のこぶの半径
+  const RB = 0.05; // 鉄の玉の半径（磁場の広がり）
+  const RD = 0.075; // 玉を包む液のこぶの半径
   const B_WALL = 1.75; // これより強い磁場が壁にかかると液が壁を這い上がる
 
   function sat(x) {
@@ -284,7 +284,7 @@
 
   // ---- 外からの操作 ----
   Sim.prototype.addBall = function (x, y) {
-    const B = { x: x, y: y, vx: 0, vy: 0, bm: 0, bext: 0, h: 0, sink: 0, id: Math.random() };
+    const B = { x: x, y: y, vx: 0, vy: 0, bm: 0, bext: 0, h: 0, sink: 0, spk: 0, spkV: 0, id: Math.random() };
     this.balls.push(B);
     this.drop(x, y, -0.006, 0.05);
     this.drop(x, y, 0.003, 0.11);
@@ -569,14 +569,17 @@
       const b = this.fieldMags(B.x, B.y);
       B.bext = b;
       // 玉は磁場を集める（磁石が少し遠くても、玉のまわりだけ突起が立つ）
-      const bmT = Math.min(2.6, 1.7 * b);
+      const bmT = Math.min(3.0, 2.3 * b);
       B.bm += (bmT - B.bm) * (1 - Math.exp(-dt * 6));
       // 磁場の強いほうへすべる（液が重いのでゆっくり）
-      if (b > 0.25) {
+      // （液の中で底にのっているので、磁場がかなり強くならないと動き出さない）
+      if (b > 0.9) {
         const gx = (this.fieldMags(B.x + h, B.y) - this.fieldMags(B.x - h, B.y)) / (2 * h);
         const gy = (this.fieldMags(B.x, B.y + h) - this.fieldMags(B.x, B.y - h)) / (2 * h);
-        B.vx += gx * 0.05 * dt;
-        B.vy += gy * 0.05 * dt;
+        const gl = Math.hypot(gx, gy);
+        const push = Math.max(0, gl - 4) / (gl + 1e-6);
+        B.vx += gx * push * 0.03 * dt;
+        B.vy += gy * push * 0.03 * dt;
       }
       // ほかの玉とはぶつかる
       for (let n = 0; n < balls.length; n++) {
@@ -610,6 +613,10 @@
       }
       // 入れた直後は少し沈んでから浮かぶ
       B.sink = Math.min(1, B.sink + dt * 1.6);
+      // 玉のとげ（はりねずみ）：玉が磁化すると、まわりの磁場がうすくても玉にだけとげが立つ
+      const I = sat((B.bm + b - 1.1) / 1.6) * this.avail;
+      B.spkV = (B.spkV || 0) + ((I - (B.spk || 0)) * 160 - (B.spkV || 0) * 12) * dt;
+      B.spk = Math.max(0, (B.spk || 0) + B.spkV * dt);
     }
   };
 
@@ -672,16 +679,6 @@
         this.trySeed(cx, cy);
       }
     }
-    for (let k = 0; k < nb; k++) {
-      const B = balls[k];
-      if ((B.bm + B.bext) * avB < BSH) continue;
-      for (let n = 0; n < 10; n++) {
-        const ang = this.rand() * Math.PI * 2;
-        const rr = RD * (0.2 + this.rand() * 1.3);
-        this.trySeed(B.x + Math.cos(ang) * rr, B.y + Math.sin(ang) * rr, 0.55);
-      }
-    }
-
     // (b) 磁場・どの源につられるか・間隔
     for (let i = 0; i < this.ns; i++) {
       const x = px[i],
@@ -722,8 +719,7 @@
       b *= avB;
       bb[i] = b;
       dom[i] = bi;
-      // 玉の上の突起は小さく、びっしり（はりねずみ）
-      sp[i] = bi < 0 ? this.SP0 * 0.55 : this.SP0 * (1 - 0.14 * sat((b - 1) / 2));
+      sp[i] = this.SP0 * (1 - 0.14 * sat((b - 1) / 2));
     }
 
     // (c) 押し合い（近すぎる突起は離れ、六角形に並ぶ）
@@ -789,16 +785,17 @@
         ex = -ex;
         ey = -ey;
       } else {
-        // 鉄の玉：玉の表面から外向きに生える（はりねずみ）
+        // 玉のそば：玉から外向きに傾き、玉の上からは押し出される
         const B = balls[-1 - di];
         ex = px[i] - B.x;
         ey = py[i] - B.y;
         rho = Math.sqrt(ex * ex + ey * ey) + 1e-6;
-        lean = 0.5 * sat(rho / RD);
-        // 玉の表面のあたりに集まる
-        const dr = rho - RD * 0.75;
-        pullx = (-ex / rho) * dr * 1.2;
-        pully = (-ey / rho) * dr * 1.2;
+        lean = 0.35;
+        const dr = rho - RD * 1.4;
+        if (dr < 0) {
+          pullx = (ex / rho) * -dr * 4;
+          pully = (ey / rho) * -dr * 4;
+        }
       }
       // ちぎれた塊に属する突起は、塊と一緒に動き、しばらく立ったまま揺れる
       const ti = tr[i];
@@ -864,7 +861,6 @@
           this.av[i] += (this.rand() - 0.5) * reach * 40 * dt;
         }
         if (ti > 0) aT *= 0.6 + 0.4 * Math.sin(this.t * 9 + this.ph[i]) * 0.5;
-        if (di < 0) aT *= 0.75;
         nEr++;
         if (di >= 0) src[di].nEr++;
       } else {
@@ -1013,6 +1009,13 @@
   Sim.prototype.trySeed = function (cx, cy, small) {
     const rr2 = cx * cx + cy * cy;
     if (rr2 > 0.9 * 0.9) return;
+    // 鉄の玉の上には、ふつうの突起は生えない（玉自身のとげで描く）
+    for (let k = 0; k < this.balls.length; k++) {
+      const B = this.balls[k];
+      const ex = cx - B.x,
+        ey = cy - B.y;
+      if (ex * ex + ey * ey < RD * RD * 1.9) return;
+    }
     const b = this.fieldAt(cx, cy);
     if (b < this.BSH) return;
     const spl = small ? this.SP0 * small : this.SP0 * (1 - 0.14 * sat((b - 1) / 2));
@@ -1170,50 +1173,93 @@
       const hs = this.hs[s];
       // ごく低い突起は刻まない（細かいざらつきの映り込みを防ぐ）
       if (hs < 0.003) continue;
-      const cx = this.px[s],
-        cy = this.py[s];
-      const rs = this.sp[s] * 0.64;
-      const irs2 = 1 / (rs * rs);
-      const tx = this.tx[s],
-        ty = this.ty[s];
-      const tl = Math.sqrt(tx * tx + ty * ty);
-      const bx = cx + tx * 0.4,
-        by = cy + ty * 0.4;
-      const br = rs + tl * 0.6 + this.CELL;
-      const i0 = Math.max(1, Math.floor((bx - br + EXT) * INV)),
-        i1 = Math.min(N - 2, Math.ceil((bx + br + EXT) * INV));
-      const j0 = Math.max(1, Math.floor((by - br + EXT) * INV)),
-        j1 = Math.min(N - 2, Math.ceil((by + br + EXT) * INV));
-      for (let j = j0; j <= j1; j++) {
-        const dy = xs[j] - cy;
-        const row = j * N;
-        for (let i = i0; i <= i1; i++) {
-          const dx = xs[i] - cx;
-          // 傾いた円錐：高さ z の断面は c + T*z を中心とする円
-          let ex = dx - tx * 0.35,
-            ey = dy - ty * 0.35;
-          let u2 = (ex * ex + ey * ey) * irs2;
-          if (u2 >= 1 && tl < 0.002) continue;
-          let z = u2 < 1 ? prof[(u2 * PN) | 0] : 0;
-          ex = dx - tx * z;
-          ey = dy - ty * z;
-          u2 = (ex * ex + ey * ey) * irs2;
-          z = u2 < 1 ? prof[(u2 * PN) | 0] : 0;
-          ex = dx - tx * z;
-          ey = dy - ty * z;
-          u2 = (ex * ex + ey * ey) * irs2;
-          if (u2 >= 1) continue;
-          // 双線形でなめらかに
-          const f = u2 * PN;
-          const fi = f | 0;
-          const fr = f - fi;
-          z = prof[fi] + (prof[fi + 1] - prof[fi]) * fr;
-          const q = row + i;
-          S[q] += hs * z;
-          const gk = hs * dprof[fi] * irs2;
-          SGX[q] += gk * ex;
-          SGY[q] += gk * ey;
+      this.cone(this.px[s], this.py[s], this.sp[s] * 0.64, hs, this.tx[s], this.ty[s], 0);
+    }
+    // 鉄の玉のとげ（はりねずみ）：てっぺんに1本、まわりに外向きに傾いた2重の輪。玉のこぶの上に立つ
+    for (let k = 0; k < this.balls.length; k++) {
+      const B = this.balls[k];
+      const I = B.spk;
+      if (I < 0.02) continue;
+      const wob = Math.sin(this.t * 5 + k) * 0.003;
+      this.cone(B.x, B.y, 0.024, 0.05 * I, wob, 0, 0);
+      for (let n = 0; n < 7; n++) {
+        const a = (n / 7) * Math.PI * 2 + k * 0.7;
+        const ca = Math.cos(a),
+          sa = Math.sin(a);
+        const l = 0.045 * I;
+        this.cone(B.x + ca * 0.042, B.y + sa * 0.042, 0.021, l, ca * l * 0.7, sa * l * 0.7, 0);
+      }
+      for (let n = 0; n < 10; n++) {
+        const a = ((n + 0.5) / 10) * Math.PI * 2 + k * 0.7;
+        const ca = Math.cos(a),
+          sa = Math.sin(a);
+        const l = 0.034 * I;
+        this.cone(B.x + ca * 0.079, B.y + sa * 0.079, 0.019, l, ca * l * 1.1, sa * l * 1.1, 0);
+      }
+    }
+  };
+
+  // 傾いた円錐をひとつ刻む（cx,cy=根元, rs=半径, hs=高さ, tx,ty=先端の傾き, z0=根元の高さ）
+  Sim.prototype.cone = function (cx, cy, rs, hs, tx, ty, z0) {
+    const N = this.N,
+      S = this.S,
+      INV = this.INV,
+      EXT = this.EXT,
+      xs = this.xs;
+    const prof = this.prof,
+      dprof = this.dprof,
+      PN = this.PROF_N;
+    const SGX = this.SGX,
+      SGY = this.SGY;
+    const irs2 = 1 / (rs * rs);
+    const tl = Math.sqrt(tx * tx + ty * ty);
+    const bx = cx + tx * 0.4,
+      by = cy + ty * 0.4;
+    const br = rs + tl * 0.6 + this.CELL;
+    const i0 = Math.max(1, Math.floor((bx - br + EXT) * INV)),
+      i1 = Math.min(N - 2, Math.ceil((bx + br + EXT) * INV));
+    const j0 = Math.max(1, Math.floor((by - br + EXT) * INV)),
+      j1 = Math.min(N - 2, Math.ceil((by + br + EXT) * INV));
+    for (let j = j0; j <= j1; j++) {
+      const dy = xs[j] - cy;
+      const row = j * N;
+      for (let i = i0; i <= i1; i++) {
+        const dx = xs[i] - cx;
+        // 傾いた円錐：高さ z の断面は c + T*z を中心とする円
+        let ex = dx - tx * 0.35,
+          ey = dy - ty * 0.35;
+        let u2 = (ex * ex + ey * ey) * irs2;
+        if (u2 >= 1 && tl < 0.002) continue;
+        let z = u2 < 1 ? prof[(u2 * PN) | 0] : 0;
+        ex = dx - tx * z;
+        ey = dy - ty * z;
+        u2 = (ex * ex + ey * ey) * irs2;
+        z = u2 < 1 ? prof[(u2 * PN) | 0] : 0;
+        ex = dx - tx * z;
+        ey = dy - ty * z;
+        u2 = (ex * ex + ey * ey) * irs2;
+        if (u2 >= 1) continue;
+        // 双線形でなめらかに
+        const f = u2 * PN;
+        const fi = f | 0;
+        const fr = f - fi;
+        z = prof[fi] + (prof[fi + 1] - prof[fi]) * fr;
+        const q = row + i;
+        // 玉のとげは、玉のこぶの上に立つ（高い方をとる）
+        if (z0 > 0) {
+          const zz = z0 * (1 - Math.min(1, u2)) + hs * z;
+          if (zz > S[q]) {
+            const gk = hs * dprof[fi] * irs2;
+            SGX[q] = gk * ex;
+            SGY[q] = gk * ey;
+            S[q] = zz;
+          }
+          continue;
         }
+        S[q] += hs * z;
+        const gk = hs * dprof[fi] * irs2;
+        SGX[q] += gk * ex;
+        SGY[q] += gk * ey;
       }
     }
   };
@@ -1266,8 +1312,8 @@
       const B = this.balls[k];
       const s = B.sink;
       // 入れた直後はしずんでいて、ゆっくり頭を出す
-      const h = 0.05 * (0.35 + 0.65 * s);
-      add(B.x, B.y, RD * 1.35, h, 0);
+      const h = 0.065 * (0.35 + 0.65 * s);
+      add(B.x, B.y, RD * 1.3, h, 0);
     }
     for (let k = 0; k < this.pieces.length; k++) {
       const P = this.pieces[k];
