@@ -100,7 +100,6 @@ const HX = [], HY = [], YB = [], TTOP = [];
     TTOP[i] = yf(x) + MC.track.lip + 7;
   });
 })();
-const coinTrackY = (x, T) => yb(x) + T.r * A + 2;
 const EXIT_X = MC.bowl.cx + MC.bowl.R - 4;
 
 // ---------------------------------------------------------------- layout / scaling
@@ -839,7 +838,7 @@ const G = {
   sweep: -1, btnT: -1, tubeFirst: TYPES.map(() => false), pops: [], hintCycle: -1, ping: TYPES.map(() => -9),
   jam: null, heat: 0, over: false, rev: false, revAcc: 0, acorn: null, hicT: -9, swPress: -9, gateBonk: -9,
   tilt: 0, tiltV: 0, shake: 0, swTaps: [], dialTaps: [], knocks: [], lastPileTap: -9, puffAcc: 0, lastRoll: 0,
-  result: null, found: null, newFound: [], boardDirty: true, partyT: 0, trackBump: -9,
+  result: null, found: null, newFound: [], boardDirty: true, partyT: 0, trackBump: -9, overT: -9,
 };
 G.found = loadFound();
 
@@ -1950,7 +1949,7 @@ function update(dt) {
   else G.heat -= (G.sw && !G.over ? 0.04 : 0.12) * dt;
   G.heat = clamp(G.heat, 0, 1.05);
   if (!G.over && G.heat >= 1) {
-    G.over = true; found('smoke'); AU.pshu();
+    G.over = true; G.overT = t; found('smoke'); AU.pshu();
     for (let k = 0; k < 3; k++) spawnPuff(true);
     if (G.spd === 3) G.spd = 1;            // the dial springs back
   }
@@ -2864,11 +2863,14 @@ function render() {
   // pointing hand: shows what would help now (the heap, the switch, the stuck bowl...)
   if (G.phase === 'play') {
     const idle = G.t - Math.max(G.lastUser, 0);
-    const show = (G.lastUser < 0 && G.t > 0.8) || idle > 6;
+    // something needs fixing: point at it after a moment even while the child keeps tapping elsewhere
+    const trouble = G.jam ? G.jam.t : G.over ? G.overT : G.acorn ? G.acorn.t : -1;
+    const urgent = trouble >= 0 && G.t - trouble > 2;
+    const show = (G.lastUser < 0 && G.t > 0.8) || idle > 6 || urgent;
     const a = show ? nextAction() : null;
     if (a) {
       const hp = a.p;
-      const start = G.lastUser < 0 ? 0.8 : G.lastUser + 6;
+      const start = urgent && idle <= 6 ? trouble + 2 : G.lastUser < 0 ? 0.8 : G.lastUser + 6;
       let ph;
       if (G.ghostOn) ph = clamp((G.t - G.lastGhost) / 1.5, 0, 1);
       else {
