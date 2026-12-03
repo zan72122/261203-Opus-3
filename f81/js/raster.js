@@ -30,10 +30,10 @@
   function makeMaterials() {
     const h = U.hexLin;
     return {
-      apo: h('#80603f'),
+      apo: h('#78573a'),
       apoLow: h('#5e3d27'),
       keel: h('#a28058'),
-      umbo: h('#3f2e22'),
+      umbo: h('#54402f'),
       blade: h('#5a3520'),
       adax: h('#a8744a'),
       adaxBase: h('#6a3f22'),
@@ -361,7 +361,7 @@
               NY *= nl;
               NZ *= nl;
               const apo = ss(0.4, 0.5, v);
-              const ue = (xu * xu) / 0.03 + (dv * dv) / 0.0035;
+              const ue = (xu * xu) / 0.018 + (dv * dv) / 0.0022;
               const umb = ue < 0.3 ? 1 : ue > 1.1 ? 0 : 1 - ss(0.3, 1.1, ue);
               const adv = dv < 0 ? -dv : dv;
               const kl = adv < 0.05 ? (1 - adv / 0.05) * (1 - au) : 0;
@@ -373,9 +373,9 @@
               r += (mKeel[0] - r) * kl * 0.6;
               gg += (mKeel[1] - gg) * kl * 0.6;
               bb += (mKeel[2] - bb) * kl * 0.6;
-              r += (mUmbo[0] - r) * umb;
-              gg += (mUmbo[1] - gg) * umb;
-              bb += (mUmbo[2] - bb) * umb;
+              r += (mUmbo[0] - r) * umb * 0.75;
+              gg += (mUmbo[1] - gg) * umb * 0.75;
+              bb += (mUmbo[2] - bb) * umb * 0.75;
               const tex = 0.7 + 0.5 * m + 0.15 * (f - 0.5);
               ar = (mBlade[0] * btex + (r * tex - mBlade[0] * btex) * apo) * t1;
               ag = (mBlade[1] * btex + (gg * tex - mBlade[1] * btex) * apo) * t1;
@@ -461,6 +461,7 @@
             ao *= 0.35 + 0.65 * ss(0.0, 0.5, op);
             gloss = 8;
             specK = 0.04;
+            if (wet > 0) ao *= 1 - 0.35 * wet;
           }
           // 芯に近いほど奥まって暗い
           const rxy = Math.sqrt(PX * PX + PZ * PZ);
@@ -480,13 +481,13 @@
           wl = wl < 0 ? 0 : wl > 1 ? 1 : wl;
           if (wl > 0) {
             const lum = 0.3 * ar + 0.55 * ag + 0.15 * ab;
-            const dk = 1 - 0.55 * wl;
-            const sat = 1 + 0.35 * wl;
+            const dk = 1 - 0.64 * wl;
+            const sat = 1 + 0.3 * wl;
             ar = (lum + (ar - lum) * sat) * dk;
             ag = (lum + (ag - lum) * sat) * dk;
             ab = (lum + (ab - lum) * sat) * dk;
             gloss = gloss + (110 - gloss) * wl;
-            specK = specK + (1.6 - specK) * wl;
+            specK = specK + ((surf === 2 ? 0.5 : 1.6) - specK) * wl;
           }
         }
         // 影
@@ -536,7 +537,7 @@
             const fr = 1 - (ndv > 0 ? ndv : 0);
             const fr2 = fr * fr;
             const fres = 0.04 + 0.96 * fr2 * fr2 * fr;
-            const env = (ry2 > 0 ? 0.55 + 0.6 * ry2 : 0.25) * fres * wl * (0.4 + 0.6 * ao) * 1.3;
+            const env = (ry2 > 0 ? 0.5 + 0.6 * ry2 : 0.2) * fres * wl * (0.3 + 0.7 * ao) * 0.75;
             cr += env * kcR;
             cg += env * kcG;
             cb += env * kcB;

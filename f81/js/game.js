@@ -20,7 +20,7 @@
 
   // 時間の目安（操作がなくても約45秒で開ききる）
   const AUTO_SUN = 5.5, SUNRISE = 2.6, AUTO_GUST = 3.6, HINT_DELAY = 2.6;
-  const MAX_FLY_SEEDS = 16;
+  const MAX_FLY_SEEDS = 12;
 
   function norm(v) {
     const l = Math.hypot(v[0], v[1], v[2]);
@@ -55,7 +55,7 @@
     box: null, bw: 0, bh: 0, img: F.canvas(4, 4), ictx: null, bufs: [],
     anch: null, meta: null, smInfo: null, maskC: F.canvas(224, 224), maskS: F.canvas(64, 64), lift: 0,
     sent: { open: new Float32Array(N).fill(-1), wet: -1, sun: -1, gold: -1, seeds: new Uint8Array(N), key: '' },
-    lastReq: 0, stable: 0, frames: 0, ms: 0, msGeo: 0, lastStats: null,
+    lastReq: 0, lastFast: 0, stable: 0, geoN: 0, rsT: 0, frames: 0, ms: 0, msGeo: 0, lastStats: null,
   };
   CV.ictx = CV.img.getContext('2d');
 
@@ -108,13 +108,13 @@
 
   function lightParams() {
     const s = S.sun, g = S.gold;
-    const sunCol = lerp3([2.25, 2.02, 1.7], [2.45, 1.85, 1.25], g);
-    const skyCol = lerp3([0.92, 0.97, 1.04], lerp3([0.44, 0.52, 0.68], [0.42, 0.44, 0.55], g), s);
-    const bounceCol = lerp3([0.2, 0.19, 0.17], [0.36, 0.28, 0.2], s);
+    const sunCol = lerp3([1.7, 1.52, 1.27], [1.85, 1.42, 0.98], g);
+    const skyCol = lerp3([0.95, 0.97, 1.0], lerp3([0.5, 0.56, 0.68], [0.48, 0.47, 0.55], g), s);
+    const bounceCol = lerp3([0.22, 0.2, 0.17], [0.38, 0.3, 0.21], s);
     return { sunCol, skyCol, bounceCol };
   }
 
-  function requestRender(rs) {
+  function requestRender(rs, geo) {
     const box = CV.box;
     const bw = Math.ceil((box.x1 - box.x0) * rs), bh = Math.ceil((box.y1 - box.y0) * rs);
     const L = lightParams();
@@ -124,7 +124,7 @@
       open: S.open.slice(), seeds: S.seeds.slice(), wet: S.wetC, sun: S.sun * 0.98, sunDir: SUN_DIR,
       sunCol: L.sunCol, skyCol: L.skyCol, bounceCol: L.bounceCol, yaw: YAW, exposure: 1,
     };
-    const meta = { x0: box.x0, y0: box.y0, rs, key: layoutKey };
+    const meta = { x0: box.x0, y0: box.y0, rs, key: layoutKey, geo: !!geo };
     CV.sent.open.set(S.open);
     CV.sent.seeds.set(S.seeds);
     CV.sent.wet = S.wetC;
@@ -167,7 +167,17 @@
     CV.lastStats = m.stats;
     if (m.stats) {
       CV.ms = CV.ms ? CV.ms * 0.85 + m.stats.total * 0.15 : m.stats.total;
-      if (m.meta.rs === CV.rs) CV.msGeo = CV.msGeo ? CV.msGeo * 0.8 + m.stats.total * 0.2 : m.stats.total;
+      if (m.meta.rs === CV.rs && m.meta.geo) {
+        CV.geoN++;
+        CV.msGeo = CV.geoN > 4 ? CV.msGeo * 0.85 + m.stats.total * 0.15 : m.stats.total;
+        // 動いている間の描画が遅い端末では、次から少し粗くする（最初の数回は JIT のあたため中なので見ない）
+        if (CV.rsAuto && CV.geoN > 12 && CV.msGeo > 48 && CV.rs > 1.0 && performance.now() - CV.rsT > 1500) {
+          CV.rs = Math.max(1.0, +(CV.rs - 0.125).toFixed(3));
+          CV.rsT = performance.now();
+          CV.msGeo = 0;
+          CV.geoN = 0;
+        }
+      }
     }
   }
 
@@ -202,24 +212,28 @@
         break;
       }
     const geo = dOpen > 0.0012;
-    const shade = Math.abs(S.wetC - CV.sent.wet) > 0.005 || Math.abs(S.sun - CV.sent.sun) > 0.006 || Math.abs(S.gold - CV.sent.gold) > 0.01 || seedsCh || CV.sent.key !== layoutKey;
+    const fast = Math.abs(S.wetC - CV.sent.wet) > 0.005 || Math.abs(S.sun - CV.sent.sun) > 0.006 || seedsCh || CV.sent.key !== layoutKey;
+    const shade = fast || Math.abs(S.gold - CV.sent.gold) > 0.03;
     const now = performance.now();
-    if (geo || shade) CV.stable = 0;
+    if (geo) CV.stable = 0;
     else CV.stable += dt;
+    // 形が動いている間はふつうの解像度、止まったら高精細（ワーカーがある時だけ）
+    const hqRs = CV.worker ? Math.max(CV.rs, Math.min(DPR, 1.6)) : CV.rs;
     if (geo) {
       CV.hqDone = false;
-      requestRender(CV.rs);
+      requestRender(CV.rs, true);
       return;
     }
+    // 乾いていく途中など色がどんどん変わる間はふつうの解像度
+    const hq = CV.stable > 0.45 && !fast && now - CV.lastFast > 600;
+    if (fast) CV.lastFast = now;
     if (shade) {
-      if (now - CV.lastReq < 80 && CV.sent.key === layoutKey) return;
-      CV.hqDone = false;
-      requestRender(CV.rs);
+      if (now - CV.lastReq < (hq ? 150 : 110) && CV.sent.key === layoutKey) return;
+      CV.hqDone = hq;
+      requestRender(hq ? hqRs : CV.rs);
       return;
     }
-    // 落ち着いたら高精細で描き直す（ワーカーがある時だけ）
-    const hqRs = Math.min(DPR, 1.75);
-    if (CV.worker && !CV.hqDone && CV.stable > 0.5 && hqRs > CV.rs + 0.05) {
+    if (!CV.hqDone && hq && CV.meta && CV.meta.rs < hqRs - 0.01) {
       CV.hqDone = true;
       requestRender(hqRs);
     }
@@ -239,7 +253,10 @@
     layoutKey = W + 'x' + H + '@' + DPR;
     computeBox();
     if (CV.rsAuto) CV.rs = DPR >= 2 ? 1.25 : 1;
-    BG = F.buildBackground(cam, W, H);
+    BG = F.buildBackground(cam, W, H, DPR);
+    bgCur = null;
+    bgKey = '';
+    bgMix = null;
     const seedL = Math.round(0.3 * cam.unit * DPR * 1.1);
     SEEDSPR = [F.buildSeedSprite(seedL, 0), F.buildSeedSprite(seedL, 1)];
     BRANCH = F.buildBranch(Math.max(W, H) * 0.5);
@@ -249,9 +266,9 @@
     // 台の上の松葉（ころがっているもの）
     P.ground = [];
     const gr = U.rng(77);
-    for (let i = 0; i < 5; i++) {
-      const side = i % 2 ? 1 : -1;
-      P.ground.push({ x: side * (0.7 + gr() * 0.9), z: -0.5 + gr() * 1.3, a: gr() * Math.PI, len: 0.55 + gr() * 0.25, jig: 0, col: gr() });
+    const spots = [[-1.12, 0.5, 0.3], [-0.85, -0.75, 2.6], [0.95, -0.45, 0.15], [1.15, 0.72, 2.9]];
+    for (const sp of spots) {
+      P.ground.push({ x: sp[0] + (gr() - 0.5) * 0.2, z: sp[1], a: sp[2] + (gr() - 0.5) * 0.4, len: 0.55 + gr() * 0.25, jig: 0, col: gr() });
     }
     P.drops = [];
     CV.hqDone = false;
@@ -260,39 +277,35 @@
   function buildDrop(s) {
     const c = F.canvas(s, s);
     const g = c.getContext('2d');
-    const r = s * 0.46, cx = s / 2, cy = s / 2;
-    // 輪郭の暗いふち（屈折）
-    let rg = g.createRadialGradient(cx + r * 0.1, cy + r * 0.15, r * 0.2, cx, cy, r);
-    rg.addColorStop(0, 'rgba(255,255,255,0.04)');
-    rg.addColorStop(0.7, 'rgba(40,26,14,0.10)');
-    rg.addColorStop(0.92, 'rgba(20,12,6,0.42)');
-    rg.addColorStop(1, 'rgba(20,12,6,0)');
+    const r = s * 0.44, cx = s / 2, cy = s / 2;
+    // ほとんど透明。下側にうすい暗い縁、内側の下に明るい集光、左上に強いハイライト
+    let rg = g.createRadialGradient(cx - r * 0.1, cy - r * 0.2, r * 0.55, cx, cy, r);
+    rg.addColorStop(0, 'rgba(255,250,240,0.06)');
+    rg.addColorStop(0.8, 'rgba(24,12,4,0.16)');
+    rg.addColorStop(1, 'rgba(24,12,4,0.42)');
     g.fillStyle = rg;
     g.beginPath();
     g.arc(cx, cy, r, 0, Math.PI * 2);
     g.fill();
-    // 下側の明るい集光
-    rg = g.createRadialGradient(cx + r * 0.25, cy + r * 0.45, 0, cx + r * 0.25, cy + r * 0.45, r * 0.55);
-    rg.addColorStop(0, 'rgba(255,244,220,0.55)');
-    rg.addColorStop(1, 'rgba(255,244,220,0)');
+    rg = g.createRadialGradient(cx + r * 0.15, cy + r * 0.5, 0, cx + r * 0.15, cy + r * 0.5, r * 0.5);
+    rg.addColorStop(0, 'rgba(255,236,200,0.5)');
+    rg.addColorStop(1, 'rgba(255,236,200,0)');
     g.fillStyle = rg;
     g.beginPath();
-    g.arc(cx, cy, r * 0.95, 0, Math.PI * 2);
+    g.arc(cx, cy, r * 0.96, 0, Math.PI * 2);
     g.fill();
-    // ハイライト
-    rg = g.createRadialGradient(cx - r * 0.35, cy - r * 0.4, 0, cx - r * 0.35, cy - r * 0.4, r * 0.32);
+    rg = g.createRadialGradient(cx - r * 0.32, cy - r * 0.38, 0, cx - r * 0.32, cy - r * 0.38, r * 0.3);
     rg.addColorStop(0, 'rgba(255,255,255,1)');
-    rg.addColorStop(0.5, 'rgba(255,255,255,0.75)');
+    rg.addColorStop(0.45, 'rgba(255,255,255,0.85)');
     rg.addColorStop(1, 'rgba(255,255,255,0)');
     g.fillStyle = rg;
     g.beginPath();
-    g.ellipse(cx - r * 0.35, cy - r * 0.4, r * 0.32, r * 0.24, -0.6, 0, Math.PI * 2);
+    g.ellipse(cx - r * 0.32, cy - r * 0.38, r * 0.3, r * 0.22, -0.6, 0, Math.PI * 2);
     g.fill();
-    g.strokeStyle = 'rgba(255,255,255,0.18)';
-    g.lineWidth = s * 0.02;
+    g.fillStyle = 'rgba(255,255,255,0.7)';
     g.beginPath();
-    g.arc(cx, cy, r * 0.9, Math.PI * 1.05, Math.PI * 1.6);
-    g.stroke();
+    g.arc(cx + r * 0.3, cy + r * 0.28, r * 0.06, 0, Math.PI * 2);
+    g.fill();
     return c;
   }
 
@@ -577,7 +590,7 @@
     const ox = wx / r, oz = wz / r;
     P.seeds.push({
       x: wx + ox * 0.08, y: wy + 0.02, z: wz + oz * 0.08,
-      vx: ox * (0.25 + rnd() * 0.15), vy: 0.12 + rnd() * 0.08, vz: oz * (0.2 + rnd() * 0.15),
+      vx: ox * (0.45 + rnd() * 0.35) + (rnd() - 0.5) * 0.2, vy: 0.14 + rnd() * 0.12, vz: oz * (0.35 + rnd() * 0.3) + (rnd() - 0.5) * 0.2,
       spin: rnd() * 6, spinV: 0, spinMax: 13 + rnd() * 6, tilt: -0.25 + (rnd() - 0.5) * 0.3,
       state: 'fly', rot: rnd() * 6, v: rnd() < 0.5 ? 0 : 1, age: 0, fade: 0,
     });
@@ -690,19 +703,19 @@
         s.spin += s.spinV * dt;
         const term = -0.42 * (0.5 + 0.5 * Math.min(1, s.spinV / s.spinMax));
         s.vy += (term - s.vy) * dt * 2.4 - (s.age < 0.25 ? 1.0 * dt : 0);
-        s.vx += (S.windX * 0.9 - s.vx) * dt * 1.3;
-        s.vz += (0 - s.vz) * dt * 1.0;
+        s.vx += (S.windX * 0.9 - s.vx) * dt * 0.55;
+        s.vz += (0 - s.vz) * dt * 0.5;
         s.x += (s.vx + Math.cos(s.spin * 0.25) * 0.06) * dt;
         s.z += (s.vz + Math.sin(s.spin * 0.25) * 0.06) * dt;
         s.y += s.vy * dt;
         if (s.y <= 0.01) {
           s.y = 0;
           const r = Math.hypot(s.x, s.z);
-          const minR = 0.5;
+          const minR = 0.52 + rnd() * 0.3;
           if (r < minR) {
-            const k = minR / (r || 1);
-            s.x = (r ? s.x : 0.01) * k;
-            s.z *= k;
+            const ang = Math.atan2(s.z, s.x || 0.01) + (rnd() - 0.5) * 0.6;
+            s.x = Math.cos(ang) * minR;
+            s.z = Math.sin(ang) * minR;
           }
           s.state = 'ground';
           s.rot = Math.atan2(s.vz, s.vx) + (rnd() - 0.5) * 1.2;
@@ -779,7 +792,7 @@
         P.drops.push({
           x: a[0] + (rnd() - 0.5) * wpx * 0.9 * a[2],
           y: a[1] + u * (0.008 + rnd() * 0.03),
-          r: u * (0.007 + rnd() * 0.009) * (0.6 + 0.4 * a[2]),
+          r: u * (0.012 + rnd() * 0.014) * (0.6 + 0.4 * a[2]),
           th: 0.2 + rnd() * 0.5,
           k: 1,
         });
@@ -807,30 +820,58 @@
   }
 
   // ------------------------------------------------------------------ 描画
+  let bgCur = null, bgKey = '', bgT = 0;
+  function bgComposite() {
+    const s = S.sun, w = S.plankWet, gd = S.gold;
+    const key = Math.round(s * 100) + ',' + Math.round(w * 100) + ',' + Math.round(gd * 50);
+    const now = performance.now();
+    if (bgCur && (key === bgKey || now - bgT < 90)) return bgCur;
+    const layers = [];
+    if (s < 0.995) layers.push([BG.A, 1 - s]);
+    if (w > 0.005) layers.push([BG.B, w]);
+    if (gd > 0.01) layers.push([BG.G, gd]);
+    layers.push([BG.C, 1]);
+    let first = layers.length - 1;
+    for (let i = 0; i < layers.length; i++)
+      if (layers[i][1] >= 0.995) {
+        first = i;
+        break;
+      }
+    // 1枚だけで済むなら、その画像をそのまま使う
+    if (first === 0) {
+      bgKey = key;
+      bgT = now;
+      return layers[0][0];
+    }
+    if (!bgCur || bgCur.width !== BG.C.width || bgCur.height !== BG.C.height || bgCur === BG.A || bgCur === BG.B || bgCur === BG.C || bgCur === BG.G) {
+      bgMix = bgMix && bgMix.width === BG.C.width && bgMix.height === BG.C.height ? bgMix : F.canvas(BG.C.width, BG.C.height);
+    }
+    const c = bgMix;
+    const g = c.getContext('2d');
+    g.globalAlpha = 1;
+    for (let i = first; i >= 0; i--) {
+      g.globalAlpha = i === first ? 1 : layers[i][1];
+      g.drawImage(layers[i][0], 0, 0);
+    }
+    g.globalAlpha = 1;
+    bgCur = c;
+    bgKey = key;
+    bgT = now;
+    return c;
+  }
+  let bgMix = null;
+
   function draw() {
     const g = ctx;
     g.setTransform(DPR, 0, 0, DPR, 0, 0);
     g.globalAlpha = 1;
     g.globalCompositeOperation = 'source-over';
     // 背景：A=くもり+ぬれ, B=晴れ+ぬれ, C=晴れ+かわき
-    const s = S.sun, w = S.plankWet;
-    g.drawImage(BG.C, 0, 0, W, H);
-    if (w > 0.002) {
-      g.globalAlpha = w;
-      g.drawImage(BG.B, 0, 0, W, H);
-    }
-    if (s < 0.998) {
-      g.globalAlpha = 1 - s;
-      g.drawImage(BG.A, 0, 0, W, H);
-    }
-    g.globalAlpha = 1;
-    // 雲
-    if (S.cloud > 0.01) {
-      const cl = BG.clouds;
-      g.globalAlpha = S.cloud * 0.9;
-      g.drawImage(cl.c, -W * 0.05 + (1 - S.cloud) * W * 0.5, -H * 0.04, cl.w, cl.h);
-      g.globalAlpha = 1;
-    }
+    const s = S.sun;
+    // 背景：端末解像度で用意した数枚を混ぜた結果をとっておき、毎フレームは等倍で1回貼るだけ
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.drawImage(bgComposite(), 0, 0);
+    g.setTransform(DPR, 0, 0, DPR, 0, 0);
     drawGround(g);
     // 奥の種
     drawSeeds(g, true);
@@ -850,23 +891,6 @@
       g.globalAlpha = 1;
     }
     drawAir(g);
-    // 日ざし
-    if (s > 0.01) {
-      g.globalCompositeOperation = 'lighter';
-      g.globalAlpha = 0.5 * s * (1 - 0.3 * S.gold);
-      g.drawImage(BG.glow, 0, 0, W, H);
-      g.globalCompositeOperation = 'source-over';
-      g.globalAlpha = 1;
-    }
-    g.drawImage(BG.vignette, 0, 0, W, H);
-    if (S.gold > 0.01) {
-      g.globalAlpha = 0.1 * S.gold;
-      g.fillStyle = '#ffb060';
-      g.globalCompositeOperation = 'soft-light';
-      g.fillRect(0, 0, W, H);
-      g.globalCompositeOperation = 'source-over';
-      g.globalAlpha = 1;
-    }
     drawHint(g);
     for (const t of P.taps) {
       const k = t.life / 0.7;
@@ -891,8 +915,8 @@
       g.translate(bx + u * 0.02, by + u * 0.02);
       g.scale(1, ry / rx);
       const rg = g.createRadialGradient(0, 0, rx * 0.2, 0, 0, rx);
-      rg.addColorStop(0, `rgba(30,22,16,${0.38 * pw})`);
-      rg.addColorStop(0.75, `rgba(30,22,16,${0.24 * pw})`);
+      rg.addColorStop(0, `rgba(30,22,16,${0.3 * pw})`);
+      rg.addColorStop(0.55, `rgba(30,22,16,${0.18 * pw})`);
       rg.addColorStop(1, 'rgba(30,22,16,0)');
       g.fillStyle = rg;
       g.beginPath();
@@ -900,11 +924,13 @@
       g.fill();
       // 空の映り込み（奥側）
       const sg = g.createLinearGradient(0, -rx, 0, rx * 0.3);
-      sg.addColorStop(0, `rgba(220,228,235,${0.22 * pw})`);
-      sg.addColorStop(1, 'rgba(220,228,235,0)');
-      g.fillStyle = sg;
+      void sg;
+      const rr = g.createRadialGradient(0, -rx * 0.35, 0, 0, -rx * 0.35, rx * 0.7);
+      rr.addColorStop(0, `rgba(220,228,235,${0.14 * pw})`);
+      rr.addColorStop(1, 'rgba(220,228,235,0)');
+      g.fillStyle = rr;
       g.beginPath();
-      g.arc(0, 0, rx * 0.92, Math.PI, Math.PI * 2);
+      g.arc(0, -rx * 0.35, rx * 0.7, 0, Math.PI * 2);
       g.fill();
       g.restore();
     }
@@ -957,41 +983,42 @@
     for (const n of P.ground) {
       const p = cam.project(n.x + n.jig, 0, n.z);
       const L = (n.len * cam.F) / p[2];
-      drawNeedlePair(g, p[0], p[1], L, n.a + n.jig * 2, Math.sin(cam.elev), n.col, true);
+      drawNeedlePair(g, p[0], p[1], L, n.a + n.jig * 2, Math.sin(cam.elev) * 1.1, n.col, true);
     }
   }
 
   function drawNeedlePair(g, x, y, L, a, squash, col, ground) {
-    const ca = Math.cos(a), sa = Math.sin(a) * (ground ? squash : 1);
-    const dry = S.D;
-    const c1 = ground ? `rgb(${Math.round(110 + 30 * col - 30 * S.plankWet)},${Math.round(84 + 20 * col - 25 * S.plankWet)},${Math.round(52 - 10 * S.plankWet)})` : 'rgb(120,96,58)';
-    g.strokeStyle = c1;
+    const sq = ground ? squash : 1;
+    const wetk = ground ? S.plankWet : 0;
+    const r = Math.round(118 + 34 * col - 34 * wetk), gg = Math.round(90 + 22 * col - 26 * wetk), b = Math.round(54 + 8 * col - 12 * wetk);
     g.lineCap = 'round';
-    g.lineWidth = Math.max(1, L * 0.022);
+    const lw = Math.max(0.8, L * 0.011);
     if (ground) {
-      g.save();
-      g.globalAlpha = 0.35;
-      g.strokeStyle = 'rgba(20,14,8,1)';
+      g.strokeStyle = 'rgba(20,14,8,0.28)';
+      g.lineWidth = lw * 1.6;
       g.beginPath();
-      g.moveTo(x + 1.5, y + 1.5);
-      g.lineTo(x + ca * L + 1.5, y + sa * L + 1.5);
+      g.moveTo(x + 1, y + 1.5);
+      g.lineTo(x + Math.cos(a) * L + 1, y + Math.sin(a) * L * sq + 1.5);
       g.stroke();
-      g.restore();
-      g.strokeStyle = c1;
     }
-    for (const sp of [-0.06, 0.07]) {
-      const b = a + sp;
-      const cb = Math.cos(b), sb = Math.sin(b) * (ground ? squash : 1);
+    g.lineWidth = lw;
+    for (const sp of [-0.05, 0.06]) {
+      const bb = a + sp;
+      const cb = Math.cos(bb), sb = Math.sin(bb) * sq;
+      const bend = sp > 0 ? 0.035 : -0.02;
+      g.strokeStyle = `rgb(${r},${gg},${b})`;
       g.beginPath();
       g.moveTo(x, y);
-      g.quadraticCurveTo(x + cb * L * 0.5 - sb * L * 0.04, y + sb * L * 0.5 + cb * L * 0.04 * (ground ? squash : 1), x + cb * L, y + sb * L);
+      g.quadraticCurveTo(x + cb * L * 0.5 - sb * L * bend, y + sb * L * 0.5 + cb * L * bend * sq, x + cb * L, y + sb * L);
       g.stroke();
     }
-    g.fillStyle = 'rgb(70,50,32)';
+    // さや
+    g.strokeStyle = 'rgb(74,54,36)';
+    g.lineWidth = lw * 1.8;
     g.beginPath();
-    g.arc(x, y, Math.max(1, L * 0.025), 0, Math.PI * 2);
-    g.fill();
-    void dry;
+    g.moveTo(x, y);
+    g.lineTo(x + Math.cos(a) * L * 0.05, y + Math.sin(a) * L * 0.05 * sq);
+    g.stroke();
   }
 
   function drawCone(g) {
@@ -1003,7 +1030,7 @@
     g.rotate(S.wob);
     g.translate(-cam.baseX, -cam.baseY);
     g.imageSmoothingEnabled = true;
-    g.imageSmoothingQuality = 'high';
+    g.imageSmoothingQuality = 'low';
     g.drawImage(CV.img, m.x0, m.y0, CV.img.width / m.rs, CV.img.height / m.rs);
     // 水滴
     if (P.drops.length) {
@@ -1035,9 +1062,9 @@
         const gp = cam.project(s.x, 0, s.z);
         const hgt = s.y;
         if (S.sun > 0.1 || hgt < 0.4) {
-          g.fillStyle = `rgba(20,14,8,${0.18 * Math.max(0, 1 - hgt * 1.5)})`;
+          g.fillStyle = `rgba(20,14,8,${0.14 * Math.max(0, 1 - hgt * 1.5)})`;
           g.beginPath();
-          g.ellipse(gp[0], gp[1], Lpx * 0.35, Lpx * 0.35 * sinE, 0, 0, Math.PI * 2);
+          g.ellipse(gp[0], gp[1], Lpx * 0.3, Lpx * 0.3 * sinE, 0, 0, Math.PI * 2);
           g.fill();
         }
         const c = Math.cos(s.spin);
@@ -1049,11 +1076,13 @@
         const a = s.rot + (s.spin || 0) * 0.05;
         const kk = k / DPR;
         // 影
-        g.fillStyle = 'rgba(20,14,8,0.22)';
+        g.fillStyle = 'rgba(20,14,8,0.16)';
         g.beginPath();
-        g.ellipse(p[0] + Math.cos(a) * Lpx * 0.35, p[1] + 2, Lpx * 0.45, Lpx * 0.12 * sinE * 3, Math.atan2(Math.sin(a) * sinE, Math.cos(a)), 0, Math.PI * 2);
+        g.ellipse(p[0] + Math.cos(a) * Lpx * 0.4 + 1.5, p[1] + Math.sin(a) * Lpx * 0.4 * sinE + 2, Lpx * 0.46, Lpx * 0.1, Math.atan2(Math.sin(a) * sinE, Math.cos(a)), 0, Math.PI * 2);
         g.fill();
-        g.setTransform(DPR * Math.cos(a) * kk, DPR * Math.sin(a) * kk * sinE, DPR * -Math.sin(a) * kk * 0.9, DPR * Math.cos(a) * kk * sinE * 0.9 + 0, DPR * p[0], DPR * p[1]);
+        // 翼が少し持ち上がって置かれている（真横から見るより厚みが見える）
+        const sq = Math.max(sinE, 0.5);
+        g.setTransform(DPR * Math.cos(a) * kk, DPR * Math.sin(a) * kk * sq, DPR * -Math.sin(a) * kk * 0.9, DPR * Math.cos(a) * kk * sq * 0.9, DPR * p[0], DPR * p[1]);
         g.drawImage(spr.c, -spr.ox, -spr.oy);
       }
       g.restore();
@@ -1171,7 +1200,7 @@
         return S.idle > HINT_DELAY ? { kind: 'tap', x: W * 0.2, y: H * 0.13 } : null;
       case 'dry':
       case 'open':
-        return S.idle > HINT_DELAY ? { kind: 'swipe', x: cam.baseX - u * 0.8, y: cam.baseY - u * 0.55 } : null;
+        return S.idle > HINT_DELAY ? { kind: 'swipe', x: cam.baseX - u * 1.35, y: cam.baseY - u * 0.5 } : null;
       case 'after':
         if (S.can >= 1 && S.idle > 4) {
           const p = canPoseXY();

@@ -16,7 +16,7 @@
     this.W = W;
     this.H = H;
     this.portrait = portrait;
-    this.unit = Math.min(H * 0.46, W * (portrait ? 0.5 : 0.43));
+    this.unit = Math.min(H * (portrait ? 0.42 : 0.54), W * (portrait ? 0.62 : 0.44));
     const e = this.elev, d = this.dist, t = this.target;
     this.pos = [0, t[1] + d * Math.sin(e), d * Math.cos(e)];
     this.fwd = [0, -Math.sin(e), -Math.cos(e)];
@@ -24,7 +24,7 @@
     this.right = [1, 0, 0];
     this.F = this.unit * d;
     this.baseX = W * 0.5;
-    this.baseY = H * (portrait ? 0.72 : 0.8);
+    this.baseY = H * (portrait ? 0.7 : 0.82);
     // 原点（台の上の松ぼっくりの根元）が baseX, baseY に来るよう中心を決める
     this.cx = this.baseX;
     this.cy = 0;
@@ -63,7 +63,7 @@
   const BOARD_Z0 = -0.78; // 板の継ぎ目
   const TABLE_BACK = -2.7;
 
-  F.buildBackground = function (cam, W, H) {
+  F.buildBackground = function (cam, W, H, DPR) {
     const t0 = performance.now();
     const S = Math.min(1, 1300 / Math.max(W, H)); // 背景は CSS 解像度（大きすぎる時は少し縮める）
     const w = Math.round(W * S), h = Math.round(H * S);
@@ -72,95 +72,142 @@
     const far = buildFar(cam, W, H, edge);
     const plank = buildPlankData(cam, w, h, S, yEdge);
     const variants = {};
+    const glow = buildGlow(W, H);
+    const vignette = buildVignette(W, H);
     for (const key of ['A', 'B', 'C']) {
       const c = canvas(w, h);
       const g = c.getContext('2d');
       g.drawImage(key === 'A' ? far.over : far.sun, 0, 0, w, h);
       paintPlank(g, plank, key, w, h, yEdge, cam, S);
+      // 日ざしのかすみと周辺の暗さは、あらかじめ焼きこむ（毎フレームの全画面合成を減らす）
+      if (key !== 'A') {
+        g.globalCompositeOperation = 'lighter';
+        g.globalAlpha = 0.42;
+        g.drawImage(glow, 0, 0, w, h);
+        g.globalCompositeOperation = 'source-over';
+        g.globalAlpha = 1;
+      }
+      if (key === 'A') {
+        // くもり空の雲（左上の日ざしをかくす）
+        const cl = buildClouds(W, H);
+        g.globalAlpha = 0.9;
+        g.drawImage(cl.c, -w * 0.05, -h * 0.04, cl.w * S, cl.h * S);
+        g.globalAlpha = 1;
+      }
+      g.drawImage(vignette, 0, 0, w, h);
       variants[key] = c;
     }
-    const glow = buildGlow(W, H);
-    const vignette = buildVignette(W, H);
-    const clouds = buildClouds(W, H);
-    return { A: variants.A, B: variants.B, C: variants.C, glow, vignette, clouds, edge, ms: performance.now() - t0 };
+    // 夕方の色（余韻）
+    const G = canvas(w, h);
+    {
+      const g = G.getContext('2d');
+      g.drawImage(variants.C, 0, 0);
+      g.globalCompositeOperation = 'soft-light';
+      g.fillStyle = 'rgba(255,170,90,0.55)';
+      g.fillRect(0, 0, w, h);
+      g.globalCompositeOperation = 'source-over';
+      const rg = g.createRadialGradient(w * 0.06, -h * 0.06, 0, w * 0.06, -h * 0.06, Math.max(w, h) * 0.8);
+      rg.addColorStop(0, 'rgba(255,200,130,0.25)');
+      rg.addColorStop(1, 'rgba(255,200,130,0)');
+      g.fillStyle = rg;
+      g.fillRect(0, 0, w, h);
+    }
+    // 毎フレームは等倍で貼るだけにするため、端末の解像度に一度だけ広げておく
+    const up = (src) => {
+      const c = canvas(W * DPR, H * DPR);
+      const g = c.getContext('2d');
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(src, 0, 0, c.width, c.height);
+      return c;
+    };
+    return { A: up(variants.A), B: up(variants.B), C: up(variants.C), G: up(G), glow, vignette, edge, ms: performance.now() - t0 };
   };
 
-  // 遠くの庭：低解像度で描いて拡大（自然なぼけ）
+  // 遠くの庭：とても低い解像度で描いて拡大（自然なぼけ）。玉ボケだけ少し細かく
   function buildFar(cam, W, H, edge) {
-    const k = 6;
-    const w = Math.ceil(W / k), h = Math.ceil(H / k);
     const rnd = U.rng(42);
     const blobs = [];
-    // 木々のかたまり（奥ほど淡い）
-    for (let i = 0; i < 70; i++) {
-      blobs.push({ x: rnd() * W, y: edge - H * (0.04 + rnd() * 0.34), r: H * (0.05 + rnd() * 0.12), l: rnd(), tone: rnd() });
+    for (let i = 0; i < 90; i++) {
+      blobs.push({ x: rnd() * W, y: edge - H * (0.02 + Math.pow(rnd(), 0.8) * 0.4), r: H * (0.04 + rnd() * 0.1), l: rnd(), tone: rnd() });
     }
     const trunks = [];
-    for (let i = 0; i < 4; i++) trunks.push({ x: W * (0.1 + 0.8 * rnd()), w: W * (0.012 + rnd() * 0.012), top: edge - H * (0.35 + rnd() * 0.3) });
+    for (let i = 0; i < 5; i++) trunks.push({ x: W * (0.05 + 0.9 * rnd()), w: W * (0.01 + rnd() * 0.014), top: edge - H * (0.4 + rnd() * 0.4), l: rnd() });
     const bokeh = [];
-    for (let i = 0; i < 60; i++) bokeh.push({ x: rnd() * W, y: edge - H * (0.02 + rnd() * 0.42), r: H * (0.012 + rnd() * 0.028), a: 0.15 + rnd() * 0.4 });
+    for (let i = 0; i < 70; i++) bokeh.push({ x: rnd() * W, y: edge - H * (0.03 + rnd() * 0.45), r: H * (0.01 + rnd() * 0.026), a: 0.12 + rnd() * 0.4 });
     const mk = (sunny) => {
-      const c = canvas(w, h);
-      const g = c.getContext('2d');
+      const k = 14;
+      const lo = canvas(Math.ceil(W / k), Math.ceil(H / k));
+      const g = lo.getContext('2d');
       g.scale(1 / k, 1 / k);
-      // 空
       const sky = g.createLinearGradient(0, 0, 0, edge);
       if (sunny) {
-        sky.addColorStop(0, '#7fa9d4');
-        sky.addColorStop(0.55, '#b9d0e2');
-        sky.addColorStop(1, '#dfe5df');
+        sky.addColorStop(0, '#86aed6');
+        sky.addColorStop(0.5, '#b8cfe0');
+        sky.addColorStop(1, '#d8e0d6');
       } else {
-        sky.addColorStop(0, '#aeb7bf');
-        sky.addColorStop(0.6, '#c3c9cc');
-        sky.addColorStop(1, '#cdd1cf');
+        sky.addColorStop(0, '#a9b2ba');
+        sky.addColorStop(0.6, '#bec5c8');
+        sky.addColorStop(1, '#c8cdca');
       }
       g.fillStyle = sky;
       g.fillRect(0, 0, W, H);
       if (sunny) {
-        const sg = g.createRadialGradient(W * 0.08, -H * 0.05, 0, W * 0.08, -H * 0.05, H * 0.9);
-        sg.addColorStop(0, 'rgba(255,246,220,0.95)');
-        sg.addColorStop(0.35, 'rgba(255,236,200,0.35)');
-        sg.addColorStop(1, 'rgba(255,236,200,0)');
+        const sg = g.createRadialGradient(W * 0.06, -H * 0.06, 0, W * 0.06, -H * 0.06, H * 0.95);
+        sg.addColorStop(0, 'rgba(255,247,222,1)');
+        sg.addColorStop(0.3, 'rgba(255,238,204,0.42)');
+        sg.addColorStop(1, 'rgba(255,238,204,0)');
         g.fillStyle = sg;
         g.fillRect(0, 0, W, H);
       }
-      // 幹
       for (const t of trunks) {
-        g.fillStyle = sunny ? 'rgba(92,74,58,0.55)' : 'rgba(70,66,62,0.5)';
+        const d = 0.5 + 0.5 * t.l;
+        g.fillStyle = sunny ? `rgba(${Math.round(80 * d)},${Math.round(66 * d)},${Math.round(52 * d)},0.75)` : `rgba(${Math.round(66 * d)},${Math.round(64 * d)},${Math.round(60 * d)},0.7)`;
         g.fillRect(t.x - t.w / 2, t.top, t.w, edge - t.top + 10);
       }
-      // 葉のかたまり
       for (const b of blobs) {
-        const dark = 0.55 + 0.45 * b.l;
+        const dark = 0.5 + 0.5 * b.l;
         let col;
-        if (sunny) col = `rgba(${Math.round(64 * dark + 30 * b.tone)},${Math.round(98 * dark + 20)},${Math.round(52 * dark)},0.85)`;
-        else col = `rgba(${Math.round(70 * dark + 20)},${Math.round(84 * dark + 18)},${Math.round(72 * dark + 10)},0.8)`;
+        if (sunny) col = `rgba(${Math.round(58 * dark + 34 * b.tone)},${Math.round(92 * dark + 26)},${Math.round(46 * dark + 6)},0.8)`;
+        else col = `rgba(${Math.round(64 * dark + 22)},${Math.round(78 * dark + 20)},${Math.round(68 * dark + 14)},0.78)`;
         g.fillStyle = col;
         g.beginPath();
         g.arc(b.x, b.y, b.r, 0, Math.PI * 2);
         g.fill();
       }
-      // 地面のぼけ
-      const gr = g.createLinearGradient(0, edge - H * 0.08, 0, edge + 10);
-      gr.addColorStop(0, sunny ? 'rgba(90,110,60,0)' : 'rgba(80,88,74,0)');
-      gr.addColorStop(1, sunny ? 'rgba(98,112,64,0.9)' : 'rgba(74,80,70,0.9)');
+      const gr = g.createLinearGradient(0, edge - H * 0.1, 0, edge + 10);
+      gr.addColorStop(0, sunny ? 'rgba(96,112,62,0)' : 'rgba(78,86,74,0)');
+      gr.addColorStop(1, sunny ? 'rgba(104,116,66,0.95)' : 'rgba(76,82,72,0.95)');
       g.fillStyle = gr;
-      g.fillRect(0, edge - H * 0.08, W, H * 0.08 + 12);
-      if (sunny) {
-        // 木もれ日の玉ボケ
-        g.globalCompositeOperation = 'lighter';
-        for (const b of bokeh) {
-          const rg = g.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.r);
-          rg.addColorStop(0, `rgba(255,240,190,${b.a * 0.6})`);
-          rg.addColorStop(0.75, `rgba(255,236,180,${b.a * 0.45})`);
-          rg.addColorStop(1, 'rgba(255,236,180,0)');
-          g.fillStyle = rg;
-          g.beginPath();
-          g.arc(b.x, b.y, b.r, 0, Math.PI * 2);
-          g.fill();
+      g.fillRect(0, edge - H * 0.1, W, H * 0.1 + 14);
+      // 中くらいの解像度に広げてから玉ボケ
+      const k2 = 4;
+      const c = canvas(Math.ceil(W / k2), Math.ceil(H / k2));
+      const g2 = c.getContext('2d');
+      g2.imageSmoothingQuality = 'high';
+      const mid = canvas(Math.ceil(W / 7), Math.ceil(H / 7));
+      const gm = mid.getContext('2d');
+      gm.imageSmoothingQuality = 'high';
+      gm.drawImage(lo, 0, 0, mid.width, mid.height);
+      g2.drawImage(mid, 0, 0, c.width, c.height);
+      g2.scale(1 / k2, 1 / k2);
+      g2.globalCompositeOperation = sunny ? 'lighter' : 'source-over';
+      for (const b of bokeh) {
+        const rg = g2.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.r);
+        if (sunny) {
+          rg.addColorStop(0, `rgba(255,242,196,${b.a * 0.45})`);
+          rg.addColorStop(0.8, `rgba(255,238,186,${b.a * 0.4})`);
+          rg.addColorStop(1, 'rgba(255,238,186,0)');
+        } else {
+          rg.addColorStop(0, `rgba(215,222,224,${b.a * 0.18})`);
+          rg.addColorStop(0.8, `rgba(215,222,224,${b.a * 0.16})`);
+          rg.addColorStop(1, 'rgba(215,222,224,0)');
         }
-        g.globalCompositeOperation = 'source-over';
+        g2.fillStyle = rg;
+        g2.beginPath();
+        g2.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+        g2.fill();
       }
+      g2.globalCompositeOperation = 'source-over';
       return c;
     };
     return { over: mk(false), sun: mk(true) };
@@ -392,73 +439,89 @@
   // ------------------------------------------------------------ 種（翼つき）のスプライト
   // 横向き：左端に種、右へ翼が伸びる。基準長 L px
   F.buildSeedSprite = function (L, variant) {
-    const pad = 6;
+    const pad = Math.ceil(L * 0.06);
     const w = Math.ceil(L + pad * 2), h = Math.ceil(L * 0.42 + pad * 2);
     const c = canvas(w, h);
     const g = c.getContext('2d');
     const rnd = U.rng(100 + variant * 7);
     const x0 = pad, cy = h / 2;
-    const seedL = L * 0.3, seedW = L * 0.15;
-    const wingL = L * 0.82;
-    // 翼の形（上辺はまっすぐ、下辺はふくらむ、先は丸い）
+    const seedL = L * 0.27, seedW = L * 0.15;
+    const sx = x0 + seedL * 0.5, sy = cy + L * 0.01;
+    // 翼：種を包むように始まり、上の縁はほぼまっすぐ、下はふくらんで、先は斜めに丸い
     const wing = new Path2D();
-    const wx0 = x0 + seedL * 0.45;
-    const top = cy - L * 0.07, bot = cy + L * 0.03;
-    wing.moveTo(wx0, top + L * 0.01);
-    wing.bezierCurveTo(wx0 + wingL * 0.35, top - L * 0.05, wx0 + wingL * 0.75, top - L * 0.06, x0 + L - L * 0.03, cy - L * 0.06);
-    wing.bezierCurveTo(x0 + L + L * 0.01, cy - L * 0.02, x0 + L - L * 0.02, cy + L * 0.06, x0 + L - L * 0.12, cy + L * 0.09);
-    wing.bezierCurveTo(wx0 + wingL * 0.55, bot + L * 0.13, wx0 + wingL * 0.2, bot + L * 0.07, wx0, bot);
+    const tipX = x0 + L, topY = cy - L * 0.1;
+    wing.moveTo(x0 + seedL * 0.15, sy - seedW * 0.45);
+    wing.bezierCurveTo(x0 + L * 0.35, topY - L * 0.01, x0 + L * 0.7, topY - L * 0.03, tipX - L * 0.05, topY + L * 0.0);
+    wing.bezierCurveTo(tipX + L * 0.01, topY + L * 0.03, tipX - L * 0.005, topY + L * 0.12, tipX - L * 0.08, topY + L * 0.2);
+    wing.bezierCurveTo(x0 + L * 0.62, cy + L * 0.2, x0 + L * 0.38, cy + L * 0.14, x0 + seedL * 0.6, sy + seedW * 0.5);
+    wing.bezierCurveTo(x0 + seedL * 0.1, sy + seedW * 0.45, x0, sy, x0 + seedL * 0.15, sy - seedW * 0.45);
     wing.closePath();
-    const wg = g.createLinearGradient(wx0, 0, x0 + L, 0);
-    const tone = variant ? [196, 152, 98] : [204, 162, 108];
-    wg.addColorStop(0, `rgba(${tone[0] - 40},${tone[1] - 40},${tone[2] - 30},0.95)`);
-    wg.addColorStop(0.3, `rgba(${tone[0]},${tone[1]},${tone[2]},0.82)`);
-    wg.addColorStop(1, `rgba(${tone[0] + 20},${tone[1] + 18},${tone[2] + 10},0.7)`);
+    const tone = variant ? [176, 128, 78] : [190, 142, 88];
+    const wg = g.createLinearGradient(x0, 0, x0 + L, 0);
+    wg.addColorStop(0, `rgba(${tone[0] - 50},${tone[1] - 46},${tone[2] - 34},0.96)`);
+    wg.addColorStop(0.35, `rgba(${tone[0]},${tone[1]},${tone[2]},0.86)`);
+    wg.addColorStop(1, `rgba(${tone[0] + 28},${tone[1] + 26},${tone[2] + 18},0.72)`);
     g.fillStyle = wg;
     g.fill(wing);
-    // 翼のすじ
     g.save();
     g.clip(wing);
-    g.lineWidth = Math.max(0.6, L * 0.006);
-    for (let i = 0; i < 16; i++) {
-      const f = i / 15;
-      const yy = top + (bot - top + L * 0.07) * f + L * 0.01;
-      g.strokeStyle = `rgba(120,80,45,${0.12 + 0.2 * rnd()})`;
+    // 縦すじ（翼の付け根から先へ流れる）
+    g.lineWidth = Math.max(0.6, L * 0.005);
+    for (let i = 0; i < 22; i++) {
+      const f = i / 21;
+      g.strokeStyle = `rgba(110,70,36,${0.1 + 0.16 * rnd()})`;
       g.beginPath();
-      g.moveTo(wx0, cy - L * 0.02 + (yy - cy) * 0.3);
-      g.quadraticCurveTo(wx0 + wingL * 0.5, yy - L * 0.02, x0 + L, yy - L * 0.05 + f * L * 0.04);
+      const y0 = sy + (f - 0.5) * seedW * 0.8;
+      const y1 = topY + f * L * 0.2;
+      g.moveTo(x0 + seedL * 0.4, y0);
+      g.quadraticCurveTo(x0 + L * 0.55, (y0 + y1) / 2 + L * 0.01, tipX, y1);
       g.stroke();
     }
-    // 縁（前縁は濃い）
+    // 上の縁（前縁）は濃く厚い
+    const eg = g.createLinearGradient(0, topY - L * 0.02, 0, topY + L * 0.05);
+    eg.addColorStop(0, 'rgba(96,58,28,0.55)');
+    eg.addColorStop(1, 'rgba(96,58,28,0)');
+    g.fillStyle = eg;
+    g.fillRect(x0, topY - L * 0.03, L, L * 0.08);
+    // 先のほうは光を通して明るい
+    const lg = g.createRadialGradient(tipX - L * 0.2, cy, 0, tipX - L * 0.2, cy, L * 0.3);
+    lg.addColorStop(0, 'rgba(255,232,190,0.22)');
+    lg.addColorStop(1, 'rgba(255,232,190,0)');
+    g.fillStyle = lg;
+    g.fillRect(x0, 0, w, h);
     g.restore();
-    g.strokeStyle = 'rgba(120,78,40,0.55)';
-    g.lineWidth = Math.max(0.8, L * 0.01);
+    g.strokeStyle = 'rgba(110,70,36,0.5)';
+    g.lineWidth = Math.max(0.7, L * 0.007);
     g.stroke(wing);
-    // 種の本体
-    const sx = x0 + seedL * 0.5;
+    // 種の本体（翼の膜に半分包まれている）
     g.save();
-    g.translate(sx, cy - L * 0.015);
-    const sg = g.createRadialGradient(-seedL * 0.15, -seedW * 0.2, 0, 0, 0, seedL * 0.6);
-    sg.addColorStop(0, variant ? '#6a5242' : '#735a46');
-    sg.addColorStop(0.6, '#463428');
-    sg.addColorStop(1, '#2c2018');
+    g.translate(sx, sy);
+    g.rotate(-0.05);
+    const sg = g.createRadialGradient(-seedL * 0.12, -seedW * 0.18, 0, 0, 0, seedL * 0.6);
+    sg.addColorStop(0, variant ? '#6f5644' : '#7a604b');
+    sg.addColorStop(0.55, '#4c392b');
+    sg.addColorStop(1, '#2e2219');
     g.fillStyle = sg;
     g.beginPath();
-    g.ellipse(0, 0, seedL * 0.52, seedW * 0.5, -0.06, 0, Math.PI * 2);
+    g.ellipse(0, 0, seedL * 0.5, seedW * 0.5, 0, 0, Math.PI * 2);
     g.fill();
-    // まだら模様
-    for (let i = 0; i < 9; i++) {
-      g.fillStyle = `rgba(${rnd() < 0.5 ? '30,22,16' : '120,100,80'},${0.15 + rnd() * 0.2})`;
+    for (let i = 0; i < 10; i++) {
+      g.fillStyle = `rgba(${rnd() < 0.5 ? '28,20,14' : '128,108,86'},${0.14 + rnd() * 0.18})`;
       g.beginPath();
-      g.ellipse((rnd() - 0.5) * seedL * 0.7, (rnd() - 0.5) * seedW * 0.5, seedL * (0.05 + rnd() * 0.08), seedW * (0.05 + rnd() * 0.08), rnd() * 3, 0, Math.PI * 2);
+      g.ellipse((rnd() - 0.5) * seedL * 0.7, (rnd() - 0.5) * seedW * 0.5, seedL * (0.04 + rnd() * 0.07), seedW * (0.05 + rnd() * 0.08), rnd() * 3, 0, Math.PI * 2);
       g.fill();
     }
-    g.fillStyle = 'rgba(255,240,220,0.25)';
+    g.fillStyle = 'rgba(255,240,220,0.22)';
     g.beginPath();
-    g.ellipse(-seedL * 0.15, -seedW * 0.18, seedL * 0.18, seedW * 0.1, -0.1, 0, Math.PI * 2);
+    g.ellipse(-seedL * 0.12, -seedW * 0.18, seedL * 0.2, seedW * 0.1, -0.1, 0, Math.PI * 2);
+    g.fill();
+    // 膜がかぶさる
+    g.fillStyle = `rgba(${tone[0]},${tone[1]},${tone[2]},0.28)`;
+    g.beginPath();
+    g.ellipse(seedL * 0.18, seedW * 0.05, seedL * 0.34, seedW * 0.42, 0, 0, Math.PI * 2);
     g.fill();
     g.restore();
-    return { c, w, h, ox: x0 + seedL * 0.5, oy: cy, L };
+    return { c, w, h, ox: sx, oy: sy, L };
   };
 
   // ------------------------------------------------------------ 手前のぼけた松の枝

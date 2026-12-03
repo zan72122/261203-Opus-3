@@ -33,8 +33,8 @@
     let h = D * (2 - D);
     const kv = 1 - adv / 0.045;
     if (kv > 0) h += 0.32 * kv * (1 - ax);
-    const q = 1 - ((xu * xu) / 0.03 + (dv * dv) / 0.0035);
-    if (q > 0) h += 0.28 * q * q;
+    const q = 1 - ((xu * xu) / 0.018 + (dv * dv) / 0.0022);
+    if (q > 0) h += 0.2 * q * q;
     return h;
   }
   // 勾配（解析）。out[0]=∂h/∂xu, out[1]=∂h/∂v
@@ -57,11 +57,11 @@
       out[0] += -0.32 * kv * sx;
       out[1] += (-0.32 * (1 - ax) * sv) / 0.045;
     }
-    const q = 1 - ((xu * xu) / 0.03 + (dv * dv) / 0.0035);
+    const q = 1 - ((xu * xu) / 0.018 + (dv * dv) / 0.0022);
     if (q > 0) {
-      h += 0.28 * q * q;
-      out[0] += 0.56 * q * ((-2 * xu) / 0.03);
-      out[1] += 0.56 * q * ((-2 * dv) / 0.0035);
+      h += 0.2 * q * q;
+      out[0] += 0.4 * q * ((-2 * xu) / 0.018);
+      out[1] += 0.4 * q * ((-2 * dv) / 0.0022);
     }
     return h;
   }
@@ -275,7 +275,7 @@
           const cup = S.cup * uq * uq * W * (0.4 + 0.6 * o);
           const xu = x / (Wm * 0.98);
           const edge = 1 - 0.55 * Math.abs(uq) * Math.abs(uq);
-          const hA = tB * edge + S.tA * 0.8 * apoH(xu, v) - cup;
+          const hA = tB * edge + S.tA * 0.6 * apoH(xu, v) - cup;
           const hD = -(tD * edge) - cup;
           // ρ 成分, Y 成分, τ 成分
           const ia = (k * NUS + j) * 3;
