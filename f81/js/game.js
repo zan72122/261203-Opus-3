@@ -279,33 +279,29 @@
     const c = F.canvas(s, s);
     const g = c.getContext('2d');
     const r = s * 0.44, cx = s / 2, cy = s / 2;
-    // ほとんど透明。下側にうすい暗い縁、内側の下に明るい集光、左上に強いハイライト
-    let rg = g.createRadialGradient(cx - r * 0.1, cy - r * 0.2, r * 0.55, cx, cy, r);
-    rg.addColorStop(0, 'rgba(255,250,240,0.06)');
-    rg.addColorStop(0.8, 'rgba(24,12,4,0.16)');
-    rg.addColorStop(1, 'rgba(24,12,4,0.42)');
+    // ほとんど透明なレンズ。上の縁がうすく暗く、下側に空の光が集まり、小さく鋭いハイライトが1つ
+    let rg = g.createRadialGradient(cx, cy + r * 0.15, r * 0.5, cx, cy, r);
+    rg.addColorStop(0, 'rgba(255,250,240,0.04)');
+    rg.addColorStop(0.85, 'rgba(24,12,4,0.1)');
+    rg.addColorStop(1, 'rgba(24,12,4,0.26)');
     g.fillStyle = rg;
     g.beginPath();
     g.arc(cx, cy, r, 0, Math.PI * 2);
     g.fill();
-    rg = g.createRadialGradient(cx + r * 0.15, cy + r * 0.5, 0, cx + r * 0.15, cy + r * 0.5, r * 0.5);
-    rg.addColorStop(0, 'rgba(255,236,200,0.5)');
-    rg.addColorStop(1, 'rgba(255,236,200,0)');
+    rg = g.createRadialGradient(cx, cy + r * 0.45, 0, cx, cy + r * 0.45, r * 0.6);
+    rg.addColorStop(0, 'rgba(240,236,226,0.42)');
+    rg.addColorStop(1, 'rgba(240,236,226,0)');
     g.fillStyle = rg;
     g.beginPath();
     g.arc(cx, cy, r * 0.96, 0, Math.PI * 2);
     g.fill();
-    rg = g.createRadialGradient(cx - r * 0.32, cy - r * 0.38, 0, cx - r * 0.32, cy - r * 0.38, r * 0.3);
-    rg.addColorStop(0, 'rgba(255,255,255,1)');
-    rg.addColorStop(0.45, 'rgba(255,255,255,0.85)');
+    rg = g.createRadialGradient(cx - r * 0.3, cy - r * 0.4, 0, cx - r * 0.3, cy - r * 0.4, r * 0.2);
+    rg.addColorStop(0, 'rgba(255,255,255,0.95)');
+    rg.addColorStop(0.5, 'rgba(255,255,255,0.6)');
     rg.addColorStop(1, 'rgba(255,255,255,0)');
     g.fillStyle = rg;
     g.beginPath();
-    g.ellipse(cx - r * 0.32, cy - r * 0.38, r * 0.3, r * 0.22, -0.6, 0, Math.PI * 2);
-    g.fill();
-    g.fillStyle = 'rgba(255,255,255,0.7)';
-    g.beginPath();
-    g.arc(cx + r * 0.3, cy + r * 0.28, r * 0.06, 0, Math.PI * 2);
+    g.arc(cx - r * 0.3, cy - r * 0.4, r * 0.2, 0, Math.PI * 2);
     g.fill();
     return c;
   }
@@ -788,11 +784,11 @@
       const a = anchCSS(i, 0);
       if (a[2] < 0.3) continue;
       const wpx = model.sc[i].Wm * u * 0.9;
-      const n = rnd() < 0.85 ? (rnd() < 0.35 ? 2 : 1) : 0;
+      const n = rnd() < 0.6 ? (rnd() < 0.2 ? 2 : 1) : 0;
       for (let k = 0; k < n; k++) {
         P.drops.push({
-          x: a[0] + (rnd() - 0.5) * wpx * 0.9 * a[2],
-          y: a[1] + u * (0.008 + rnd() * 0.03),
+          x: a[0] + (rnd() - 0.5) * wpx * 1.1 * a[2],
+          y: a[1] + u * (-0.015 + rnd() * 0.05),
           r: u * (0.012 + rnd() * 0.014) * (0.6 + 0.4 * a[2]),
           th: 0.2 + rnd() * 0.5,
           k: 1,
@@ -1038,7 +1034,8 @@
       for (const d of P.drops) {
         const r = d.r * d.k;
         if (r < 0.6) continue;
-        g.drawImage(DROPSPR, d.x - r, d.y - r, r * 2, r * 2);
+        // 面にはりついた水滴なので少しつぶれた形
+        g.drawImage(DROPSPR, d.x - r * 1.1, d.y - r * 0.8, r * 2.2, r * 1.6);
       }
     }
     g.restore();
@@ -1215,7 +1212,13 @@
         return S.idle > HINT_DELAY ? { kind: 'tap', x: W * 0.2, y: H * 0.13 } : null;
       case 'dry':
       case 'open':
-        return S.idle > HINT_DELAY ? { kind: 'swipe', x: cam.baseX - u * 1.35, y: cam.baseY - u * 0.5 } : null;
+        if (S.idle <= HINT_DELAY) return null;
+        {
+          // 手が画面の外に出ないように：左はしから少し内側、松ぼっくりの手前で止める
+          const x0 = Math.max(W * 0.07 + 10, cam.baseX - u * 1.35);
+          const len = Math.max(u * 0.22, Math.min(u * 0.55, cam.baseX - u * 0.62 - x0));
+          return { kind: 'swipe', x: x0, y: cam.baseY - u * 0.5, len };
+        }
       case 'after':
         if (S.can >= 1 && S.idle > 4) {
           const p = canPoseXY();
@@ -1248,7 +1251,7 @@
       }
     } else {
       const k = U.easeInOut(Math.min(1, cyc / 0.7));
-      x = t2.x + k * cam.unit * 0.55;
+      x = t2.x + k * (t2.len || cam.unit * 0.55);
       const a = cyc < 0.75 ? Math.sin((cyc / 0.75) * Math.PI) : 0;
       if (a > 0.05) {
         const lg = g.createLinearGradient(t2.x, 0, x, 0);

@@ -43,6 +43,7 @@
       wing: h('#b88d5c'),
       seed: h('#5a4030'),
       scar: h('#c99d6c'),
+      weath: h('#8d7e6c'),
     };
   }
 
@@ -269,6 +270,15 @@
       for (let i = 0; i < sm.length; i++) mk[i] = sm[i] < 1e8 ? 255 : 0;
     }
     const t3 = now();
+    // 陰影付けは別の関数に分ける（1つの関数が大きすぎると、ブラウザの JS エンジンが最適化をあきらめて何倍も遅くなるため）
+    this._shade(P, { W, H, N, L, R0, SMs, sm, smK, sun, useShadow, ccy, cone, cpx, cpy, cpz, lxx, lxy, lxz, lyx, lyy, lyz, lzx, lzy, lzz, open, px, py, pz, nx, ny, nz, TID, B1, B2, FA, FB, T0, T1, T2, TS, bx0, bx1, by0, by1 });
+    const t4 = now();
+    this.stats = { geo: t1 - t0, vis: t2 - t1, sm: t3 - t2, shade: t4 - t3, total: t4 - t0, tris: drawn };
+    return { smInfo: useShadow ? smInfo : null, lift: cone.lift, bbox: this.bbox };
+  };
+
+  Renderer.prototype._shade = function (P, C) {
+    const { W, H, N, L, R0, SMs, sm, smK, sun, useShadow, ccy, cone, cpx, cpy, cpz, lxx, lxy, lxz, lyx, lyy, lyz, lzx, lzy, lzz, open, px, py, pz, nx, ny, nz, TID, B1, B2, FA, FB, T0, T1, T2, TS, bx0, bx1, by0, by1 } = C;
     // ---- 陰影
     const out = P.out;
     new Uint32Array(out.buffer, out.byteOffset, W * H).fill(0);
@@ -308,7 +318,7 @@
     }
     const mApo = M.apo, mLow = M.apoLow, mKeel = M.keel, mUmbo = M.umbo, mBlade = M.blade;
     const mAd = M.adax, mAdB = M.adaxBase, mAdT = M.adaxTip, mEdge = M.edge, mCore = M.core;
-    const mWing = M.wing, mSeed = M.seed, mScar = M.scar;
+    const mWing = M.wing, mSeed = M.seed, mScar = M.scar, mWea = M.weath;
     const smBias = 0.016;
 
     for (let yy = by0; yy <= by1; yy++) {
@@ -333,7 +343,7 @@
         const v = w0 * VV[a] + w1 * VV[b] + w2 * VV[c];
         const sid = TS[t];
         const surf = TT[t];
-        let ar, ag, ab, ao = 1, gloss = 10, specK = 0.05, op = 0;
+        let ar, ag, ab, ao = 1, gloss = 10, specK = 0.05, op = 0, patch = 0.6;
         if (sid >= 0) {
           op = open[sid];
           const au = u < 0 ? -u : u;
@@ -366,7 +376,22 @@
               const adv = dv < 0 ? -dv : dv;
               const kl = adv < 0.05 ? (1 - adv / 0.05) * (1 - au) : 0;
               const low = dv < 0 ? ss(0, 0.2, -dv) * 0.8 : 0;
-              const m = samp(mot, xu * 40 + sid * 9.7, v * 70 + sid * 5.1);
+              const mx = xu * 40 + sid * 9.7, my = v * 70 + sid * 5.1;
+              const m = samp(mot, mx, my);
+              patch = m;
+              // 表面の細かなざらつき（模様の濃淡を高さとみなして法線をゆらす）
+              {
+                const bk = 0.55 * apo;
+                const du = (samp(mot, mx + 0.7, my) - m) * bk;
+                const dw = (samp(mot, mx, my + 0.7) - m) * bk;
+                NX -= du * tauX[sid] + dw * TVx;
+                NY -= dw * TVy;
+                NZ -= du * tauZ[sid] + dw * TVz;
+                nl = 1 / Math.sqrt(NX * NX + NY * NY + NZ * NZ);
+                NX *= nl;
+                NY *= nl;
+                NZ *= nl;
+              }
               let r = mApo[0] + (mLow[0] - mApo[0]) * low;
               let gg = mApo[1] + (mLow[1] - mApo[1]) * low;
               let bb = mApo[2] + (mLow[2] - mApo[2]) * low;
@@ -376,11 +401,18 @@
               r += (mUmbo[0] - r) * umb * 0.75;
               gg += (mUmbo[1] - gg) * umb * 0.75;
               bb += (mUmbo[2] - bb) * umb * 0.75;
-              const tex = 0.7 + 0.5 * m + 0.15 * (f - 0.5);
+              // 風雨にさらされた上面は、灰色がかって白っぽい（まだら）
+              const wz = samp(mot, xu * 6 + sid * 3.3, v * 9 + sid * 1.7);
+              // ぬれると灰色は消えて、こげ茶にもどる
+              const wea = ss(0.42, 0.72, wz) * (dv > 0 ? 0.75 : 0.25) * (1 - umb) * (1 - 0.8 * wet);
+              r += (mWea[0] - r) * wea;
+              gg += (mWea[1] - gg) * wea;
+              bb += (mWea[2] - bb) * wea;
+              const tex = 0.66 + 0.6 * m + 0.18 * (f - 0.5);
               ar = (mBlade[0] * btex + (r * tex - mBlade[0] * btex) * apo) * t1;
               ag = (mBlade[1] * btex + (gg * tex - mBlade[1] * btex) * apo) * t1;
               ab = (mBlade[2] * btex + (bb * tex - mBlade[2] * btex) * apo) * sT2[sid];
-              specK = 0.05 + 0.05 * kl;
+              specK = 0.025 + 0.035 * kl;
             } else {
               ar = mBlade[0] * btex * t1;
               ag = mBlade[1] * btex * t1;
@@ -477,17 +509,21 @@
         let wl = 0;
         if (wet > 0) {
           const expo = ndl * sun;
-          wl = wet * 1.35 - 0.25 * (expo > 0 ? expo : 0) - 0.12 * (1 - ao);
+          // 日の当たる面から先に乾く
+          wl = wet * 1.35 - 0.42 * (expo > 0 ? expo : 0) - 0.12 * (1 - ao);
           wl = wl < 0 ? 0 : wl > 1 ? 1 : wl;
           if (wl > 0) {
             const lum = 0.3 * ar + 0.55 * ag + 0.15 * ab;
-            const dk = 1 - 0.64 * wl;
-            const sat = 1 + 0.3 * wl;
+            const dk = 1 - 0.68 * wl;
+            const sat = 1 + 0.18 * wl;
             ar = (lum + (ar - lum) * sat) * dk;
             ag = (lum + (ag - lum) * sat) * dk;
             ab = (lum + (ab - lum) * sat) * dk;
-            gloss = gloss + (110 - gloss) * wl;
-            specK = specK + ((surf === 2 ? 0.5 : 1.6) - specK) * wl;
+            // 水の膜は薄いので、ハイライトは小さく鋭く（半乾きでは弱く：金属のように見えないように）
+            gloss = gloss + (150 - gloss) * wl;
+            // 水の膜はまだら：ハイライトが面全体に広がらず、ところどころで光る
+            const pk = patch <= 0.42 ? 0.15 : patch >= 0.68 ? 1 : 0.15 + 0.85 * ((patch - 0.42) / 0.26);
+            specK = specK + ((surf === 2 ? 0.4 : 0.85 * pk) - specK) * wl * wl;
           }
         }
         // 影
@@ -537,7 +573,10 @@
             const fr = 1 - (ndv > 0 ? ndv : 0);
             const fr2 = fr * fr;
             const fres = 0.04 + 0.96 * fr2 * fr2 * fr;
-            const env = (ry2 > 0 ? 0.5 + 0.6 * ry2 : 0.2) * fres * wl * (0.3 + 0.7 * ao) * 0.75;
+            // 空が映るのは上を向いた反射だけ：鱗片の上のふくらみに、やわらかな光の帯ができる
+            // （横向きの反射は奥の木々を映すので暗い。全体を灰色でうすめない）
+            const rk = ry2 <= 0.25 ? 0 : ry2 >= 0.85 ? 1 : ((ry2 - 0.25) / 0.6) * ((ry2 - 0.25) / 0.6) * (3 - 2 * ((ry2 - 0.25) / 0.6));
+            const env = rk * (0.04 + 0.6 * fres) * wl * (0.3 + 0.7 * ao) * (surf === 2 ? 0.4 : 1);
             cr += env * kcR;
             cg += env * kcG;
             cb += env * kcB;
@@ -561,9 +600,6 @@
         if (c < 4) out[idx * 4 + 3] = 120 + c * 30;
       }
     }
-    const t4 = now();
-    this.stats = { geo: t1 - t0, vis: t2 - t1, sm: t3 - t2, shade: t4 - t3, total: t4 - t0, tris: drawn };
-    return { smInfo: useShadow ? smInfo : null, lift: cone.lift, bbox: this.bbox };
   };
 
   function ss(e0, e1, x) {
