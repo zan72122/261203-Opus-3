@@ -51,6 +51,8 @@
   const SHIP0X = 700;                   // 船(キール中央)の初期 x
   const CGY = -36;                      // 重心の局所 y
   const REFX = 640;                     // 視差の基準
+  const CAM0X = 630, CAM0Y = -215;      // 開始時のカメラ
+  const ZOOM_RES = 1.6;                 // 寄りの場面で使うスプライトの解像度倍率
   const WORLD_R = 3300;
   const POST = [266, -118];             // 支綱台
   const ANCHOR_L = [-401, -85];         // 支綱の船側の結び目(局所)
@@ -71,7 +73,7 @@
     cv.width = W; cv.height = H;
     cv.style.width = cssW + 'px'; cv.style.height = cssH + 'px';
     const aspect = cssW / cssH;
-    const boxW = aspect >= 1.25 ? 1500 : aspect <= 0.8 ? 1120 : lerp(1120, 1500, (aspect - 0.8) / 0.45);
+    const boxW = aspect >= 1.25 ? 1350 : aspect <= 0.8 ? 1100 : lerp(1100, 1350, (aspect - 0.8) / 0.45);
     Z0 = Math.min(W / boxW, H / 1000);
     buildSprites();
   }
@@ -134,9 +136,13 @@
   const NCP = CPX.length;
 
   // physics constants
-  const G = 230, MU = 0.022;
+  const G = 260, MU = 0.022;
   const T_DES = 34;
-  const KB = G / (T_DES * SUMW);
+  // 喫水 T_DES で水平に浮くよう、重心 x を浮心に合わせる
+  let VOL0 = 0, MX0 = 0;
+  for (let i = 0; i < NST; i++) { const sub = clamp(T_DES + STB[i], 0, STH[i]); VOL0 += STW[i] * sub * DXS; MX0 += STW[i] * sub * DXS * STX[i]; }
+  const CGX = MX0 / VOL0;
+  const KB = G / VOL0;
   const CDY = 0.75 / SUMW;
   const CX1 = 0.10 / SUMW, CX2 = 0.0016 / SUMW;
   const KC = 45, CC = 2.2;
@@ -147,7 +153,7 @@
   // ================================================================
   const S = {};
   const ship = { x: 0, y: 0, a: SLOPE, vx: 0, vy: 0, va: 0, c: CS, s: SN, held: true, onWays: true, sub: new Float32Array(NST), emit: new Float32Array(NST), slap: false, touched: false, freeT: -1, contacts: 0, press: new Float32Array(NCP) };
-  const cam = { x: REFX, y: -175, z: 1, sx: 0, sy: 0, shake: 0 };
+  const cam = { x: 630, y: -215, z: 1, sx: 0, sy: 0, shake: 0 };
 
   // water heightfield along the launch plane
   const HF = { x0: QUAY, dx: 8, n: 0, h: null, v: null };
@@ -155,24 +161,22 @@
   HF.h = new Float32Array(HF.n); HF.v = new Float32Array(HF.n);
 
   // particles etc.
-  let blobs = [], drops = [], mists = [], foams = [], rings = [], smokes = [], confetti = [], balloons = [], birds = [], timbers = [], glints = [], streamers = [], steams = [];
+  let blobs = [], jets = [], drops = [], mists = [], foams = [], rings = [], smokes = [], confetti = [], balloons = [], birds = [], timbers = [], glints = [], streamers = [], steams = [];
   const rope = { n: 18, px: new Float32Array(18), py: new Float32Array(18), qx: new Float32Array(18), qy: new Float32Array(18), seg: 0, cut: false, bottle: true, acc: 0 };
   let crowd = [], gulls = [], tugs = [];
 
-  function shipOrigin() { // world position of local (0,0)
-    return [ship.x + CGY * ship.s, ship.y - CGY * ship.c];
-  }
+  function shipOrigin() { return L2W(0, 0); } // world position of local (0,0)
   function L2W(lx, ly) {
-    const dy = ly - CGY;
-    return [ship.x + lx * ship.c - dy * ship.s, ship.y + lx * ship.s + dy * ship.c];
+    const dx = lx - CGX, dy = ly - CGY;
+    return [ship.x + dx * ship.c - dy * ship.s, ship.y + dx * ship.s + dy * ship.c];
   }
   function W2L(wx, wy) {
     const dx = wx - ship.x, dy = wy - ship.y;
-    return [dx * ship.c + dy * ship.s, -dx * ship.s + dy * ship.c + CGY];
+    return [dx * ship.c + dy * ship.s + CGX, -dx * ship.s + dy * ship.c + CGY];
   }
   function setShipOrigin(ox, oy, a) {
     ship.a = a; ship.c = Math.cos(a); ship.s = Math.sin(a);
-    ship.x = ox - CGY * ship.s; ship.y = oy + CGY * ship.c;
+    ship.x = ox + CGX * ship.c - CGY * ship.s; ship.y = oy + CGX * ship.s + CGY * ship.c;
   }
 
   function resetState() {
@@ -184,8 +188,8 @@
     ship.vx = ship.vy = ship.va = 0; ship.held = true; ship.onWays = true; ship.slap = false; ship.touched = false; ship.freeT = -1;
     ship.sub.fill(0); ship.emit.fill(0);
     HF.h.fill(0); HF.v.fill(0);
-    blobs = []; drops = []; mists = []; foams = []; rings = []; smokes = []; confetti = []; balloons = []; birds = []; timbers = []; glints = []; streamers = []; steams = [];
-    cam.x = REFX; cam.y = -175; cam.z = 1; cam.shake = 0;
+    blobs = []; jets = []; drops = []; mists = []; foams = []; rings = []; smokes = []; confetti = []; balloons = []; birds = []; timbers = []; glints = []; streamers = []; steams = [];
+    cam.x = CAM0X; cam.y = CAM0Y; cam.z = 1; cam.shake = 0;
     ropeInit();
     initGulls(); initTugs();
     Snd.stopSlide();
@@ -197,16 +201,17 @@
   function buildSprites() {
     const s = Z0;
     SP = {};
-    SP.ship = makeSprite(-446, -224, 414, 8, s, drawShipSprite);
-    SP.cradle = makeSprite(-312, -2, 262, 20, s, drawCradleSprite);
-    SP.slip = makeSprite(150, -126, 1345, 140, s, drawSlipwaySprite);
-    SP.stand = makeSprite(60, -160, 300, -18, s, drawStandSprite);
-    SP.yard = makeSprite(-1500, -400, 1000, -18, s * 0.8, drawYardSprite);
+    SP.ship = makeSprite(-446, -224, 414, 8, s * ZOOM_RES, drawShipSprite);
+    SP.cradle = makeSprite(-312, -2, 262, 20, s * ZOOM_RES, drawCradleSprite);
+    SP.slip = makeSprite(150, -126, 1345, 140, s * ZOOM_RES, drawSlipwaySprite);
+    SP.stand = makeSprite(60, -160, 300, -18, s * ZOOM_RES, drawStandSprite);
+    SP.yard = makeSprite(-1500, -400, 1000, -18, s, drawYardSprite);
     SP.hills = makeSprite(-1600, -330, 2900, HORIZON + 3, s * 0.55, drawHillsSprite);
-    SP.clouds = [0, 1, 2, 3].map(i => makeSprite(-170, -70, 170, 30, s * 0.5, g => drawCloud(g, i)));
-    SP.blob = makeBlobSprite(false);
+    SP.clouds = [0, 1, 2, 3].map(i => makeSprite(-230, -130, 230, 50, s * 0.5, g => drawCloud(g, i)));
+    SP.blobs = [0, 1, 2].map(i => makeLumpSprite(i));
+    SP.shade = makeShadeSprite();
     SP.mist = makeBlobSprite(true);
-    SP.crowd = buildCrowdSprite();
+    SP.crowd = [0, 1, 2].map(pose => buildCrowdSprite(pose));
     SP.tug = makeSprite(-46, -50, 46, 16, s, drawTugSprite);
   }
 
@@ -227,6 +232,36 @@
       gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.7, 'rgba(255,255,255,0.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
       g.fillStyle = gr; g.fillRect(0, 0, n, n);
     }
+    return c;
+  }
+
+  function makeLumpSprite(i) {
+    // 粒状の飛沫テクスチャ（中心は濃く、縁はまだら）
+    const n = 128;
+    const c = document.createElement('canvas'); c.width = c.height = n;
+    const g = c.getContext('2d');
+    const r = rng(300 + i * 31);
+    let gr = g.createRadialGradient(n / 2, n / 2, 0, n / 2, n / 2, n * 0.34);
+    gr.addColorStop(0, 'rgba(255,255,255,0.95)'); gr.addColorStop(0.55, 'rgba(255,255,255,0.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, n, n);
+    for (let k = 0; k < 170; k++) {
+      const a = r() * TAU;
+      const d = Math.abs((r() + r() + r()) / 3 - 0.5) * 2 * n * 0.44;
+      const x = n / 2 + Math.cos(a) * d * (1 + (r() - 0.5) * 0.3), y = n / 2 + Math.sin(a) * d;
+      const f = 1 - d / (n * 0.46);
+      const rad = f * (1.5 + r() * 7) + 0.8;
+      g.fillStyle = `rgba(255,255,255,${(0.3 + 0.65 * f).toFixed(2)})`;
+      g.beginPath(); g.arc(x, y, rad, 0, TAU); g.fill();
+    }
+    return c;
+  }
+  function makeShadeSprite() {
+    const n = 64;
+    const c = document.createElement('canvas'); c.width = c.height = n;
+    const g = c.getContext('2d');
+    const gr = g.createRadialGradient(n / 2, n / 2, 0, n / 2, n / 2, n / 2);
+    gr.addColorStop(0, 'rgba(118,142,162,0.6)'); gr.addColorStop(0.6, 'rgba(130,152,170,0.35)'); gr.addColorStop(1, 'rgba(140,160,178,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, n, n);
     return c;
   }
 
@@ -449,60 +484,75 @@
 
   // ---------------- slipway / land ----------------
   function drawSlipwaySprite(g) {
-    // 陸上部の船台（高い台）
-    const xa = 205, xq = QUAY;
-    let gr = g.createLinearGradient(0, slipY(xa), 0, GROUND);
-    gr.addColorStop(0, '#c9c6bd'); gr.addColorStop(0.6, '#b2afa6'); gr.addColorStop(1, '#8f8c84');
-    g.fillStyle = gr;
-    g.beginPath(); g.moveTo(xa, slipY(xa) + 4); g.lineTo(xq, slipY(xq) + 4); g.lineTo(xq, GROUND + 1); g.lineTo(xa, GROUND + 1); g.closePath(); g.fill();
-    // 継ぎ目と汚れ
-    g.save(); g.clip();
-    g.strokeStyle = 'rgba(70,65,60,0.28)'; g.lineWidth = 0.7;
-    g.beginPath(); for (let x = xa + 40; x < xq; x += 48) { g.moveTo(x, -130); g.lineTo(x, GROUND); } g.stroke();
-    const r = rng(11);
-    for (let i = 0; i < 40; i++) {
-      const x = xa + r() * (xq - xa), w = 2 + r() * 6;
-      gr = g.createLinearGradient(0, slipY(x), 0, slipY(x) + 40 + r() * 40);
-      gr.addColorStop(0, 'rgba(80,70,60,0.18)'); gr.addColorStop(1, 'rgba(80,70,60,0)');
-      g.fillStyle = gr; g.fillRect(x, slipY(x) + 6, w, 80);
+    const xa = 205, xq = QUAY, xe = WAYS1 + 10;
+    // 台の下の地面の影
+    let gr = g.createLinearGradient(0, GROUND - 6, 0, GROUND + 2);
+    gr.addColorStop(0, 'rgba(40,40,40,0)'); gr.addColorStop(1, 'rgba(40,40,40,0.28)');
+    g.fillStyle = gr; g.fillRect(xa - 30, GROUND - 6, xq - xa + 30, 8);
+    // 奥側の橋脚（暗め）
+    for (let x = xa + 48; x < xq - 10; x += 56) {
+      const yt = slipY(x) + 16;
+      g.fillStyle = '#8e8b84'; g.fillRect(x + 14, yt, 9, GROUND - yt + 1);
     }
-    gr = g.createLinearGradient(0, GROUND - 14, 0, GROUND);
-    gr.addColorStop(0, 'rgba(50,45,40,0)'); gr.addColorStop(1, 'rgba(50,45,40,0.35)');
-    g.fillStyle = gr; g.fillRect(xa, GROUND - 14, xq - xa, 14);
-    g.restore();
-    // 端の壁（船台の頭）
-    gr = g.createLinearGradient(xa - 8, 0, xa, 0);
-    gr.addColorStop(0, '#9b988f'); gr.addColorStop(1, '#bdbab1');
-    g.fillStyle = gr; g.fillRect(xa - 6, slipY(xa) + 2, 6, GROUND - slipY(xa) - 1);
-    // 階段（作業員用）
-    g.strokeStyle = '#6f7a80'; g.lineWidth = 1.2;
-    g.beginPath(); g.moveTo(xa - 6, GROUND); g.lineTo(xa - 6 - 0, GROUND);
+    // 筋交い
+    g.strokeStyle = 'rgba(95,92,86,0.9)'; g.lineWidth = 2.2;
+    g.beginPath();
+    for (let x = xa + 20; x < xq - 60; x += 56) {
+      const x2 = x + 56, y1 = slipY(x) + 18, y2 = slipY(x2) + 18;
+      if (y1 > GROUND - 14) continue;
+      g.moveTo(x + 6, y1 + 4); g.lineTo(x2 - 6, Math.min(GROUND - 4, y1 + (GROUND - y1) * 0.85));
+      g.moveTo(x2 - 6, y2 + 4); g.lineTo(x + 6, Math.min(GROUND - 4, y2 + (GROUND - y2) * 0.85));
+    }
     g.stroke();
-    // 上面キャップ
-    g.fillStyle = '#dedbd2';
-    g.beginPath(); g.moveTo(xa - 6, slipY(xa) + 1.5); g.lineTo(xq, slipY(xq) + 1.5); g.lineTo(xq, slipY(xq) + 5); g.lineTo(xa - 6, slipY(xa) + 5); g.closePath(); g.fill();
-
-    // 桟橋部（海の上へ伸びる滑走路）
-    const xe = WAYS1 + 10;
-    gr = g.createLinearGradient(0, -10, 0, 50);
-    gr.addColorStop(0, '#b8b5ac'); gr.addColorStop(1, '#8a877f');
+    // 手前の橋脚
+    for (let x = xa + 20; x < xq - 10; x += 56) {
+      const yt = slipY(x) + 16;
+      if (yt > GROUND - 2) continue;
+      gr = g.createLinearGradient(x - 7, 0, x + 7, 0);
+      gr.addColorStop(0, '#d2cfc6'); gr.addColorStop(0.5, '#bcb9b0'); gr.addColorStop(1, '#93908a');
+      g.fillStyle = gr; g.fillRect(x - 7, yt, 14, GROUND - yt + 1);
+      g.fillStyle = 'rgba(60,55,50,0.25)'; g.fillRect(x - 7, GROUND - 6, 14, 6);
+      g.fillStyle = '#d9d6cd'; g.fillRect(x - 9, yt, 18, 3);
+    }
+    // 頭部の橋台（いちばん高いところ）
+    const yh = slipY(xa);
+    gr = g.createLinearGradient(xa - 26, 0, xa + 10, 0);
+    gr.addColorStop(0, '#a9a69d'); gr.addColorStop(0.6, '#c9c6bd'); gr.addColorStop(1, '#b3b0a7');
+    g.fillStyle = gr; g.fillRect(xa - 24, yh + 2, 34, GROUND - yh - 1);
+    g.strokeStyle = 'rgba(70,65,60,0.3)'; g.lineWidth = 0.7;
+    g.beginPath(); for (let y = yh + 14; y < GROUND; y += 14) { g.moveTo(xa - 24, y); g.lineTo(xa + 10, y); } g.stroke();
+    // 床版（斜めの台）
+    gr = g.createLinearGradient(0, -110, 0, 0);
+    gr.addColorStop(0, '#d8d5cc'); gr.addColorStop(1, '#bfbcb3');
     g.fillStyle = gr;
-    g.beginPath(); g.moveTo(xq, slipY(xq) + 4); g.lineTo(xe, slipY(xe) + 4); g.lineTo(xe, slipY(xe) + 13); g.lineTo(xq, slipY(xq) + 13); g.closePath(); g.fill();
-    // 杭
+    g.beginPath(); g.moveTo(xa - 24, yh + 2); g.lineTo(xe, slipY(xe) + 4); g.lineTo(xe, slipY(xe) + 16); g.lineTo(xa - 24, yh + 16); g.closePath(); g.fill();
+    // 床版の紅白幕（陸上部）
+    const sw = 9;
+    for (let x = xa - 24, k = 0; x < xq; x += sw, k++) {
+      const y0 = slipY(x) + 5.5;
+      g.fillStyle = k % 2 ? '#ffffff' : '#cc1530';
+      g.beginPath(); g.moveTo(x, y0); g.lineTo(x + sw, y0 + sw * TN); g.lineTo(x + sw, y0 + sw * TN + 9); g.lineTo(x, y0 + 9); g.closePath(); g.fill();
+    }
+    g.strokeStyle = '#2b2f6a'; g.lineWidth = 1.4;
+    g.beginPath(); g.moveTo(xa - 24, slipY(xa - 24) + 5.5); g.lineTo(xq, slipY(xq) + 5.5); g.stroke();
+    // 桟橋部の杭
     for (let x = xq + 30; x < xe; x += 46) {
-      const yt = slipY(x) + 13;
+      const yt = slipY(x) + 16;
       gr = g.createLinearGradient(x - 4, 0, x + 4, 0);
       gr.addColorStop(0, '#77736b'); gr.addColorStop(1, '#4e4b46');
       g.fillStyle = gr; g.fillRect(x - 4, yt, 8, 140 - yt);
-      g.fillStyle = 'rgba(40,50,45,0.5)'; g.fillRect(x - 4, -3, 8, 10);
+      g.fillStyle = 'rgba(40,55,45,0.55)'; g.fillRect(x - 4, -3, 8, 10);
     }
-    // 滑走路の木（グランドウェイ）
+    // 滑走路の木（グランドウェイ）＋グリース
     g.fillStyle = '#7a5434';
     g.beginPath(); g.moveTo(WAYS0, slipY(WAYS0)); g.lineTo(xe, slipY(xe)); g.lineTo(xe, slipY(xe) + 4.2); g.lineTo(WAYS0, slipY(WAYS0) + 4.2); g.closePath(); g.fill();
     g.strokeStyle = 'rgba(30,20,10,0.6)'; g.lineWidth = 0.7;
     g.beginPath(); g.moveTo(WAYS0, slipY(WAYS0) + 0.4); g.lineTo(xe, slipY(xe) + 0.4); g.stroke();
-    g.strokeStyle = 'rgba(255,240,200,0.25)'; g.lineWidth = 0.5;
+    g.strokeStyle = 'rgba(255,240,200,0.3)'; g.lineWidth = 0.5;
     g.beginPath(); g.moveTo(WAYS0, slipY(WAYS0) - 0.2); g.lineTo(xe, slipY(xe) - 0.2); g.stroke();
+    // 頭部の手すり
+    g.strokeStyle = '#e8e8e8'; g.lineWidth = 0.8;
+    g.beginPath(); g.moveTo(xa - 24, yh - 6); g.lineTo(xa - 2, yh - 3); for (let x = xa - 24; x <= xa; x += 8) { g.moveTo(x, yh + 2); g.lineTo(x, yh - 6 + (x - xa + 24) * 0.12); } g.stroke();
     // 岸壁の面
     g.fillStyle = '#7d7a72'; g.fillRect(xq - 2, GROUND, 4, 40);
     g.fillStyle = 'rgba(30,45,40,0.6)'; g.fillRect(xq - 2, -4, 4, 6);
@@ -753,60 +803,101 @@
   // ---------------- crowd ----------------
   function genCrowd() {
     const r = rng(42);
-    const rows = [[60, 22, 22], [115, 27, 22], [185, 34, 20], [270, 42, 17], [370, 52, 15], [490, 64, 12]];
-    const shirts = ['#e94b3c', '#f6f6f2', '#3a6fb7', '#f2c14e', '#5aa469', '#e98ab0', '#7c5cbf', '#2d3e50', '#ffffff', '#f08a2c', '#4aa3c9', '#c7d66d'];
-    const hairs = ['#1d1612', '#2a1e17', '#3b2a1e', '#151515', '#4a3a30'];
+    const shirts = ['#e94b3c', '#f6f6f2', '#3a6fb7', '#f2c14e', '#5aa469', '#e98ab0', '#7c5cbf', '#2d3e50', '#ffffff', '#f08a2c', '#4aa3c9', '#c7d66d', '#d8d2c0', '#8a9aa8', '#b8384a'];
+    const hairs = ['#1d1612', '#2a1e17', '#3b2a1e', '#151515', '#4a3a30', '#6a6a6a'];
+    const rowsY = [24, 42, 62, 85, 111, 140, 173, 210, 252, 300, 355, 418, 490, 570];
     const out = [];
-    for (const [fy, hgt, cnt] of rows) {
-      const span = 1180;
-      for (let i = 0; i < cnt; i++) {
-        const x = -360 + (i + r() * 0.8) * (span / cnt);
-        if (x > QUAY + (fy + 20) * 0.12 - hgt * 0.4) continue;
-        const h = hgt * (0.82 + r() * 0.3) * (r() < 0.15 ? 0.68 : 1);
-        out.push({
-          x, fy: fy + (r() - 0.5) * 10, h,
-          shirt: shirts[(r() * shirts.length) | 0], hair: hairs[(r() * hairs.length) | 0],
-          hat: r() < 0.25 ? ['#f4f1e6', '#e8c547', '#d33', '#3a6fb7'][(r() * 4) | 0] : null,
-          flag: r() < 0.35, ph: r() * TAU, sp: 5 + r() * 4, kid: h < hgt * 0.75,
-        });
+    for (const fy0 of rowsY) {
+      const base = 19 + fy0 * 0.118;
+      let x = -440 + r() * base * 0.4;
+      const xmax = QUAY + (fy0 - GROUND) * 0.12 - base * 0.35;
+      while (x < xmax) {
+        const kid = r() < 0.13;
+        const h = base * (kid ? 0.62 : 0.86 + r() * 0.24);
+        if (r() > 0.06) {
+          const p = {
+            x, fy: fy0 + (r() - 0.5) * base * 0.25, h, kid,
+            shirt: shirts[(r() * shirts.length) | 0], hair: hairs[(r() * (kid ? 4 : hairs.length)) | 0],
+            hat: r() < 0.22 ? ['#f4f1e6', '#e8c547', '#d33', '#3a6fb7', '#ffffff'][(r() * 5) | 0] : null,
+            flag: r() < 0.32, act: r() < 0.14 ? 3 : (r() * 3) | 0, ph: r(),
+            balloon: kid && r() < 0.35 ? ['#e8323f', '#ffd23f', '#3fa7ff', '#ff8fb8'][(r() * 4) | 0] : null,
+          };
+          out.push(p);
+          if (!kid && r() < 0.035) out.push({ ...p, x: x + (r() - 0.5) * 2, fy: p.fy - h * 0.8, h: h * 0.56, kid: true, shoulder: true, shirt: shirts[(r() * shirts.length) | 0], hair: hairs[0], hat: null, act: 0, flag: r() < 0.6, balloon: null });
+        }
+        x += base * (0.36 + r() * 0.16);
       }
     }
-    out.sort((a, b) => a.fy - b.fy);
+    out.sort((a, b) => (a.fy + (a.shoulder ? a.h * 1.5 : 0)) - (b.fy + (b.shoulder ? b.h * 1.5 : 0)));
     return out;
   }
-  function buildCrowdSprite() {
-    // 体（腕以外）を事前描画
+  function buildCrowdSprite(pose) {
+    const maxFy = CAM0Y + H / (2 * Z0) + 30 + (cssW < cssH ? 0 : 0);
+    const list = crowd.filter(p => p.fy - p.h * 1.5 < maxFy);
     let minY = 1e9, maxY = -1e9;
-    for (const p of crowd) { minY = Math.min(minY, p.fy - p.h * 1.05); maxY = Math.max(maxY, p.fy); }
-    return makeSprite(-400, minY - 2, QUAY + 80, maxY + 2, Z0, g => {
-      for (const p of crowd) drawPersonBack(g, p);
+    for (const p of list) { minY = Math.min(minY, p.fy - p.h * 1.55); maxY = Math.max(maxY, p.fy); }
+    maxY = Math.min(maxY, maxFy + 10);
+    return makeSprite(-450, minY - 2, QUAY + 90, maxY + 2, Z0, g => {
+      for (const p of list) drawPersonBack(g, p, pose);
     });
   }
-  function drawPersonBack(g, p) {
+  function drawPersonBack(g, p, pose) {
     const { x, fy, h } = p;
+    const skin = '#e0b48f';
     // 脚
-    g.fillStyle = '#2f3540';
-    g.fillRect(x - h * 0.11, fy - h * 0.46, h * 0.09, h * 0.46);
-    g.fillRect(x + h * 0.02, fy - h * 0.46, h * 0.09, h * 0.46);
+    if (!p.shoulder) {
+      g.fillStyle = p.kid ? '#3b4a66' : '#2f3540';
+      g.fillRect(x - h * 0.11, fy - h * 0.46, h * 0.095, h * 0.46);
+      g.fillRect(x + h * 0.015, fy - h * 0.46, h * 0.095, h * 0.46);
+    }
+    // 風船（子ども）
+    if (p.balloon) {
+      const bx = x + h * 0.32, by = fy - h * 1.55;
+      g.strokeStyle = 'rgba(240,240,240,0.8)'; g.lineWidth = h * 0.012;
+      g.beginPath(); g.moveTo(x + h * 0.2, fy - h * 0.5); g.lineTo(bx, by + h * 0.18); g.stroke();
+      g.fillStyle = p.balloon; g.beginPath(); g.ellipse(bx, by, h * 0.15, h * 0.19, 0, 0, TAU); g.fill();
+      g.fillStyle = 'rgba(255,255,255,0.5)'; g.beginPath(); g.ellipse(bx - h * 0.05, by - h * 0.07, h * 0.03, h * 0.06, -0.4, 0, TAU); g.fill();
+    }
     // 胴
     g.fillStyle = p.shirt;
-    g.beginPath(); rrect(g, x - h * 0.17, fy - h * 0.84, h * 0.34, h * 0.42, h * 0.07); g.fill();
-    g.fillStyle = 'rgba(0,0,0,0.12)'; g.fillRect(x + h * 0.06, fy - h * 0.8, h * 0.1, h * 0.36);
-    // 首
-    g.fillStyle = '#e0b48f'; g.fillRect(x - h * 0.04, fy - h * 0.9, h * 0.08, h * 0.08);
-    // 頭（後ろ姿）
-    g.fillStyle = p.hair; g.beginPath(); g.arc(x, fy - h * 0.95, h * 0.1, 0, TAU); g.fill();
-    g.fillStyle = '#e0b48f'; g.beginPath(); g.ellipse(x - h * 0.1, fy - h * 0.94, h * 0.02, h * 0.03, 0, 0, TAU); g.ellipse(x + h * 0.1, fy - h * 0.94, h * 0.02, h * 0.03, 0, 0, TAU); g.fill();
+    g.beginPath(); rrect(g, x - h * 0.175, fy - h * 0.85, h * 0.35, h * 0.43, h * 0.08); g.fill();
+    g.fillStyle = 'rgba(0,0,0,0.13)'; g.fillRect(x + h * 0.06, fy - h * 0.81, h * 0.1, h * 0.37);
+    g.fillStyle = 'rgba(255,255,255,0.12)'; g.fillRect(x - h * 0.16, fy - h * 0.83, h * 0.07, h * 0.3);
+    // 首と頭（後ろ姿）
+    g.fillStyle = skin; g.fillRect(x - h * 0.04, fy - h * 0.91, h * 0.08, h * 0.08);
+    g.fillStyle = p.hair; g.beginPath(); g.arc(x, fy - h * 0.96, h * 0.105, 0, TAU); g.fill();
+    g.fillStyle = skin; g.beginPath(); g.ellipse(x - h * 0.103, fy - h * 0.95, h * 0.022, h * 0.032, 0, 0, TAU); g.ellipse(x + h * 0.103, fy - h * 0.95, h * 0.022, h * 0.032, 0, 0, TAU); g.fill();
     if (p.hat) {
       g.fillStyle = p.hat;
-      g.beginPath(); g.ellipse(x, fy - h * 0.99, h * 0.11, h * 0.07, 0, Math.PI, TAU); g.fill();
-      g.fillRect(x - h * 0.14, fy - h * 0.995, h * 0.28, h * 0.025);
+      g.beginPath(); g.ellipse(x, fy - h * 1.0, h * 0.115, h * 0.075, 0, Math.PI, TAU); g.fill();
+      g.fillRect(x - h * 0.15, fy - h * 1.005, h * 0.3, h * 0.028);
     }
-    // 下ろした腕
-    g.strokeStyle = p.shirt; g.lineWidth = h * 0.075;
-    g.beginPath(); g.moveTo(x - h * 0.16, fy - h * 0.78); g.lineTo(x - h * 0.19, fy - h * 0.6); g.moveTo(x + h * 0.16, fy - h * 0.78); g.lineTo(x + h * 0.19, fy - h * 0.6); g.stroke();
-    g.strokeStyle = '#e0b48f'; g.lineWidth = h * 0.06;
-    g.beginPath(); g.moveTo(x - h * 0.19, fy - h * 0.6); g.lineTo(x - h * 0.2, fy - h * 0.48); g.moveTo(x + h * 0.19, fy - h * 0.6); g.lineTo(x + h * 0.2, fy - h * 0.48); g.stroke();
+    // 腕
+    const sh = fy - h * 0.79;
+    const arm = (side, ang, len1, len2, bend, holdFlag) => {
+      // ang: 0=下, π=上（左右対称に side で反転）
+      const sx = x + side * h * 0.16;
+      const ex = sx + side * Math.sin(ang) * h * len1, ey = sh + Math.cos(ang) * h * len1;
+      const a2 = ang + bend;
+      const hx = ex + side * Math.sin(a2) * h * len2, hy = ey + Math.cos(a2) * h * len2;
+      g.strokeStyle = p.shirt; g.lineWidth = h * 0.085;
+      g.beginPath(); g.moveTo(sx, sh); g.lineTo(ex, ey); g.stroke();
+      g.strokeStyle = skin; g.lineWidth = h * 0.065;
+      g.beginPath(); g.moveTo(ex, ey); g.lineTo(hx, hy); g.stroke();
+      if (holdFlag) {
+        g.strokeStyle = '#6b5030'; g.lineWidth = h * 0.022;
+        g.beginPath(); g.moveTo(hx, hy + h * 0.04); g.lineTo(hx, hy - h * 0.32); g.stroke();
+        const lean = side * (pose === 1 ? 0.03 : -0.03) * h;
+        g.fillStyle = '#ffffff'; g.beginPath(); g.moveTo(hx, hy - h * 0.32); g.lineTo(hx + h * 0.26, hy - h * 0.32 + lean); g.lineTo(hx + h * 0.26, hy - h * 0.15 + lean); g.lineTo(hx, hy - h * 0.15); g.closePath(); g.fill();
+        g.fillStyle = '#d0102c'; g.beginPath(); g.arc(hx + h * 0.13, hy - h * 0.235 + lean * 0.5, h * 0.048, 0, TAU); g.fill();
+      }
+    };
+    const act = pose === 0 ? 3 : p.act;
+    const alt = (pose === 1) !== (p.ph > 0.5);
+    if (act === 3) { arm(-1, 0.18, 0.2, 0.2, 0.02, false); arm(1, 0.18, 0.2, 0.2, 0.02, p.flag && pose === 0 && p.ph < 0.3); }
+    else if (act === 0) { const a = alt ? 2.75 : 2.45; arm(-1, a, 0.22, 0.2, alt ? 0.15 : 0.35, false); arm(1, a, 0.22, 0.2, alt ? 0.15 : 0.35, p.flag); }
+    else if (act === 1) { arm(-1, 0.2, 0.2, 0.2, 0.0, false); arm(1, alt ? 2.9 : 2.4, 0.22, 0.2, alt ? -0.1 : 0.45, p.flag); }
+    else { const a = alt ? 1.9 : 2.2; arm(-1, a, 0.2, 0.17, alt ? 1.0 : 0.6, false); arm(1, a, 0.2, 0.17, alt ? 1.0 : 0.6, p.flag); }
   }
 
   // ================================================================
@@ -872,7 +963,7 @@
     const c = Math.cos(ship.a), s = Math.sin(ship.a); ship.c = c; ship.s = s;
     let fx = 0, fy = G, tq = 0;
     for (let i = 0; i < NST; i++) {
-      const lx = STX[i], w = STW[i];
+      const lx = STX[i] - CGX, w = STW[i];
       const dy = STB[i] - CGY;
       const rx = lx * c - dy * s, ry = lx * s + dy * c;
       const wx = ship.x + rx, wy = ship.y + ry;
@@ -894,7 +985,7 @@
       let any = false;
       const dy = CRADLE - CGY;
       for (let k = 0; k < NCP; k++) {
-        const lx = CPX[k];
+        const lx = CPX[k] - CGX;
         const rx = lx * c - dy * s, ry = lx * s + dy * c;
         const wx = ship.x + rx, wy = ship.y + ry;
         ship.press[k] = 0;
@@ -914,8 +1005,8 @@
       if (!any) leaveWays();
     } else {
       // 引き鎖とタグの減速
-      if (ship.vx > 0) fx -= Math.min(ship.vx * 0.12, 7);
-      fx += (shipRestX() - ship.x) * 0.004 - ship.vx * 0.02 * (S.calmT >= 0 ? 1 : 0);
+      if (ship.vx > 0) fx -= Math.min(ship.vx * 0.32, 19);
+      fx += (shipRestX() - ship.x) * 0.006 - ship.vx * 0.03 * (S.calmT >= 0 ? 1 : 0);
     }
     ship.contacts = contacts;
     ship.vx += fx * h; ship.vy += fy * h; ship.va += tq / IZ * h;
@@ -931,7 +1022,7 @@
       for (let i = NST - 1; i >= 0; i--) if (ship.sub[i] > 0) { ship.touched = true; const [wx] = L2W(STX[i], STB[i]); firstTouch(wx); break; }
     }
   }
-  function shipRestX() { return 1880; }
+  function shipRestX() { return 1780; }
 
   function release() {
     ship.held = false; S.tRelease = S.t; S.phase = 'slide';
@@ -966,30 +1057,43 @@
   //  splash particles
   // ================================================================
   function splashBurst(x, y, power, dir) {
-    const nb = Math.round(150 * power), nd = Math.round(320 * power), nm = Math.round(26 * power);
+    const sq = Math.sqrt(power);
+    const nb = Math.round(130 * power), nj = Math.round(150 * power), nd = Math.round(300 * power), nm = Math.round(28 * power);
+    // 白い塊（水の本体）
     for (let i = 0; i < nb; i++) {
       const u = (Math.random() * 2 - 1);
-      const cf = 1 - 0.6 * u * u;
-      const big = Math.random();
+      const cf = 1 - 0.55 * u * u;
       blobs.push({
-        x: x + u * 150 * power + dir * R(-10, 50), y: y + R(-6, 6),
-        vx: u * R(50, 170) * power + dir * R(10, 120) * power,
-        vy: -R(0.45, 1.0) * 640 * Math.sqrt(power) * cf,
-        r: R(16, 30) * (0.7 + power * 0.5) * (big < 0.15 ? 1.6 : 1), gr: R(14, 34), life: 0, max: R(2.4, 3.8), delay: R(0, 0.45),
+        x: x + u * 130 * power + dir * R(-10, 40), y: y + R(-6, 6),
+        vx: u * R(40, 160) * power + dir * R(10, 110) * power,
+        vy: -R(0.4, 1.0) * 650 * sq * cf,
+        r: R(18, 34) * (0.7 + power * 0.5) * (Math.random() < 0.15 ? 1.5 : 1), gr: R(16, 36), life: 0, max: R(2.6, 4.0), delay: R(0, 0.5), v: (Math.random() * 3) | 0, ft: 0,
       });
+    }
+    // 噴流（放射状の筋）
+    for (let i = 0; i < nj; i++) {
+      const u = (Math.random() * 2 - 1);
+      const ang = -Math.PI / 2 + u * 0.95 + dir * 0.12;
+      const sp = R(0.45, 1.0) * 860 * sq * (1 - 0.35 * u * u);
+      jets.push({ x: x + u * 90 * power + R(-10, 10), y: y + R(-4, 4), vx: Math.cos(ang) * sp + dir * R(0, 60), vy: Math.sin(ang) * sp, life: 0, max: R(1.4, 2.6), w: (Math.random() * 3) | 0, delay: R(0, 0.35) });
     }
     for (let i = 0; i < nd; i++) {
       const u = (Math.random() * 2 - 1);
       drops.push({
         x: x + u * 170 * power, y: y + R(-4, 4),
-        vx: u * R(60, 260) * power + dir * R(0, 140) * power, vy: -R(0.3, 1.0) * 720 * Math.sqrt(power) * (1 - 0.5 * u * u),
+        vx: u * R(60, 260) * power + dir * R(0, 140) * power, vy: -R(0.3, 1.0) * 760 * sq * (1 - 0.5 * u * u),
         life: -R(0, 0.5), max: R(1.6, 3.2), s: R(1.2, 3.2),
       });
     }
-    for (let i = 0; i < nm; i++) {
-      mists.push({ x: x + R(-160, 160) * power, y: y - R(40, 260) * power, vx: R(-20, 30), vy: R(-30, -8), r: R(60, 130) * power, life: -R(0.4, 1.5), max: R(6, 10) });
+    // 水面に広がる白い泡の盛り上がり
+    for (let i = 0; i < 26 * power; i++) {
+      const u = (Math.random() * 2 - 1);
+      blobs.push({ x: x + u * 120 * power, y: y, vx: u * R(60, 190) * power + dir * R(0, 50), vy: 0, r: R(30, 60) * (0.6 + power * 0.5), gr: R(14, 30), life: 0, max: R(3.5, 6.5), delay: R(0, 0.6), v: (Math.random() * 3) | 0, ft: 0, surf: true });
     }
-    for (let i = 0; i < 14 * power; i++) foams.push({ x: x + R(-200, 200) * power, z: R(-6, 40), r: R(20, 60), a: 0.9, life: 0, max: R(12, 22), vx: R(-6, 10) });
+    for (let i = 0; i < nm; i++) {
+      mists.push({ x: x + R(-170, 170) * power, y: y - R(40, 300) * power, vx: R(-20, 30), vy: R(-30, -8), r: R(70, 150) * power, life: -R(0.4, 1.6), max: R(6, 10) });
+    }
+    for (let i = 0; i < 16 * power; i++) foams.push({ x: x + R(-220, 220) * power, z: R(-6, 46), r: R(24, 70), a: 0.9, life: 0, max: R(14, 24), vx: R(-6, 10) });
   }
   function addRing(x, power) { rings.push({ x, r: 10, a: 0.5 * power + 0.2, v: 70 + 30 * power, life: 0, max: 7 + power * 3 }); }
 
@@ -1007,7 +1111,7 @@
       let cnt = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0);
       cnt = Math.min(cnt, 6);
       for (let k = 0; k < cnt; k++) {
-        if (blobs.length < 520 && Math.random() < 0.55) blobs.push({ x: wx + R(-8, 8), y: sy, vx: ship.vx * R(0.2, 0.9) + R(-40, 40), vy: -R(60, 140 + sp * 1.3), r: R(8, 16), gr: R(10, 22), life: 0, max: R(1.2, 2.2), delay: 0 });
+        if (blobs.length < 520 && Math.random() < 0.55) blobs.push({ x: wx + R(-8, 8), y: sy, vx: ship.vx * R(0.2, 0.9) + R(-40, 40), vy: -R(60, 140 + sp * 1.3), r: R(8, 16), gr: R(10, 22), life: 0, max: R(1.2, 2.2), delay: 0, v: k % 3, ft: 0 });
         if (drops.length < 1100) drops.push({ x: wx + R(-8, 8), y: sy, vx: ship.vx * R(0.2, 1.1) + R(-60, 60), vy: -R(80, 160 + sp * 1.8), life: 0, max: R(0.8, 1.8), s: R(1.2, 2.6) });
       }
       if (Math.random() < e * 0.05 && foams.length < 160) foams.push({ x: wx, z: R(-4, 20), r: R(14, 34), a: 0.8, life: 0, max: R(8, 16), vx: R(-4, 4) });
@@ -1019,7 +1123,8 @@
       const n = 26 * k * dt * 10;
       for (let i = 0; i < n; i++) {
         if (blobs.length > 520) break;
-        blobs.push({ x: wx + R(-10, 40), y: surfY(wx) + R(-4, 4), vx: ship.vx * R(0.9, 1.4) + R(-30, 50), vy: -R(120, 330) * (0.4 + k), r: R(14, 26), gr: R(14, 30), life: 0, max: R(1.4, 2.6), delay: 0 });
+        blobs.push({ x: wx + R(-20, 70), y: surfY(wx) + R(-4, 4), vx: ship.vx * R(0.9, 1.4) + R(-30, 50), vy: -R(120, 330) * (0.4 + k), r: R(14, 26), gr: R(14, 30), life: 0, max: R(1.4, 2.6), delay: 0, v: i % 3, ft: 0 });
+        if (Math.random() < 0.5 && jets.length < 400) jets.push({ x: wx + R(0, 30), y: surfY(wx), vx: ship.vx * R(0.8, 1.5) + R(0, 80), vy: -R(150, 420) * (0.4 + k), life: 0, max: R(0.8, 1.6), w: (Math.random() * 3) | 0, delay: 0 });
       }
     }
   }
@@ -1030,14 +1135,30 @@
       const b = blobs[i];
       if (b.delay > 0) { b.delay -= dt; continue; }
       b.life += dt;
+      if (b.surf) {
+        b.vx *= Math.exp(-0.9 * dt); b.x += b.vx * dt; b.r += b.gr * dt * 0.6;
+        b.y = surfY(b.x) - b.r * 0.18;
+        if (b.life > b.max) { blobs[i] = blobs[blobs.length - 1]; blobs.pop(); }
+        continue;
+      }
       b.vy += 330 * dt;
       const k = Math.exp(-0.55 * dt);
       b.vx *= k; b.vy *= Math.exp(-0.3 * dt);
       b.x += b.vx * dt; b.y += b.vy * dt; b.r += b.gr * dt;
-      if (b.life > b.max || (b.vy > 0 && b.y > surfY(b.x) + 6)) {
+      if (b.vy > 0) b.ft = (b.ft || 0) + dt;
+      if (b.life > b.max || b.ft > 1.6 || (b.vy > 0 && b.y > surfY(b.x) + 6)) {
         if (b.y > -20 && Math.random() < 0.08 && foams.length < 160) foams.push({ x: b.x, z: R(0, 30), r: R(12, 30), a: 0.7, life: 0, max: R(6, 12), vx: R(-4, 4) });
         blobs[i] = blobs[blobs.length - 1]; blobs.pop();
       }
+    }
+    for (let i = jets.length - 1; i >= 0; i--) {
+      const j = jets[i];
+      if (j.delay > 0) { j.delay -= dt; continue; }
+      j.life += dt;
+      j.vy += 380 * dt; j.vx *= Math.exp(-0.35 * dt); j.vy *= Math.exp(-0.2 * dt);
+      j.x += j.vx * dt; j.y += j.vy * dt;
+      if (Math.random() < dt * 6 && drops.length < 1100) drops.push({ x: j.x, y: j.y, vx: j.vx * 0.6 + R(-30, 30), vy: j.vy * 0.6 + R(-30, 30), life: 0, max: R(0.6, 1.4), s: R(1.2, 2.4) });
+      if (j.life > j.max || (j.vy > 0 && j.y > surfY(j.x))) { jets[i] = jets[jets.length - 1]; jets.pop(); }
     }
     for (let i = drops.length - 1; i >= 0; i--) {
       const d = drops[i];
@@ -1167,7 +1288,7 @@
     rope.bottle = false; S.tBreak = S.t;
     Snd.glass();
     for (let i = 0; i < 26; i++) glints.push({ x, y, vx: R(-140, 60), vy: R(-170, 30), life: 0, max: R(0.5, 1.1), c: i % 3 ? '#e9fff0' : '#7fc89a' });
-    for (let i = 0; i < 26; i++) blobs.push({ x: x + R(-4, 4), y: y + R(-4, 4), vx: R(-90, 30), vy: R(-110, 10), r: R(3, 7), gr: R(6, 14), life: 0, max: R(0.7, 1.4), delay: 0 });
+    for (let i = 0; i < 26; i++) blobs.push({ x: x + R(-4, 4), y: y + R(-4, 4), vx: R(-90, 30), vy: R(-110, 10), r: R(3, 7), gr: R(6, 14), life: 0, max: R(0.7, 1.4), delay: 0, v: i % 3, ft: 0 });
     for (let i = 0; i < 30; i++) drops.push({ x, y, vx: R(-150, 60), vy: R(-180, 20), life: 0, max: R(0.6, 1.2), s: R(1, 2), gold: true });
   }
   function kusuW() { return L2W(KUSU_L[0], KUSU_L[1]); }
@@ -1262,7 +1383,7 @@
       S.axe = clamp(tc / 0.2, 0, 1);
       if (!rope.cut && tc >= 0.2) cutRope();
       if (S.kusuT < 0 && ((S.tBreak >= 0 && S.t - S.tBreak > 0.12) || tc > 1.5)) openKusudama();
-      if (ship.held && tc >= 2.1) release();
+      if (ship.held && tc >= 2.2) release();
     }
     let rem = dt;
     while (rem > 1e-6) { const h = Math.min(rem, 1 / 240); shipStep(h); rem -= h; }
@@ -1286,7 +1407,7 @@
     if (S.phase === 'free' || S.phase === 'calm') {
       tugs[0].tx = ship.x + 470; tugs[1].tx = ship.x + 150;
     }
-    for (const tg of tugs) { tg.x += clamp(tg.tx - tg.x, -40, 40) * dt * 0.6; tg.ph += dt; }
+    for (const tg of tugs) { tg.x += clamp((tg.tx - tg.x) * 0.5, -55, 55) * dt; tg.ph += dt; }
 
     // 歓声
     S.cheer += (S.cheerTarget - S.cheer) * (1 - Math.exp(-dt * 2));
@@ -1300,16 +1421,20 @@
 
   function viewHalf() { const z = Z0 * cam.z; return [W / 2 / z, H / 2 / z]; }
   function updateCam(dt) {
-    const [hw, hh] = viewHalf();
-    let tx = REFX, ty = -175, tz = 1;
     const portrait = cssW < cssH;
-    if (!ship.held) {
-      tx = Math.max(REFX, ship.x + (portrait ? 80 : 180));
-      if (S.phase === 'calm' || S.phase === 'free') tx = ship.x + (portrait ? 30 : -20);
+    let tx = CAM0X, ty = CAM0Y, tz = 1, rate = 0.9;
+    const tc = S.tCut >= 0 ? S.t - S.tCut : -1;
+    if (tc >= 0 && tc < 2.9) { tx = 312; ty = -182; tz = portrait ? 1.45 : 1.7; rate = 3.0; }
+    else if (!ship.held) {
+      tx = Math.max(CAM0X, ship.x + (portrait ? 90 : 190));
+      if (S.phase === 'calm' || S.phase === 'free') tx = ship.x + (portrait ? 10 : -110);
+      rate = S.phase === 'slide' ? 1.4 : 0.8;
     }
-    tz = 1 - 0.08 * smooth(clamp(S.splashZoom * 1.4, 0, 1));
-    const k = 1 - Math.exp(-dt * (S.phase === 'slide' ? 1.3 : 0.9));
-    cam.x += (tx - cam.x) * k; cam.y += (ty - cam.y) * k; cam.z += (tz - cam.z) * (1 - Math.exp(-dt * 1.5));
+    tz *= 1 - 0.08 * smooth(clamp(S.splashZoom * 1.4, 0, 1));
+    const k = 1 - Math.exp(-dt * rate);
+    cam.x += (tx - cam.x) * k; cam.y += (ty - cam.y) * k;
+    cam.z += (tz - cam.z) * (1 - Math.exp(-dt * (tz > cam.z ? 3.2 : 1.1)));
+    const [hw] = viewHalf();
     cam.x = clamp(cam.x, -600 + hw, WORLD_R - 200 - hw);
     cam.shake *= Math.exp(-dt * 3);
     cam.sx = (Math.random() - 0.5) * cam.shake; cam.sy = (Math.random() - 0.5) * cam.shake;
@@ -1451,15 +1576,18 @@
   }
   function drawRingsHalf(near) {
     if (!rings.length) return;
-    ctx.lineWidth = 2;
     for (const r of rings) {
-      const a = r.a * (1 - r.life / r.max);
+      const a = r.a * (1 - r.life / r.max) * Math.min(1, r.life * 2);
       if (a <= 0.01) continue;
-      ctx.strokeStyle = `rgba(255,255,255,${(a * (near ? 0.6 : 0.35)).toFixed(3)})`;
-      ctx.beginPath();
-      if (near) ctx.ellipse(r.x, surfY(r.x) + 2, r.r, r.r * 0.24, 0, 0.05, Math.PI - 0.05);
-      else ctx.ellipse(r.x, 0, r.r, r.r * 0.09, 0, Math.PI + 0.05, TAU - 0.05);
-      ctx.stroke();
+      for (let k = 0; k < 3; k++) {
+        const rr = r.r * (1 - k * 0.07);
+        ctx.lineWidth = (near ? 3.2 : 1.8) * (1 - k * 0.25);
+        ctx.strokeStyle = `rgba(235,248,255,${(a * (near ? 0.32 : 0.22) * (1 - k * 0.3)).toFixed(3)})`;
+        ctx.beginPath();
+        if (near) ctx.ellipse(r.x, surfY(r.x) + 2, rr, rr * 0.22, 0, 0.05, Math.PI - 0.05);
+        else ctx.ellipse(r.x, 0, rr, rr * 0.08, 0, Math.PI + 0.05, TAU - 0.05);
+        ctx.stroke();
+      }
     }
   }
 
@@ -1671,15 +1799,15 @@
   }
   function drawReflection(xa, xb) {
     if (ship.held) return;
+    const ra = ship.onWays ? 0.25 : Math.min(1, 0.25 + (S.t - ship.freeT) * 0.25);
     const [ox, oy] = shipOrigin();
     const [sx0] = L2W(-420, 0), [sx1] = L2W(410, 0);
     if (sx1 < xa || sx0 > xb) return;
-    const alpha = 0.16;
     ctx.save();
-    ctx.globalAlpha = alpha;
-    const strips = 12, sh = 9;
+    const strips = 14, sh = 9;
     for (let k = 0; k < strips; k++) {
       const y0 = 2 + k * sh;
+      ctx.globalAlpha = 0.2 * ra * (1 - k / strips);
       ctx.save();
       ctx.beginPath(); ctx.rect(Math.max(QUAY, sx0 - 20), y0, sx1 - sx0 + 40, sh + 0.5); ctx.clip();
       const off = Math.sin(S.t * 1.6 + k * 0.9) * (1 + k * 0.5);
@@ -1849,38 +1977,10 @@
 
   function drawCrowd(vx0, vx1) {
     if (!SP.crowd || vx0 > QUAY + 80) return;
-    blit(ctx, SP.crowd);
     const ch = S.cheer;
-    if (ch < 0.05) return;
-    // 上げた腕と旗（動的）
-    ctx.lineCap = 'round';
-    for (const p of crowd) {
-      if (p.x < vx0 - 40 || p.x > vx1 + 40) continue;
-      const { x, fy, h } = p;
-      const up = ch * (0.6 + 0.4 * Math.sin(S.t * p.sp + p.ph));
-      if (up < 0.25) continue;
-      const bounce = Math.max(0, Math.sin(S.t * p.sp * 0.8 + p.ph)) * h * 0.04 * ch;
-      const sy = fy - h * 0.78 - bounce;
-      const w = Math.sin(S.t * p.sp * 1.3 + p.ph) * h * 0.08;
-      ctx.strokeStyle = p.shirt; ctx.lineWidth = h * 0.08;
-      ctx.beginPath();
-      ctx.moveTo(x - h * 0.15, sy); ctx.lineTo(x - h * 0.28 + w, sy - h * 0.3 * up);
-      ctx.moveTo(x + h * 0.15, sy); ctx.lineTo(x + h * 0.28 - w, sy - h * 0.3 * up);
-      ctx.stroke();
-      ctx.strokeStyle = '#e0b48f'; ctx.lineWidth = h * 0.065;
-      ctx.beginPath();
-      ctx.moveTo(x - h * 0.28 + w, sy - h * 0.3 * up); ctx.lineTo(x - h * 0.3 + w * 1.4, sy - h * 0.42 * up);
-      ctx.moveTo(x + h * 0.28 - w, sy - h * 0.3 * up); ctx.lineTo(x + h * 0.3 - w * 1.4, sy - h * 0.42 * up);
-      ctx.stroke();
-      if (p.flag) {
-        const fx = x + h * 0.3 - w * 1.4, fyy = sy - h * 0.42 * up;
-        ctx.strokeStyle = '#6b5030'; ctx.lineWidth = h * 0.02;
-        ctx.beginPath(); ctx.moveTo(fx, fyy + h * 0.05); ctx.lineTo(fx, fyy - h * 0.3); ctx.stroke();
-        const fl = Math.sin(S.t * 10 + p.ph) * h * 0.03;
-        ctx.fillStyle = '#ffffff'; ctx.fillRect(fx, fyy - h * 0.3 + fl * 0.2, h * 0.24, h * 0.16);
-        ctx.fillStyle = '#d0102c'; ctx.beginPath(); ctx.arc(fx + h * 0.12, fyy - h * 0.22 + fl * 0.2, h * 0.045, 0, TAU); ctx.fill();
-      }
-    }
+    let idx = 0;
+    if (ch > 0.3) idx = 1 + (Math.floor(S.t * 3.4) & 1);
+    blit(ctx, SP.crowd[idx]);
   }
 
   function drawStreamers() {
@@ -1903,15 +2003,49 @@
       ctx.globalAlpha = a;
       ctx.drawImage(SP.mist, m.x - m.r, m.y - m.r, m.r * 2, m.r * 2);
     }
-    // 白い塊
-    for (const b of blobs) {
-      if (b.delay > 0) continue;
+    // 噴流
+    ctx.lineCap = 'round';
+    const JW = [2.6, 4.6, 7.5];
+    for (let pass = 0; pass < 2; pass++) {
+      for (let wb = 0; wb < 3; wb++) {
+        ctx.strokeStyle = pass === 0 ? 'rgba(255,255,255,0.85)' : 'rgba(245,250,252,0.38)';
+        ctx.lineWidth = JW[wb];
+        ctx.beginPath();
+        let any = false;
+        for (const j of jets) {
+          if (j.delay > 0 || j.w !== wb || ((j.vy > 0) !== (pass === 1))) continue;
+          const t = Math.min(1, j.life * 5);
+          ctx.moveTo(j.x, j.y); ctx.lineTo(j.x - j.vx * 0.05 * t, j.y - j.vy * 0.05 * t); any = true;
+        }
+        if (any) ctx.stroke();
+      }
+    }
+    // 白い塊（先に陰、次に白：陰は外縁にだけ残る）
+    const blobAlpha = b => {
       const t = b.life / b.max;
       let a = Math.min(1, b.life * 8) * (t < 0.55 ? 1 : 1 - (t - 0.55) / 0.45);
-      if (b.vy > 0) a *= 0.85;
+      if (b.ft > 0) a *= Math.max(0, 1 - b.ft / 1.6) * 0.9;
+      return a;
+    };
+    for (const b of blobs) {
+      if (b.delay > 0 || b.surf || b.r < 10) continue;
+      const a = blobAlpha(b);
+      if (a < 0.05) continue;
+      ctx.globalAlpha = a * 0.55;
+      ctx.drawImage(SP.shade, b.x - b.r * 0.75, b.y - b.r * 0.6, b.r * 1.9, b.r * 1.9);
+    }
+    for (const b of blobs) {
+      if (b.delay > 0) continue;
+      const a = blobAlpha(b);
       if (a < 0.02) continue;
       ctx.globalAlpha = a;
-      ctx.drawImage(SP.blob, b.x - b.r, b.y - b.r, b.r * 2, b.r * 2);
+      const img = SP.blobs[b.v || 0];
+      if (b.surf) ctx.drawImage(img, b.x - b.r * 1.4, b.y - b.r * 0.55, b.r * 2.8, b.r * 1.1);
+      else {
+        const st = b.vy < 0 ? Math.min(0.28, -b.vy / 1100) : 0;
+        const w = b.r * 2 * (1 - st * 0.45), h = b.r * 2 * (1 + st);
+        ctx.drawImage(img, b.x - w / 2, b.y - h / 2, w, h);
+      }
     }
     // 水滴
     ctx.globalAlpha = 0.9;
@@ -2214,7 +2348,7 @@
 
   window.__f75 = {
     S, ship, cam, perf, paused: false,
-    get counts() { return { blobs: blobs.length, drops: drops.length, mists: mists.length, foams: foams.length, confetti: confetti.length, balloons: balloons.length }; },
+    get counts() { return { blobs: blobs.length, jets: jets.length, drops: drops.length, mists: mists.length, foams: foams.length, confetti: confetti.length, balloons: balloons.length }; },
     cut: doCut,
     step(sec, dt) { dt = dt || 1 / 60; const n = Math.round(sec / dt); for (let i = 0; i < n; i++) update(dt); render(); },
     render,
