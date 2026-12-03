@@ -191,21 +191,31 @@ var F72JUNK = (function () {
       dirt(c, s, 5, 5);
     }
   };
-  // サメの歯（本物の化石）
+  // サメの歯（本物の化石）：幅の広い三角の歯と、茶色い根
   T.tooth = {
     real: true, draw(c, s) {
-      shadow(c, s, s * 0.55, s * 0.78);
+      shadow(c, s, s * 0.62, s * 0.74);
       // 根
-      c.fillStyle = lin(c, 0, s * 0.3, 0, s * 0.7, [[0, '#a08060'], [1, '#6a5038']]);
-      c.beginPath(); c.moveTo(-s * 0.55, s * 0.35); c.quadraticCurveTo(-s * 0.5, s * 0.72, -s * 0.15, s * 0.62); c.quadraticCurveTo(0, s * 0.5, s * 0.15, s * 0.62); c.quadraticCurveTo(s * 0.5, s * 0.72, s * 0.55, s * 0.35); c.closePath(); c.fill();
-      // 歯（ぎざぎざのふち）
-      c.beginPath(); c.moveTo(-s * 0.5, s * 0.38);
-      const n = 9;
-      for (let i = 1; i <= n; i++) { const u = i / n; c.lineTo(-s * 0.5 * (1 - u) + (i % 2 ? -s * 0.03 : 0), s * 0.38 - u * s * 1.18); }
-      for (let i = n - 1; i >= 0; i--) { const u = i / n; c.lineTo(s * 0.5 * (1 - u) + (i % 2 ? s * 0.03 : 0), s * 0.38 - u * s * 1.18); }
-      c.closePath();
-      c.fillStyle = lin(c, -s * 0.5, -s * 0.5, s * 0.5, s * 0.4, [[0, '#8a8a92'], [0.35, '#4a4a54'], [0.7, '#2c2c34'], [1, '#18181e']]); c.fill();
-      c.fillStyle = 'rgba(230,235,255,0.45)'; c.beginPath(); c.moveTo(-s * 0.3, s * 0.25); c.lineTo(-s * 0.05, -s * 0.62); c.lineTo(-s * 0.12, s * 0.25); c.closePath(); c.fill();
+      c.fillStyle = lin(c, 0, s * 0.25, 0, s * 0.72, [[0, '#b89068'], [1, '#6e5034']]);
+      c.beginPath(); c.moveTo(-s * 0.66, s * 0.3); c.quadraticCurveTo(-s * 0.66, s * 0.7, -s * 0.28, s * 0.66); c.quadraticCurveTo(0, s * 0.48, s * 0.28, s * 0.66); c.quadraticCurveTo(s * 0.66, s * 0.7, s * 0.66, s * 0.3); c.closePath(); c.fill();
+      // 歯の部分（ふちに細かいぎざぎざ）
+      const tipX = s * 0.08, tipY = -s * 0.86, n = 14;
+      c.beginPath(); c.moveTo(-s * 0.62, s * 0.34);
+      for (let i = 1; i < n; i++) {
+        const u = i / n, x = -s * 0.62 + (tipX + s * 0.62) * u - Math.sin(u * Math.PI) * s * 0.08, y = s * 0.34 + (tipY - s * 0.34) * u;
+        c.lineTo(x + (i % 2 ? -s * 0.025 : 0), y);
+      }
+      c.lineTo(tipX, tipY);
+      for (let i = n - 1; i > 0; i--) {
+        const u = i / n, x = s * 0.62 + (tipX - s * 0.62) * u + Math.sin(u * Math.PI) * s * 0.04, y = s * 0.34 + (tipY - s * 0.34) * u;
+        c.lineTo(x + (i % 2 ? s * 0.025 : 0), y);
+      }
+      c.lineTo(s * 0.62, s * 0.34); c.quadraticCurveTo(0, s * 0.22, -s * 0.62, s * 0.34); c.closePath();
+      c.fillStyle = lin(c, -s * 0.6, -s * 0.6, s * 0.6, s * 0.4, [[0, '#9aa0ae'], [0.4, '#5c6070'], [0.75, '#3a3c48'], [1, '#22232c']]); c.fill();
+      c.strokeStyle = 'rgba(20,20,28,0.55)'; c.lineWidth = s * 0.03; c.stroke();
+      // つや
+      c.fillStyle = 'rgba(235,240,255,0.5)';
+      c.beginPath(); c.moveTo(-s * 0.36, s * 0.2); c.quadraticCurveTo(-s * 0.2, -s * 0.3, tipX - s * 0.02, tipY + s * 0.18); c.quadraticCurveTo(-s * 0.08, -s * 0.2, -s * 0.2, s * 0.2); c.closePath(); c.fill();
     }
   };
   // 三葉虫（本物の化石）
@@ -238,13 +248,18 @@ var F72JUNK = (function () {
     real: true, draw(c, s) {
       shadow(c, s, s * 0.95, s * 0.5);
       c.save(); c.rotate(-0.35);
-      const I = lin(c, 0, -s * 0.4, 0, s * 0.4, [[0, '#fff6e0'], [0.45, '#e6d4b0'], [1, '#a08a64']]);
-      c.fillStyle = I;
-      c.beginPath(); c.rect(-s * 0.7, -s * 0.13, s * 1.4, s * 0.26); c.fill();
-      for (const ex of [-s * 0.72, s * 0.72]) for (const ey of [-s * 0.16, s * 0.16]) { ell(c, ex, ey, s * 0.2, s * 0.2); c.fill(); }
-      c.strokeStyle = 'rgba(120,96,60,0.5)'; c.lineWidth = s * 0.025;
+      const shape = (g) => {
+        c.beginPath(); c.rect(-s * 0.7, -s * 0.13 - g, s * 1.4, s * 0.26 + g * 2); c.fill();
+        for (const ex of [-s * 0.72, s * 0.72]) for (const ey of [-s * 0.16, s * 0.16]) { ell(c, ex, ey, s * 0.2 + g, s * 0.2 + g); c.fill(); }
+      };
+      c.fillStyle = 'rgba(110,86,52,0.85)'; shape(s * 0.035);   // ふち
+      c.fillStyle = lin(c, 0, -s * 0.38, 0, s * 0.38, [[0, '#fff8e6'], [0.4, '#eadabb'], [0.8, '#c2aa80'], [1, '#9a8258']]);
+      shape(0);
+      c.fillStyle = 'rgba(255,255,255,0.5)';
+      c.fillRect(-s * 0.6, -s * 0.09, s * 1.2, s * 0.05);
+      ell(c, -s * 0.78, -s * 0.24, s * 0.07, s * 0.05); c.fill(); ell(c, s * 0.66, -s * 0.24, s * 0.07, s * 0.05); c.fill();
+      c.strokeStyle = 'rgba(120,96,60,0.55)'; c.lineWidth = s * 0.025;
       c.beginPath(); c.moveTo(-s * 0.2, -s * 0.12); c.lineTo(-s * 0.12, 0); c.lineTo(-s * 0.18, s * 0.1); c.stroke();
-      c.fillStyle = 'rgba(255,255,255,0.4)'; c.fillRect(-s * 0.6, -s * 0.09, s * 1.2, s * 0.05);
       c.restore();
     }
   };
@@ -270,7 +285,7 @@ var F72JUNK = (function () {
     const c = cv.getContext('2d');
     c.drawImage(src, 0, 0);
     c.globalCompositeOperation = 'source-in';
-    c.fillStyle = 'rgba(40,26,16,0.85)'; c.fillRect(0, 0, cv.width, cv.height);
+    c.fillStyle = 'rgba(255,238,210,0.75)'; c.fillRect(0, 0, cv.width, cv.height);
     return cv;
   }
   return { LIST, REACT, T, sprite, silhouette, isReal: t => !!(T[t] && T[t].real) };
