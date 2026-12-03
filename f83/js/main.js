@@ -221,6 +221,7 @@
   function setPhase(p) {
     S.phase = p; S.pt = 0;
     if (p === 'engage') { snd.clunk(); S.startedAt = S.t; }
+    if (p === 'spin') S.spinT = 0;
     if (p === 'peel') {
       S.sheetOn = true; S.peelAt = S.t; S.pLead = 0; S.pTail = 0; S.cutLen = 0;
       S.sheet.starts = [0]; S.pieces = []; S.att = null; S.bunch = null;
@@ -454,10 +455,10 @@
     if (S.fx.length > 160) return;
     S.fx.push({ k: 'smoke', x: -0.5 + Math.random() * 0.5, y: 1.62 + Math.random() * 0.15, z: LZ + 0.05 + Math.random() * 0.2, vx: 0.06 + Math.random() * 0.12, vy: 0.14 + Math.random() * 0.16, vz: -0.12 - Math.random() * 0.12, r: big ? 0.13 : 0.08, life: 0, max: big ? 3.4 : 2.4, a: big ? 0.62 : 0.4 });
   }
-  function sparkle(x, y, z, n, col, spread) {
+  function sparkle(x, y, z, n, col, spread, size) {
     for (let i = 0; i < n && S.fx.length < 220; i++) {
-      const a = Math.random() * TAU, sp = spread || 0.6;
-      S.fx.push({ k: 'spark', x, y, z, vx: Math.cos(a) * sp * Math.random(), vy: 0.3 + Math.random() * sp, vz: Math.sin(a) * sp * Math.random(), r: 0.012 + Math.random() * 0.012, life: 0, max: 0.8 + Math.random() * 0.8, col: col || [255, 226, 120] });
+      const a = Math.random() * TAU, sp = spread || 0.6, sz = size || 0.012;
+      S.fx.push({ k: 'spark', x, y, z, vx: Math.cos(a) * sp * Math.random(), vy: 0.3 + Math.random() * sp, vz: Math.sin(a) * sp * Math.random(), r: sz + Math.random() * sz, life: 0, max: 0.8 + Math.random() * 0.8, col: col || [255, 226, 120] });
     }
   }
   function hone() {
@@ -482,7 +483,7 @@
   function goPress() {
     if (S.phase === 'idle') { if (S.pt > 0.3) setPhase('engage'); return; }
     if (S.halt) { resume(true); return; }
-    if (S.phase === 'rest') { if (S.pt < 14) skipRest(); else pickChoice(0); return; }
+    if (S.phase === 'rest') { if (S.pt < 10) snd.beep(); else if (S.pt < 14) skipRest(); else pickChoice(0); return; }
     if (S.phase === 'spin' || S.phase === 'round' || S.phase === 'peel') { S.ctl.spdT = 1; S.ctl.lastSpd = S.t; snd.beep(); }
   }
   function stopPress() {
@@ -538,7 +539,7 @@
     const z = Math.random() * LZ;
     const g = res.grade;
     const rate = res.main === 'great' ? 26 : g === 2 ? 16 : g === 1 ? 7 : 3;
-    if (Math.random() < dt * rate) sparkle(pp.x, F.YC + 0.03, z, 2, g === 2 ? [255, 222, 110] : [255, 244, 214], 0.3);
+    if (Math.random() < dt * rate) sparkle(pp.x, F.YC + 0.03, z, 2, g === 2 ? [255, 222, 110] : [255, 244, 214], 0.3, g === 2 ? 0.035 : 0.022);
     const m = res.main;
     if (m === 'cake' && Math.random() < dt * 40) S.fx.push({ k: 'sugar', x: pp.x + (Math.random() - 0.5), y: 1.9, z, vx: 0, vy: -0.25, vz: 0, r: 0.008, life: 0, max: 4.5, col: [255, 255, 252] });
     if (m === 'daikon' && Math.random() < dt * 18) sparkle(pp.x, F.YC + 0.03, z, 1, [200, 232, 255], 0.5);
@@ -635,7 +636,7 @@
         S.omega += (wT - S.omega) * Math.min(1, dt * 0.55);
         rotateAndCut(dt, 0, false);
         if (drive && ctl.dir > 0 && S.omega > 0) {
-          S.spinT = (S.pt < 0.02 ? 0 : S.spinT || 0) + dt;
+          S.spinT += dt;
           if (S.spinT > 2.6) {
             S.rk = Math.max(L.maxR + 0.001, S.rk - 0.045 * dt);
             feedSnd = 1;
@@ -707,7 +708,7 @@
         if (S.pt > 6 && S.camShot === 'D1') camGo('D', 7);
         if (S.pt > 14 && S.camShot === 'D') camGo('Load', 4);
         restFx(dt);
-        if (S.res && !S.res.awarded && S.pt > 9.5) { S.res.awarded = true; if (F.HUD) F.HUD.award(S.res); snd.ping(); }
+        if (S.res && !S.res.awarded && S.pt > 9.5) { S.res.awarded = true; if (F.HUD) F.HUD.award(S.res, S.t); snd.ping(); }
         S.cue = S.pt > 15 ? 1 : 0;
         const restLen = qs.has('restlen') ? parseFloat(qs.get('restlen')) : 34;
         if (S.pt > restLen && S.t - S.lastTouch > 4) pickChoice(0);
@@ -990,11 +991,20 @@
         const spc = Math.max(0, nx * F.LIGHT[0] + ny * F.LIGHT[1]);
         k += Math.pow(spc, 10) * 0.25; // wet sheen
       }
-      pts[0] = cx + Math.cos(a0) * R0; pts[1] = cy + Math.sin(a0) * R0; pts[2] = z0;
-      pts[3] = cx + Math.cos(a1) * R1; pts[4] = cy + Math.sin(a1) * R1; pts[5] = z0;
-      pts[6] = pts[3]; pts[7] = pts[4]; pts[8] = z1;
-      pts[9] = pts[0]; pts[10] = pts[1]; pts[11] = z1;
+      const daikon = L.kind === 'daikon';
+      const za = z0, zb = daikon ? z0 + L.LZ * 0.6 : z1;
+      pts[0] = cx + Math.cos(a0) * R0; pts[1] = cy + Math.sin(a0) * R0; pts[2] = za;
+      pts[3] = cx + Math.cos(a1) * R1; pts[4] = cy + Math.sin(a1) * R1; pts[5] = za;
+      pts[6] = pts[3]; pts[7] = pts[4]; pts[8] = zb;
+      pts[9] = pts[0]; pts[10] = pts[1]; pts[11] = zb;
       F.fillPoly(ctx, cam, pts.subarray(0, 12), F.shade(c, k, h, F.HAZE));
+      if (daikon) { // the leaf end of a daikon turns pale green
+        const g1 = F.mix3(c, [190, 222, 160], 0.3), g2 = F.mix3(c, [150, 200, 120], 0.6);
+        pts[2] = pts[5] = zb; pts[8] = pts[11] = z0 + L.LZ * 0.8;
+        F.fillPoly(ctx, cam, pts.subarray(0, 12), F.shade(g1, k, h, F.HAZE));
+        pts[2] = pts[5] = z0 + L.LZ * 0.8; pts[8] = pts[11] = z1;
+        F.fillPoly(ctx, cam, pts.subarray(0, 12), F.shade(g2, k, h, F.HAZE));
+      }
     }
     // bark ridge marks along the visible body (help to read rotation)
     if (!Rc || L.bark.length) {
@@ -1825,7 +1835,8 @@
     const ph = S.phase, hit = S.hit;
     if (ph === 'rest') {
       for (const d of hit.deck) if (Math.hypot(x - d.x, y - d.y) < d.r * 1.15) { pickChoice(d.i); return; }
-      if (S.pt < 14 && S.pt > 2) { skipRest(); return; }
+      if (S.pt < 14 && S.pt > 10) { skipRest(); return; }
+      if (S.pt <= 10) { snd.ping(0.3); return; } // during the celebration a tap just twinkles
     }
     if (ph === 'reload' || ph === 'finish') return;
     if (S.brk) {

@@ -435,8 +435,8 @@
 
   H.reveal = null;
   H.showResult = function (res, t) { H.reveal = { res, t0: t, flown: false }; };
-  H.award = function (res) {
-    const t = H.lastT;
+  H.award = function (res, now) {
+    const t = now != null ? now : H.lastT;
     const cx = H.W / 2, cy = H.y0 * 0.42, R0 = Math.min(H.W, H.y0) * 0.11;
     H.runs++;
     res.badges.forEach((k, i) => { if (SLOTS.indexOf(k) >= 0) H.fly.push({ k, t0: t + i * 0.3, x: cx, y: cy, s: i === 0 ? R0 : R0 * 0.5 }); });
