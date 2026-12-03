@@ -467,11 +467,11 @@
   X.firework = function (x, y, z) {
     const col = FWC[(Math.random() * FWC.length) | 0];
     const col2 = FWC[(Math.random() * FWC.length) | 0];
-    const n = 28;
+    const n = 34;
     const parts = [];
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2, e = (Math.random() - 0.5) * 1.2;
-      const sp = 6 + Math.random() * 1.5;
+      const sp = 9 + Math.random() * 2;
       parts.push([Math.cos(a) * Math.cos(e) * sp, Math.sin(e) * sp + Math.sin(a) * 1.5, Math.sin(a) * Math.cos(e) * sp * 0.6, i % 3 ? col : col2]);
     }
     fws.push({ x: x, y: y, z: z, t: 0, parts: parts, rise: 1.2 });
@@ -511,18 +511,28 @@
       }
       const tt = f.t - f.rise;
       const k = Math.max(0, 1 - tt / 2.6);
+      // a soft flash at the centre right after the burst
+      if (tt < 0.5) {
+        const X0 = cam.cx + (f.x - cam.x) * s, Y0 = cam.yH - (f.y - cam.y) * s, R = 9 * s * (0.4 + tt);
+        ctx.globalAlpha = 0.5 * (1 - tt / 0.5);
+        ctx.drawImage(F.tex.glow, X0 - R, Y0 - R, R * 2, R * 2);
+      }
+      const pos = (p, u) => {
+        const e = (1 - Math.exp(-u * 2.2)) / 1.4, fall = 2.2 * u * u;
+        const z = f.z + p[2] * e, ss = cam.f / (z - cam.z);
+        return [cam.cx + (f.x + p[0] * e - cam.x) * ss, cam.yH - (f.y + p[1] * e - fall - cam.y) * ss, ss];
+      };
+      ctx.lineCap = 'round';
       for (const p of f.parts) {
-        const fall = 2.2 * tt * tt;
-        const ox = p[0] * (1 - Math.exp(-tt * 2.2)) / 1.4, oy = p[1] * (1 - Math.exp(-tt * 2.2)) / 1.4 - fall, oz = p[2] * (1 - Math.exp(-tt * 2.2)) / 1.4;
-        const z = f.z + oz;
-        const ss = cam.f / (z - cam.z);
-        const X1 = cam.cx + (f.x + ox - cam.x) * ss, Y1 = cam.yH - (f.y + oy - cam.y) * ss;
-        ctx.globalAlpha = k * (0.6 + 0.4 * Math.sin(tt * 20 + p[0]));
-        ctx.fillStyle = F.rgb(p[3]);
-        const r = Math.max(1.5, 0.35 * ss) * (0.6 + 0.4 * k);
+        const a = pos(p, Math.max(0, tt - 0.25)), b = pos(p, tt);
+        const r = Math.max(2, 0.4 * b[2]) * (0.6 + 0.4 * k);
+        ctx.globalAlpha = k * (0.65 + 0.35 * Math.sin(tt * 20 + p[0]));
+        ctx.strokeStyle = F.rgb(p[3]);
+        ctx.lineWidth = r;
         ctx.beginPath();
-        ctx.arc(X1, Y1, r, 0, 6.3);
-        ctx.fill();
+        ctx.moveTo(a[0], a[1]);
+        ctx.lineTo(b[0], b[1]);
+        ctx.stroke();
       }
     }
     for (const q of flies) {

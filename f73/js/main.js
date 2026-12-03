@@ -115,6 +115,7 @@
     G.path = null;
     G.wp = null;
     G.hdrUp = false;
+    G.upT = 0;
     G.jam = null;
     G.stall = false;
     G.shake = 0;
@@ -130,7 +131,7 @@
     G.delivered = 0;
     G.spilled = 0;
     G.spillPour = 0;
-    G.aug = { want: 0, kid: false, emptyT: 0, wasEmpty: false, visit: 0 };
+    G.aug = { want: 0, kid: false, emptyT: 0, wasEmpty: false, visit: 0, hadTrailer: false };
     G.horn = { n: 0, last: 0 };
     G.called = false;
     G.ls = { n: 0, good: 0, slow: 0, fast: 0, ears: 0 };
@@ -393,7 +394,7 @@
         else TR.lag = Math.max(0, TR.lag - dt * 2.5);
         if (TR.lag > 30) { TR.st = 'away'; trac.hidden = true; }
         // the driver unloads by himself if nobody does it for a while
-        if (TR.alongT > 6 && !TR.auto && TR.lag < 0.5 && !G.aug.want && st.fill > 0.15) { TR.auto = true; G.aug.want = 1; G.aug.kid = false; }
+        if (TR.alongT > 6 && !TR.auto && TR.lag < 0.5 && !G.aug.want && st.fill > 0.15) { TR.auto = true; G.aug.want = 1; G.aug.kid = false; G.aug.hadTrailer = true; }
         const done = !G.aug.want && st.swing < 0.05 && (st.fill < 0.04 || trac.st.fill > 0.995) && TR.alongT > 3;
         if (done) {
           TR.st = 'leave';
@@ -441,11 +442,18 @@
     if (G.aug.want && st.swing > 0.97) {
       const sp = F.xLocal(comb, st.spoutLocal, []);
       G.spoutW = sp;
+      const into = !trac.hidden && TR.st === 'along' && TR.lag < 0.9;
+      if (into) G.aug.hadTrailer = true;
+      if (G.aug.hadTrailer && !(into && trac.st.fill < 0.999) && st.fill > 0.004) {
+        // the trailer had to drop back (a turn, a stone): the driver stops the flow and waits
+        G.aug.emptyT = 0;
+        if (trac.hidden || TR.st === 'away' || TR.st === 'leave') { G.aug.want = 0; G.aug.hadTrailer = false; }
+        return;
+      }
       if (st.fill > 0.004 && !G.aug.wasEmpty) {
         G.aug.emptyT = 0;
         const d = Math.min(st.fill, POUR * dt);
         st.fill -= d;
-        const into = !trac.hidden && TR.st === 'along' && TR.lag < 0.9;
         if (into && trac.st.fill < 0.999) {
           G.delivered += d;
           G.aug.visit += d;
@@ -473,7 +481,7 @@
           outcome('empty', () => [sp[0], sp[1] + 1.5, sp[2]]);
         }
         G.aug.emptyT += dt;
-        if (G.aug.emptyT > 1.0) { G.aug.want = 0; G.aug.wasEmpty = false; }
+        if (G.aug.emptyT > 1.0) { G.aug.want = 0; G.aug.wasEmpty = false; G.aug.hadTrailer = false; }
       }
     }
   }
@@ -672,7 +680,7 @@
     const up = st.hdrA > 0.12;
     let ncut = 0, nlodge = 0, nflat = 0;
     const fast = G.v > ZONES[1];
-    const miss = !up && fast ? F.clamp((G.v - ZONES[1]) / 1.3, 0, 0.42) : 0;
+    const miss = !up && fast ? F.clamp((G.v - ZONES[1]) / 1.6, 0, 0.32) : 0;
     const near = comb.x > WL.X0 - 12 && comb.x < WL.X1 + 12 && comb.z > WL.Z0 - 12 && comb.z < WL.Z1 + 12;
     if (near && G.v > 0.02) {
       FD.forRect(comb, 2.55, 4.35, -4.05, 4.05, (i) => {
@@ -817,9 +825,9 @@
     if (G.endT > 9 && !G.chimed) { G.chimed = true; AU.chime(); }
     if (E.perfect && G.endT > E.fwT && G.endT < 22) {
       E.fwT = G.endT + 1.1 + Math.random() * 0.8;
-      const x = 60 + (Math.random() - 0.5) * 140;
-      FX.firework(x, 30 + Math.random() * 18, 170 + Math.random() * 40);
-      AU.firework(F.clamp((x - cam.x) / 120, -1, 1));
+      const x = endPose().x + (Math.random() - 0.5) * 100;
+      FX.firework(x, 28 + Math.random() * 12, 72 + Math.random() * 26);
+      AU.firework(F.clamp((x - cam.x) / 60, -1, 1));
     }
     if (E.sparrow && !E.sparrowsOut && G.endT > 3) {
       E.sparrowsOut = true;
@@ -878,6 +886,16 @@
       if (G.horn.n && G.clock - G.horn.last > 0.55) resolveHorn();
       const hx = comb.x + Math.cos(comb.th) * 3.4 * CK, hz = comb.z + Math.sin(comb.th) * 3.4 * CK;
       const hdrIn = FD.inField(hx, hz);
+      // header left up over the crop: after a while the driver notices and lowers it again
+      if (G.hdrUp && hdrIn && G.v > 0.3 && !G.stall) G.upT += dt;
+      if (!G.hdrUp) G.upT = 0;
+      if (G.upT > 7) {
+        G.hdrUp = false;
+        G.upT = 0;
+        AU.hydraulic(false);
+        st.pose = 'oops';
+        st.poseT = 1.6;
+      }
       // target speed
       let vt;
       if (G.stall || G.task.k === 'parked') vt = 0;
@@ -1443,6 +1461,7 @@
         if (G.aug.want) { G.aug.want = 0; return; }
         G.aug.want = 1;
         G.aug.kid = true;
+        G.aug.hadTrailer = false;
         G.aug.emptyT = 0;
         G.aug.wasEmpty = st.fill < 0.02;
         G.spillPour = 0;
