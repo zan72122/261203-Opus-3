@@ -108,7 +108,7 @@
     const c = st.todo.shift();
     if (!c) return;
     const prevEnv = R.envMode;
-    const geo = R.renderSprite(c.src.prod, { mode: 'cup', cam: st.cam, scale: st.cam.s * st.DPR, ss: 2, envMode: 1, wx: 0, wy: 0, wz: 0 });
+    const geo = R.renderSprite(c.src.prod, { mode: 'cup', cam: st.cam, scale: st.cam.s * st.DPR, ss: st.DPR >= 1.5 ? 1.25 : 2, envMode: 1, wx: 0, wy: 0, wz: 0 });
     c.spr = R.colorSprite(geo, c.color, { glow: 1 });
     if (!c.shadow) c.shadow = shadowMask(c.src.prod, c.color);
     R.envMode = prevEnv;

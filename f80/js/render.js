@@ -343,6 +343,11 @@
 
   // ---------------------------------------------------------------- solid layer (platen + wooden molds)
   function marchSolid(W, wantImage) {
+    const g = marchSolidGen(W, wantImage);
+    while (!g.next().done);
+  }
+  // generator form: yields now and then so a caller can spread the work over frames
+  function* marchSolidGen(W, wantImage) {
     const { BW, BH, NT, cam } = W;
     const sp = cam.sp, cp = cam.cp, cs = cam.cs, ss = cam.ss;
     const L = F.LIGHT;
@@ -378,6 +383,7 @@
             if (occ > 0) lit = Math.min(lit, 1 - U.clamp(occ, 0, 1));
           }
           shadow[b * SNX + a] = lit;
+          if (a === SNX - 1 && (b & 7) === 7) yield;
         }
       shadowAt = (x, y) => {
         const fx = U.clamp((x + PLATEN_X) / SG, 0, SNX - 1.001), fy = U.clamp((y + PLATEN_Y) / SG, 0, SNY - 1.001);
@@ -441,6 +447,7 @@
     };
     const cur = [0, 0, 0], prv = [0, 0, 0];
     for (let i = 0; i < BW; i++) {
+      if (wantImage && (i & 15) === 15) yield;
       const jS = W.pjS[i];
       if (jS < 0) continue;
       const jE = W.pjE[i];
@@ -480,10 +487,17 @@
     if (wantImage) W.solidImg = new ImageData(img, BW, BH);
   }
   // high resolution image of platen + molds (for the static background)
-  R.renderSolidImage = function (cam, Rs, molds) {
+  R.renderSolidJob = function* (cam, Rs, molds) {
     const W2 = R.buildWork(cam, Rs, molds, 0.3, true);
-    marchSolid(W2, true);
+    yield;
+    yield* marchSolidGen(W2, true);
     return { img: W2.solidImg, rect: W2.rect, BW: W2.BW, BH: W2.BH };
+  };
+  R.renderSolidImage = function (cam, Rs, molds) {
+    const g = R.renderSolidJob(cam, Rs, molds);
+    let r;
+    while (!(r = g.next()).done);
+    return r.value;
   };
 
   // ---------------------------------------------------------------- sheet layer (per frame)

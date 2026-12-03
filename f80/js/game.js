@@ -98,6 +98,7 @@
     drag: null,
     flying: null,
     moldFx: null,
+    platJob: null,
     stackWob: 0,
     shake: 0,
     sheetAlpha: 1,
@@ -217,31 +218,65 @@
     const t2 = performance.now();
     // sprites of the containers made so far (their size follows the machine camera)
     S.cups.forEach((c) => { c.spr = makeProdSprites(c.prod, c.color, F.MOLDS[c.slotM] || F.MOLDS[0]); });
-    if (S.prods) S.prods.forEach((p) => { p.spr = null; });
+    if (S.prods) S.prods.forEach((p) => { p.spr = null; p.part = {}; });
     const t3 = performance.now();
     perf.build = { bg: (t1 - t0) | 0, platen: (t2 - t1) | 0, sprites: (t3 - t2) | 0 };
     S.dirty = true;
   }
   // platen + molds (per pixel) and the sheet work area: rebuilt when a mold is swapped
-  function buildPlaten() {
-    const t0 = performance.now();
-    const R2 = Math.min(DPR, 2) * (QS.get('r2') ? +QS.get('r2') : 1);
-    const si = R.renderSolidImage(camM, R2, F.MOLDS);
+  function platR2() {
+    return Math.min(DPR, 2) * (QS.get('r2') ? +QS.get('r2') : 1);
+  }
+  function setPlatImage(si, R2) {
     const cv = document.createElement('canvas');
     cv.width = si.BW; cv.height = si.BH;
     cv.getContext('2d').putImageData(si.img, 0, 0);
     plat = { cv, rect: si.rect, w: si.BW / R2, h: si.BH / R2 };
-    const t1 = performance.now();
+  }
+  function rebuildWork() {
     W = R.buildWork(camM, RS, F.MOLDS, G.frameUp + 0.06);
     sheet.setMolds(F.MOLDS);
     updateHoleField(true);
     lastSheetKey = '';
+    S.dirty = true;
+  }
+  function buildPlaten() {
+    S.platJob = null;
+    const t0 = performance.now();
+    const R2 = platR2();
+    setPlatImage(R.renderSolidImage(camM, R2, F.MOLDS), R2);
+    const t1 = performance.now();
+    rebuildWork();
     perf.platen = { solid: (t1 - t0) | 0, work: (performance.now() - t1) | 0 };
   }
-  function makeProdSprites(prod, color, m) {
-    const bump = R.renderSprite(prod, { mode: 'bump', cam: camM, scale: camM.s * DPR, ss: 2, wx: m.cx, wy: m.cy, wz: 0.38 });
-    const cup = R.renderSprite(prod, { mode: 'cup', cam: camM, scale: camM.s * DPR, ss: 2, wx: 2.6, wy: 1.2, wz: 1.0 });
-    return { bump: R.colorSprite(bump, color), cup: R.colorSprite(cup, color) };
+  // after a mold swap the platen is redrawn a slice per frame (hidden by the dust cloud)
+  function* platenJob() {
+    const R2 = platR2();
+    const si = yield* R.renderSolidJob(camM, R2, F.MOLDS);
+    setPlatImage(si, R2);
+    yield;
+    rebuildWork();
+  }
+  function runPlatenJob(budgetMs) {
+    const j = S.platJob;
+    if (!j) return;
+    const t0 = performance.now();
+    for (;;) {
+      if (j.next().done) { S.platJob = null; return; }
+      if (performance.now() - t0 > budgetMs) return;
+    }
+  }
+  // high-dpi screens already have enough pixels: supersampling there only costs time
+  function makeSprite(kind, prod, color, m) {
+    const SPR_SS = DPR >= 1.5 ? 1 : 2;
+    const o = kind === 'bump'
+      ? { mode: 'bump', cam: camM, scale: camM.s * DPR, ss: SPR_SS, wx: m.cx, wy: m.cy, wz: 0.38 }
+      : { mode: 'cup', cam: camM, scale: camM.s * DPR, ss: SPR_SS, wx: 2.6, wy: 1.2, wz: 1.0 };
+    return R.colorSprite(R.renderSprite(prod, o), color);
+  }
+  function makeProdSprites(prod, color, m, have) {
+    have = have || {};
+    return { bump: have.bump || makeSprite('bump', prod, color, m), cup: have.cup || makeSprite('cup', prod, color, m) };
   }
 
   // ------------------------------------------------------------------ phases
@@ -340,7 +375,7 @@
       S.sheetAlpha = 1;
       S.prods.forEach((pr, i) => {
         const m = F.MOLDS[i];
-        if (!pr.spr) pr.spr = makeProdSprites(pr.prod, pr.color, m);
+        if (!pr.spr) pr.spr = makeProdSprites(pr.prod, pr.color, m, pr.part);
         const slot = S.cups.length;
         S.cups.push({
           prod: pr.prod, color: pr.color, tier: pr.tier, flags: pr.flags, shape: pr.shape,
@@ -479,7 +514,8 @@
 
   // ------------------------------------------------------------------ molds
   function moldAllowed() {
-    if (S.moldFx) return false;
+    // once the cloud starts to clear, the next tap may swap again (quick tappers cycle shapes)
+    if (S.moldFx && !S.moldFx.shown) return false;
     if (S.phase === 'pick') return true;
     return S.phase === 'ready' && S.sheetOn && S.frameZ > 0.45 && S.tempMax < 0.35 && S.lidP > 0.9 && !S.flying;
   }
@@ -507,8 +543,13 @@
       const k = F.SHAPE_ORDER.indexOf(m.type);
       const next = F.SHAPE_ORDER[(k + 1) % F.SHAPE_ORDER.length];
       F.MOLDS[fx.slot] = F.makeMold(next, m.cx, m.cy);
-      buildPlaten();
+      S.platJob = platenJob();
       note('mold:' + next);
+    }
+    // the cloud stays thick until the new mold is drawn, then clears with sparkles
+    if (fx.done && S.platJob && fx.t > 0.3) fx.t = 0.3;
+    if (fx.done && !S.platJob && !fx.shown) {
+      fx.shown = true;
       for (let i = 0; i < 8; i++) spawnSparkle(fx.slot + i * 2, false, F.MOLDS[fx.slot]);
     }
     if (fx.t > 0.85) S.moldFx = null;
@@ -523,6 +564,7 @@
     return pointInPoly(x, y, pts2);
   }
   function closeLid() {
+    S.autoClosed = false;
     if (!S.sheetOn || S.melted) { S.lidBump = 1; A.nope(); return; }
     if (S.frameZ < 0.5 || S.flying) {
       // the frame is down: the heater can't come over it
@@ -928,15 +970,20 @@
       const prod = R.captureProduct(W, m, others);
       return { prod, color: S.color, tier: S.tier, flags, shape: m.type, spr: null, slot: i };
     });
-    // build the sprites a little later, one per frame, so the screen does not hitch
-    const queue = S.prods.slice();
+    // build the sprites a little later, one image per task, so the screen does not hitch
+    const queue = [];
+    S.prods.forEach((pr) => { pr.part = {}; queue.push([pr, 'bump'], [pr, 'cup']); });
     const step = () => {
-      const pr = queue.shift();
-      if (!pr || S.phase !== 'popWait') return;
-      if (!pr.spr) pr.spr = makeProdSprites(pr.prod, pr.color, F.MOLDS[pr.slot]);
-      if (queue.length) setTimeout(step, 30);
+      const q = queue.shift();
+      if (!q || S.phase !== 'popWait') return;
+      const pr = q[0];
+      if (!pr.spr) {
+        pr.part[q[1]] = makeSprite(q[1], pr.prod, pr.color, F.MOLDS[pr.slot]);
+        if (pr.part.bump && pr.part.cup) pr.spr = pr.part;
+      }
+      if (queue.length) setTimeout(step, 24);
     };
-    setTimeout(step, 60);
+    setTimeout(step, 40);
   }
   function formOpts() {
     return { p: S.formP, spring: S.spring, lift: S.lift, dents: S.dents };
@@ -1181,7 +1228,8 @@
         if (S.flying || S.moldFx || S.frameAnim) return Infinity;
         return S.temp >= 0.6 && !S.engaged ? AUTO_HOT : AUTO_DELAY;
       case 'heating':
-        if (!S.engaged) return S.temp >= 0.95 ? 2.0 : Infinity;
+        // the helper that closed the lid also opens it in time: a melt is only ever the child's own doing
+        if (!S.engaged || S.autoClosed) return S.temp >= 0.95 ? 2.0 : Infinity;
         return AUTO_DELAY;
       case 'forming': return !S.pumping && S.vac < 0.05 ? AUTO_HOT : Infinity;
       case 'popWait': return AUTO_DELAY;
@@ -1196,7 +1244,7 @@
     switch (S.phase) {
       case 'pick': pickSheet(-1); break;
       case 'ready':
-        if (S.frameZ > 0.45 && S.temp < 0.6 && S.lidP > 0.9) closeLid();
+        if (S.frameZ > 0.45 && S.temp < 0.6 && S.lidP > 0.9) { closeLid(); S.autoClosed = true; }
         else if (S.frameZ > 0.003) moveFrame(0);
         else if (S.tempMax < 0.4) moveFrame(G.frameUp);
         else S.autoHold = 1.6;
@@ -1216,6 +1264,11 @@
     updateLid(dt);
     updateFrame(dt);
     updateFlying(dt);
+    if (S.platJob) {
+      // finish at once if the sheet is about to meet the molds
+      const urgent = !(S.phase === 'pick' || S.phase === 'ready') || S.frameZ < 0.45;
+      runPlatenJob(urgent ? 1e9 : 9);
+    }
     updateMoldFx(dt);
     updateKnob(dt);
     updateBall(dt);
