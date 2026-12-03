@@ -70,7 +70,7 @@
   Gm.reset = function () {
     rnd = U.rng(((Date.now() * 7) & 0xffffff) >>> 0);
     Object.assign(Gm, {
-      wl: K.BASE, E: 0, digNeck: 0, dig: { mid: 0, corner: 0 },
+      wl: K.BASE, E: 0, digNeck: 0, digs: { mid: 0, corner: 0 },
       phase: 'meander', b: 0, bRate: 0.3, c: 0, calm: 0, veg: 0, mud: 0, lmud: 0, deep: 0, riv: 0,
       breachWl: 0, floodMax: 0, flood: 0, floodOn: false, grade: null, kind: null, lakeT: -1, breachT: -1,
       sunT: 0, sunGlow: 0, sunHot: 0, quietUntil: 0, clearAt: -1, loopDamAtBreach: false,
@@ -159,7 +159,7 @@
       Gm.E = Math.min(1, Gm.E + K.DIG_NECK * amt * f);
       Gm.digNeck = Math.min(1, Gm.digNeck + 0.12 * amt);
     } else {
-      Gm.dig[site] = Math.min(1, Gm.dig[site] + K.DIG_CHUTE * amt * f);
+      Gm.digs[site] = Math.min(1, Gm.digs[site] + K.DIG_CHUTE * amt * f);
     }
     spray(x, y, wet ? 'mud' : 'dirt', Math.round(6 * amt) + 2);
     Gm.shovel = { x, y, t: 0, home: false };
@@ -210,7 +210,7 @@
     }
     d.h += K.STONE;
     d.last = tau;
-    d.stones.push({ o: (rnd() * 2 - 1) * 0.85, r: 3.4 + rnd() * 2.6, drop: 0.25, sh: 0.75 + rnd() * 0.35 });
+    d.stones.push({ o: (rnd() * 2 - 1) * 0.85, r: 7 + rnd() * 2.6, drop: 0.25, sh: 0.75 + rnd() * 0.35 });
     if (F85.A) F85.A.plop(d.h);
     if (F85.addRipple) F85.addRipple(x, y, 6, 0.8, 0.6);
     if (d.h >= K.BURST) burst(d);
@@ -262,7 +262,7 @@
     for (const back of [26, 40, 14]) {
       const j = Math.max(3, d.i - back);
       for (const sd of [-1, 1]) {
-        const o = sd * (w / 2 + 58);
+        const o = sd * (w / 2 + 68);
         const x = p.x[j] + p.nx[j] * o, y = p.y[j] + p.ny[j] * o;
         let sc = Math.min(W.riverDist(x, y), W.distTo(W.cur, x, y, 3));
         if (W.site !== 'neck') sc = Math.min(sc, W.distTo(W.S, x, y, 2));
@@ -274,7 +274,7 @@
     }
     if (!best) return null;
     const [x, y, j] = best;
-    const po = addPond('dam', x, y, Math.min(54, Math.max(30, bs - 10)) * (0.9 + rnd() * 0.15), p.x[j], p.y[j]);
+    const po = addPond('dam', x, y, Math.min(64, Math.max(34, bs - 6)) * (0.9 + rnd() * 0.15), p.x[j], p.y[j]);
     po.dam = d;
     return po;
   }
@@ -287,6 +287,14 @@
     const po = { kind: 'straight', x: S.x[S.n >> 1], y: S.y[S.n >> 1], r: 60, fill: 0, done: false, path: S, i0: Math.floor(S.n * 0.2), i1: Math.ceil(S.n * 0.8) };
     Gm.ponds.push(po);
     d.ret = true;
+    // もどってきた水が、輪のせきを押し流す
+    for (let k = Gm.dams.length - 1; k >= 0; k--) {
+      const q = Gm.dams[k];
+      if (q.seg !== 'loop') continue;
+      washAll(q);
+      if (q.pond && q.pond.fill >= 0.5) q.pond.dam = null;
+      Gm.dams.splice(k, 1);
+    }
     if (F85.A) F85.A.thunk();
     log('return river');
   }
@@ -496,7 +504,7 @@
       if (W.update(Gm.E) && F85.Rv) F85.Rv.invalidate();
       Gm.riv = U.smooth(0.55, 0.92, Gm.E) * U.smooth(0.38, 0.6, Gm.wl);
       if (Gm.E >= 1) breach('neck', tau);
-      else for (const s of ['mid', 'corner']) if (Gm.dig[s] >= 1) { breach(s, tau); break; }
+      else for (const s of ['mid', 'corner']) if (Gm.digs[s] >= 1) { breach(s, tau); break; }
     } else {
       Gm.riv = Math.max(0, Gm.riv - dt * 0.5);
     }
@@ -537,7 +545,7 @@
     // 木が倒れて流される
     for (const t of W.trees) {
       if (t.cut && !t.gone) {
-        const dg = W.site === t.cut && Gm.phase !== 'meander' ? 1 : Gm.dig[t.cut];
+        const dg = W.site === t.cut && Gm.phase !== 'meander' ? 1 : Gm.digs[t.cut];
         if (t.fall === 0 && dg > 0 && covered(t, dg)) t.fall = 0.01;
         if (t.fall > 0) { t.fall += dt * 0.7; if (t.fall >= 1) t.gone = true; }
       }

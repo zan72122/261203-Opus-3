@@ -78,7 +78,7 @@
     // 掘った溝（まんなか・すみ）：両方の岸から内へのびる
     g.lineCap = 'round'; g.lineJoin = 'round';
     for (const s of ['mid', 'corner']) {
-      const dg = Gm.dig[s];
+      const dg = Gm.digs[s];
       if (dg <= 0.001 || (W.site === s && Gm.phase !== 'meander' && Gm.b > 0.9)) continue;
       const p = W.chutes[s];
       const n = p.n - 1;
@@ -300,6 +300,16 @@
     for (const d of Gm.dams) {
       Gm.damPos(d, tmp);
       const ww = d.on === 'S' ? w * Math.max(0.4, st.b) : w;
+      if (d.full && d.on === 'cur') {
+        // せきの下は水が減って、川底の砂が見える
+        const p = W.cur, i0 = Math.min(p.n - 1, d.i + 3), i1 = Math.min(p.n - 1, d.i + 80);
+        if (i1 > i0) {
+          g.lineCap = 'round'; g.lineJoin = 'round';
+          g.strokeStyle = 'rgba(190,170,125,0.75)'; g.lineWidth = ww * 0.92; strokeP(g, p, i0, i1);
+          g.strokeStyle = U.css(U.mixc(Rv.C.sh, Rv.C.msh, st.mud), 0.95); g.lineWidth = ww * 0.42; strokeP(g, p, i0 + 4, i1);
+          g.strokeStyle = U.css(U.mixc(Rv.C.dp, Rv.C.mdp, st.mud), 0.6); g.lineWidth = ww * 0.18; strokeP(g, p, i0 + 6, i1);
+        }
+      }
       if (d.full) {
         g.strokeStyle = 'rgba(245,245,235,0.75)';
         g.lineWidth = 3;
@@ -313,8 +323,8 @@
       for (let k = 0; k < n; k++) {
         const s = d.stones[k];
         const row = k < 5 ? 0 : 1;
-        const o = row ? (((k - 5) / 3) * 2 - 1) * 0.7 + s.o * 0.15 : ((k + 0.5) / 5 * 2 - 1) * 0.92 + s.o * 0.08;
-        let x = tmp.x + tmp.nx * o * ww * 0.5 - tmp.tx * row * 5, y = tmp.y + tmp.ny * o * ww * 0.5 - tmp.ty * row * 5;
+        const o = row ? ((k - 5 + 0.5) / 3 * 2 - 1) * 0.6 + s.o * 0.1 : ((k + 0.5) / 5 * 2 - 1) * 0.86 + s.o * 0.06;
+        let x = tmp.x + tmp.nx * o * ww * 0.5 - tmp.tx * row * 8, y = tmp.y + tmp.ny * o * ww * 0.5 - tmp.ty * row * 8;
         const z = s.drop * 120;
         if (z > 0) { g.fillStyle = 'rgba(20,30,20,0.25)'; g.beginPath(); g.arc(x, y, s.r, 0, 6.283); g.fill(); }
         y -= z;
