@@ -2550,7 +2550,7 @@
       const rest = id === 'ice' ? PR.ice : PR.warm;
       const sp = id === 'ice' ? ICE : STONE;
       if (!rest || !sp || S.plate[id] > 0.5) continue;
-      const rx = (sp.rx / DPR) * rest.k * 1.2 + 0.08 * u, ry = (sp.ry / DPR) * rest.k * 2.4 + 0.07 * u;
+      const rx = (sp.rx / DPR) * rest.k * 1.2 + 0.13 * u, ry = (sp.ry / DPR) * rest.k * 2.4 + 0.09 * u;
       const dx = (px - rest.x) / rx, dy = (py - rest.y - (sp.th / DPR) * rest.k * 0.4) / ry;
       if (dx * dx + dy * dy < 1) return true;
     }
@@ -2562,7 +2562,7 @@
     if (py > H - 0.06 * u || px < 0.04 * u || px > W - 0.04 * u) return true;
     if (PR.bots && PR.bots.length) {
       const b0 = PR.bots[0], b2 = PR.bots[2];
-      if (px > b0.x - 0.15 * u && px < b2.x + 0.17 * u && py > b0.y - 0.34 * u * b0.k && py < b0.y + 0.13 * u) return true;
+      if (px > b0.x - 0.22 * u && px < b2.x + 0.22 * u && py > b0.y - 0.36 * u * b0.k && py < b0.y + 0.16 * u) return true;
     }
     return false;
   }
