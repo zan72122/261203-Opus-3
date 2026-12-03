@@ -298,6 +298,8 @@
     lastSendT: -9,
     lastInput: 0,
     everTouched: false,
+    feedLock: false,
+    helpNext: 0,
     autoNext: 0,
     particles: [],
     ripples: [],
@@ -399,6 +401,7 @@
   }
 
   function newRound(seed, deliver) {
+    G.feedLock = false;
     // 室内・はみ出し・床のおもちゃは次の回へ持ち越す
     const keep = G.boxes.filter((b) => b.state === 'chamber' || b.state === 'stuck' || b.state === 'fly' || (b.state === 'pile' && b.stack && b.stack.floor && b.toy));
     const keepSt = [];
@@ -551,7 +554,7 @@
   }
 
   function canFeed() {
-    return (G.phase === 'feed' || G.phase === 'spill') && G.gateTarget === 1 && G.gateOpen > 0.6;
+    return (G.phase === 'feed' || G.phase === 'spill') && G.gateTarget === 1 && G.gateOpen > 0.6 && !G.feedLock;
   }
 
   function sendBox(b, auto) {
@@ -686,6 +689,8 @@
     A.creak();
     G.shake = Math.max(G.shake, 0.12);
     G.beaconT = Math.max(G.beaconT, 1.2);
+    // はみ出しが2つになったら、ゲートを閉めるまでもう入らない（箱をさわると「次の一手」の手伝いになる）
+    if (G.stuck.length >= 2) G.feedLock = true;
   }
 
   function stuckPos(st, i) {
@@ -1433,6 +1438,7 @@
         return;
     }
     // 箱・おもちゃ
+    if (helpTap(h)) return;
     if (G.phase === 'feed' || G.phase === 'spill') {
       ptr.kind = 'feed';
       const b = h.kind === 'item' ? h.b : pickBox(p, false);
@@ -1445,6 +1451,39 @@
       }
     }
   }
+  // 箱や何もない所をさわったとき、もう箱を入れられない場面なら「次の一手」を手伝う
+  // （でたらめに触っていても、ちゃんと先へ進むように）
+  function helpTap(h) {
+    const b = h.kind === 'item' ? h.b : null;
+    let help = false;
+    if (G.sleep || G.phase === 'press' || G.phase === 'overload') help = true;
+    else if (G.phase === 'feed') {
+      const full = chamberCards() + G.reserved >= G.capacity;
+      const force = G.round === 0 && G.firstTurnAt === null && G.roundT > 40;
+      if (G.feedLock || force) help = true;
+      else if (G.gateTarget === 0 && G.chamber.length) help = true;
+      else if (full && !b) help = true;
+    }
+    if (!help) return false;
+    if (b) {
+      b.wiggle = 0.45;
+      A.tap();
+    }
+    const st = nextStep();
+    if (!st || st.feed) return !!G.feedLock || G.phase !== 'feed';
+    G.hint = { kind: 'step', x: st.pos[0], y: st.pos[1], hold: !!st.hold, t: 0, flash: 1 };
+    if (G.t > G.helpNext) {
+      G.helpNext = G.t + 0.6;
+      if (st.hold) {
+        // 長押しの手伝いは「ちょうどいい所まで」だけ押す
+        if (G.phase === 'feed') greenDown();
+        G.holdGreen = false;
+        G.autoPress = G.phase === 'press';
+      } else st.act();
+    }
+    return true;
+  }
+
   function onMove(e) {
     const ptr = pointers.get(e.pointerId);
     if (!ptr) return;
@@ -1513,7 +1552,7 @@
         }
         if (G.gateTarget === 1) {
           const n = chamberCards() + G.reserved;
-          if (n < G.capacity && cardLeft() > 0) {
+          if (n < G.capacity && cardLeft() > 0 && !G.feedLock) {
             const b = pickAuto();
             if (b) return { pos: F.P(b.X0 + b.W / 2, b.y + b.H * 0.5, b.Z0), act: () => sendBox(b, true), feed: true };
           }
@@ -1786,6 +1825,7 @@
           }
         }
         if (before > 0 && G.gateOpen === 0) {
+          G.feedLock = false;
           A.clank(0.8);
           G.shake = 0.15;
         }
@@ -3126,11 +3166,18 @@
         const k = 0.5 + 0.5 * Math.sin(G.t * 5);
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = 0.25 + 0.2 * k;
-        ctx.drawImage(F.glowW, p[0] - 24, p[1] - 24, 48, 48);
+        ctx.globalAlpha = 0.3 + 0.25 * k;
+        ctx.drawImage(F.glowW, p[0] - 45, p[1] - 45, 90, 90);
         ctx.restore();
+        // 「ここだよ」の輪
+        const rr = 18 + ((G.t * 30) % 26);
+        ctx.strokeStyle = 'rgba(255,230,120,' + (0.7 * (1 - (rr - 18) / 26)).toFixed(3) + ')';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.ellipse(p[0], p[1] + 4, rr, rr * 0.45, 0, 0, Math.PI * 2);
+        ctx.stroke();
       }
-      F.drawBolt(ctx, p[0], p[1], F.sc(bo.Z) * 1.4, bo.rot);
+      F.drawBolt(ctx, p[0], p[1], F.sc(bo.Z) * (bo.state === 'back' ? 3 - 1.6 * F.clamp(bo.t, 0, 1) : 3), bo.rot);
     }
 
     // パーティクル
