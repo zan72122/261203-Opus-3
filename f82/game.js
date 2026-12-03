@@ -684,6 +684,17 @@
     leader.party = 5; phonesOn = false;
     record('snow');
   }
+  // みんな少しずつ座ってひざにカードをもどす（一度に全員を描き直さないので重くならない）
+  function sitAll() {
+    phase = 'lower'; phaseT = 0;
+    for (let i = 0; i < N; i++) {
+      const c = cells[i];
+      c.ret = false; c.hold = false;
+      if (c.capOff >= 0 && c.cap < 0) c.cap = c.capOff;
+      schedule(c, now + 0.1 + rand() * 1.4, -2);
+    }
+    phonesOn = false;
+  }
   function allDown() {
     pending.length = 0; active.length = 0; evq.length = 0;
     for (let i = 0; i < N; i++) {
@@ -763,9 +774,9 @@
     } else if (phase === 'lower') {
       if (cnt.up <= 0 && cnt.anim === 0 && active.length === 0 && pending.length === 0) resetToIdle();
     } else if (phase === 'snow') {
-      if (phaseT > 7.5) { allDown(); resetToIdle(); }
+      if (phaseT > 7.5) sitAll();
     } else if (phase === 'finale') {
-      if (phaseT > 8.5) { allDown(); resetToIdle(); }
+      if (phaseT > 8.5) sitAll();
     }
     if (phase === 'climax' || phase === 'after') {
       if (cnt.holes >= 12) damaged = true;
