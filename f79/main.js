@@ -123,7 +123,7 @@ function fillPoly3(g, pts, style) { const sp = projPoly(pts); if (sp.length < 3)
 // Far wall texture (wall coordinates) — used both for the direct view and for reflections
 // =====================================================================================
 const WPPM = 40;
-let wallCv = null;
+let wallCv = null, cloudCv = null;
 function paintWall() {
   const w = (WX1 - WX0) * WPPM, h = Math.ceil(CEIL_Y * WPPM);
   const c = mk(w, h), g = c.getContext('2d');
@@ -190,6 +190,24 @@ function paintWall() {
   top.addColorStop(0, 'rgba(40,46,50,0.55)'); top.addColorStop(1, 'rgba(40,46,50,0)');
   g.fillStyle = top; g.fillRect(0, 0, w, Y(CEIL_Y - 1.2));
   wallCv = c;
+  // overcast version of the glass only (cross-faded away when the sun comes out)
+  const c2 = mk(w, h), g2 = c2.getContext('2d');
+  g2.save(); g2.beginPath();
+  paneList((xa, xb, ya, yb) => g2.rect(X(xa), Y(yb), (xb - xa) * WPPM, (yb - ya) * WPPM));
+  g2.clip();
+  const oc = g2.createLinearGradient(0, Y(WIN_Y1), 0, Y(WIN_Y0));
+  oc.addColorStop(0, '#b9c3cb'); oc.addColorStop(0.6, '#d3d9dc'); oc.addColorStop(1, '#e1e4e3');
+  g2.fillStyle = oc; g2.fillRect(0, Y(WIN_Y1), w, (WIN_Y1 - WIN_Y0) * WPPM);
+  for (let i = 0; i < 90; i++) {
+    const cx = X(WX0 + R() * (WX1 - WX0)), cy = Y(WIN_Y0 + 1.0 + R() * 5.8), rx = (1.2 + R() * 3) * WPPM;
+    const cg = g2.createRadialGradient(cx, cy, 0, cx, cy, rx);
+    const v = R() < 0.5 ? '160,170,178' : '236,238,238';
+    cg.addColorStop(0, `rgba(${v},0.45)`); cg.addColorStop(1, `rgba(${v},0)`);
+    g2.save(); g2.translate(cx, cy); g2.scale(1, 0.35); g2.translate(-cx, -cy);
+    g2.fillStyle = cg; g2.beginPath(); g2.arc(cx, cy, rx, 0, TAU); g2.fill(); g2.restore();
+  }
+  g2.restore();
+  cloudCv = c2;
 }
 
 // sun mask on the far wall (soft, 5cm texels) and the reflection environment (10cm texels)
@@ -611,7 +629,11 @@ function shadeWater() {
       // edge gap & occlusion near the walls
       let dw = px - PX0; const d2 = PX1 - px, d3 = pz - PZ0, d4 = PZ1 - pz;
       if (d2 < dw) dw = d2; if (d3 < dw) dw = d3; if (d4 < dw) dw = d4;
-      if (dw < 0.45) { const e = 1 - dw / 0.45; ao = 1 - 0.42 * e * e; if (dw < 0.03) ao *= 0.25 + 0.75 * clamp((dw - 0.012) / fw + 0.5, 0, 1); }
+      if (dw < 0.45) {
+        // stainless trim of the movable floor plate, then the dark gap against the wall
+        if (dw < 0.09) { const c = clamp((0.09 - dw) / fw + 0.5, 0, 1) * clamp((dw - 0.03) / fw + 0.5, 0, 1); r += (STEEL_C[0] - r) * c; g += (STEEL_C[1] - g) * c; b += (STEEL_C[2] - b) * c; }
+        const e = 1 - dw / 0.45; ao = 1 - 0.42 * e * e; if (dw < 0.03) ao *= 0.25 + 0.75 * clamp((dw - 0.012) / fw + 0.5, 0, 1);
+      }
       // floating ball: soft occlusion blob
       const bx = px - ballX, bz = pz - ballZ, bd = (bx * bx + bz * bz) * blobK;
       if (bd < 4) ao *= 1 - (0.22 / (1 + D)) * (1 - bd * 0.25) * (1 - bd * 0.25);
@@ -841,20 +863,31 @@ function paintGrating(g, x0, x1, z0, z1, along) {
   }
 }
 
+// strip-blit a far-wall texture: rows of constant height map to horizontal screen lines
+function blitWall(g, src, ya, yb) {
+  const rows = Math.ceil((yb - ya) * WPPM / 2);
+  for (let k = 0; k < rows; k++) {
+    const y0 = ya + k * 2 / WPPM, y1 = Math.min(yb, ya + (k + 1) * 2 / WPPM);
+    const Y0 = screenY(y0, WALL_Z), Y1 = screenY(y1, WALL_Z);
+    if (Y0 < -2 || Y1 > H + 2) continue;
+    const zc = zcOf((y0 + y1) / 2, WALL_Z);
+    const xl = cam.cx + cam.f * (WX0 - cam.x) / zc, xr = cam.cx + cam.f * (WX1 - cam.x) / zc;
+    g.drawImage(src, 0, (CEIL_Y - y1) * WPPM, src.width, (y1 - y0) * WPPM, xl, Y1 - 0.4, xr - xl, Y0 - Y1 + 0.8);
+  }
+}
+let cloudL, cloudBox = [0, 0, 1, 1];
+function paintClouds() {
+  const [c, g] = layer();
+  blitWall(g, cloudCv, WIN_Y0 - 0.05, WIN_Y1 + 0.05);
+  cloudBox = [0, Math.max(0, screenY(WIN_Y1 + 0.1, WALL_Z)), W, Math.min(H, screenY(WIN_Y0 - 0.1, WALL_Z))];
+  cloudL = c;
+}
 function paintBackground() {
   const [c, g] = layer();
   // ceiling (rarely visible)
   fillPoly3(g, [[-60, CEIL_Y, cam.z + 0.5], [RWALL_X, CEIL_Y, cam.z + 0.5], [RWALL_X, CEIL_Y, WALL_Z], [-60, CEIL_Y, WALL_Z]], '#8a9294');
   // far wall: strip-blit the wall texture (rows of constant height are horizontal on screen)
-  const rows = Math.ceil(CEIL_Y * WPPM / 2);
-  for (let k = 0; k < rows; k++) {
-    const y0 = k * 2 / WPPM, y1 = Math.min(CEIL_Y, (k + 1) * 2 / WPPM);
-    const Y0 = screenY(y0, WALL_Z), Y1 = screenY(y1, WALL_Z);
-    if (Y0 < -2 || Y1 > H + 2) continue;
-    const zc = zcOf((y0 + y1) / 2, WALL_Z);
-    const xl = cam.cx + cam.f * (WX0 - cam.x) / zc, xr = cam.cx + cam.f * (WX1 - cam.x) / zc;
-    g.drawImage(wallCv, 0, (CEIL_Y - y1) * WPPM, wallCv.width, (y1 - y0) * WPPM, xl, Y1 - 0.4, xr - xl, Y0 - Y1 + 0.8);
-  }
+  blitWall(g, wallCv, 0, CEIL_Y);
   // right hall wall
   {
     const z0 = cam.z - 6;
@@ -1018,7 +1051,7 @@ let bCv = mk(8, 8), bCtx = bCv.getContext('2d'), bImg = null;
 function drawBall(g) {
   const p = proj(ball.x, ball.y, ball.z);
   const rS = cam.f * ball.r / p[2];
-  const size = clamp(Math.ceil(rS * 2 * DPR) + 2, 8, 200);
+  const size = clamp(Math.ceil(rS * 2 * DPR) + 2, 8, 128);
   if (bCv.width !== size) { bCv = mk(size, size); bCtx = bCv.getContext('2d'); bImg = bCtx.createImageData(size, size); }
   if (!bImg) bImg = bCtx.createImageData(size, size);
   const d = bImg.data, M = ball.M, sp = cam.sp, cp = cam.cp, sunI = st.sunI;
@@ -1054,7 +1087,7 @@ function drawBall(g) {
   const sz = size / DPR;
   // reflection (faint, mirrored)
   const pr = proj(ball.x, -ball.y, ball.z);
-  g.save(); g.globalAlpha = 0.16; g.translate(pr[0], pr[1]); g.scale(1, -0.9);
+  g.save(); g.globalAlpha = 0.08; g.translate(pr[0], pr[1] - sz * 0.08); g.scale(1, -0.75);
   g.drawImage(bCv, -sz / 2, -sz / 2, sz, sz); g.restore();
   // meniscus ring
   const e = [];
@@ -1200,7 +1233,7 @@ function updateProgress(dt) {
   }
   // light: overcast-ish → sun breaks through after arrival
   const p = progress();
-  let target = 0.28 + 0.22 * p;
+  let target = 0.28 + 0.22 * p + 0.05 * Math.sin(now * 0.23) * Math.sin(now * 0.071 + 1);
   if (st.phase === 2) target = 0.5 + 0.55 * smooth(0, 5, now - st.arriveT);
   st.sunI += (target - st.sunI) * Math.min(1, dt * 0.9);
   waveAmp = 0.85 + 0.15 * p + (st.phase === 2 ? 0.25 * smooth(0, 6, now - st.arriveT) : 0) + st.v * 1.5;
@@ -1335,7 +1368,7 @@ function resize() {
   if (!QS.has('scale')) scale = Math.round(clamp(Math.sqrt(W * H / 110000), 2.25, 4.5) * 4) / 4; else scale = parseFloat(QS.get('scale'));
   interlace = QS.has('il') ? QS.get('il') === '1' : true;
   buildWater();
-  paintBackground(); paintForeground(); paintSunDeck(); paintRays();
+  paintBackground(); paintClouds(); paintForeground(); paintSunDeck(); paintRays();
 }
 
 let last = performance.now(), simAcc = 0, frameN = 0, perfAcc = 0, perfN = 0, lastAdj = 0;
@@ -1360,7 +1393,9 @@ function frame(tms) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   ctx.drawImage(bgL, 0, 0);
-  ctx.globalAlpha = clamp(st.sunI * 0.95, 0, 1); drawBox(sunL, sunBox); ctx.globalAlpha = 1;
+  const overcast = clamp((0.8 - st.sunI) / 0.5, 0, 1) * 0.85;
+  if (overcast > 0.01 && cloudBox[3] > cloudBox[1]) { ctx.globalAlpha = overcast; drawBox(cloudL, cloudBox); ctx.globalAlpha = 1; }
+  ctx.globalAlpha = clamp((st.sunI - 0.15) * 1.05, 0, 1); drawBox(sunL, sunBox); ctx.globalAlpha = 1;
   ctx.imageSmoothingEnabled = true;
   ctx.drawImage(wCv, 0, 0, bw, bh, 0, 0, bw * scale * DPR, bh * scale * DPR);
   ctx.drawImage(fgL, 0, 0);
@@ -1369,11 +1404,11 @@ function frame(tms) {
   drawBall(ctx);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalCompositeOperation = 'lighter';
-  ctx.globalAlpha = clamp(0.25 + st.sunI * 0.75 + Math.sin(now * 0.31) * 0.05, 0, 1);
+  ctx.globalAlpha = clamp((st.sunI - 0.2) * 1.2 + Math.sin(now * 0.31) * 0.05, 0, 1);
   if (rayBox[2] > rayBox[0]) drawBox(rayL, rayBox);
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  drawMotes(ctx, st.sunI);
+  drawMotes(ctx, clamp((st.sunI - 0.25) * 1.3, 0, 1));
   drawRipples(ctx, dt);
   drawHint(ctx);
   const ft = performance.now() - t0;
@@ -1410,6 +1445,10 @@ paintWall(); buildMask(); buildEnv();
 resize();
 let rzT = 0;
 window.addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(resize, 150); });
+document.addEventListener('visibilitychange', () => {
+  if (!AC) return;
+  if (document.hidden) AC.suspend(); else AC.resume();
+});
 window.__f79 = { st, perf, ball, tap: onTap, get now() { return now; }, set now(v) { now = v; }, progress };
 requestAnimationFrame(frame);
 })();
