@@ -1344,7 +1344,7 @@
           rope.qx[i] = lerp(rope.qx[i], wx, 0.6); rope.qy[i] = lerp(rope.qy[i], wy, 0.6);
           if (i === n - 1 && rope.bottle && sp > 40) {
             if (!S.soft || S.bottleArmed) breakBottle(wx, wy);
-            else if (S.t - S.bounceT > 0.5) {
+            else if (S.t - S.bounceT > 0.5 && ship.held) {
               // そっと切ると瓶が割れずに「ぼよん」と跳ね返る
               S.bounceT = S.t; Snd.boing();
               rope.qx[i] = wx + 1.6; rope.qy[i] = wy + 0.3;
@@ -2123,7 +2123,7 @@
     ctx.translate(ox, oy); ctx.rotate(ship.a);
     if (ship.onWays) { if (Math.abs(ship.tilt) < 0.002) blit(ctx, SP.cradle); else drawTiltCradle(); }
     blit(ctx, SP.ship);
-    if (S.wet > 0.15) { ctx.globalAlpha = S.wet * 0.35; ctx.fillStyle = '#cfe8ff'; ctx.fill(HULL); ctx.globalAlpha = 1; }
+    if (S.wet > 0.15) { ctx.globalAlpha = S.wet * 0.14; ctx.fillStyle = '#cfe8ff'; ctx.fill(HULL); ctx.globalAlpha = S.wet * 0.5; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.2; ctx.beginPath(); for (let x = -380; x < 380; x += 47) { ctx.moveTo(x, -90 + (x % 3) * 4); ctx.lineTo(x + 3, -60 + (x % 5) * 3); } ctx.stroke(); ctx.globalAlpha = 1; }
     drawFlags();
     drawBanner();
     drawKusudama();
@@ -2849,31 +2849,37 @@
   }
   function drawUmbrella(x, y, rr, c, sc) {
     if (sc <= 0.01) return;
-    const R2 = rr * sc;
-    ctx.strokeStyle = '#444'; ctx.lineWidth = Math.max(0.6, rr * 0.08);
-    ctx.beginPath(); ctx.moveTo(x, y - R2 * 0.6); ctx.lineTo(x, y + rr * 0.5); ctx.quadraticCurveTo(x, y + rr * 0.68, x + rr * 0.14, y + rr * 0.62); ctx.stroke();
-    for (let k = 0; k < 6; k++) {
-      ctx.fillStyle = c[k % 2];
-      const a0 = Math.PI + k / 6 * Math.PI, a1 = Math.PI + (k + 1) / 6 * Math.PI;
-      ctx.beginPath(); ctx.moveTo(x, y - R2 * 0.55);
-      ctx.lineTo(x + Math.cos(a0) * R2, y - R2 * 0.55 + Math.sin(a0) * R2 * 0.75 + R2 * 0.55);
-      ctx.quadraticCurveTo(x + Math.cos((a0 + a1) / 2) * R2 * 0.95, y + Math.sin((a0 + a1) / 2) * R2 * 0.6 + R2 * 0.2, x + Math.cos(a1) * R2, y - R2 * 0.55 + Math.sin(a1) * R2 * 0.75 + R2 * 0.55);
-      ctx.closePath(); ctx.fill();
-    }
-    ctx.fillStyle = '#555'; ctx.beginPath(); ctx.arc(x, y - R2 * 0.6, Math.max(0.6, rr * 0.07), 0, TAU); ctx.fill();
+    const rx = rr * (0.25 + 0.75 * Math.min(1.25, sc)), ry = rr * 0.62 * Math.min(1.1, 0.5 + 0.5 * sc);
+    // 柄
+    ctx.strokeStyle = '#3a3a3a'; ctx.lineWidth = Math.max(0.6, rr * 0.08);
+    ctx.beginPath(); ctx.moveTo(x, y - ry); ctx.lineTo(x, y + rr * 0.55); ctx.quadraticCurveTo(x, y + rr * 0.72, x + rr * 0.16, y + rr * 0.64); ctx.stroke();
+    // かさ（上は半だ円、下はなみなみ）
+    const n = 6, w = rx * 2 / n;
+    ctx.save();
+    ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, Math.PI, TAU);
+    for (let k = n - 1; k >= 0; k--) { const x0 = x - rx + (k + 1) * w, x1 = x - rx + k * w; ctx.quadraticCurveTo((x0 + x1) / 2, y - ry * 0.22, x1, y); }
+    ctx.closePath();
+    ctx.fillStyle = c[0]; ctx.fill(); ctx.clip();
+    ctx.fillStyle = c[1];
+    ctx.beginPath();
+    for (let k = 1; k < n; k += 2) { ctx.moveTo(x, y - ry); ctx.lineTo(x - rx + k * w, y + 1); ctx.lineTo(x - rx + (k + 1) * w, y + 1); ctx.closePath(); }
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.25)'; ctx.beginPath(); ctx.ellipse(x - rx * 0.3, y - ry * 0.6, rx * 0.35, ry * 0.25, -0.3, 0, TAU); ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = '#444'; ctx.beginPath(); ctx.arc(x, y - ry, Math.max(0.6, rr * 0.07), 0, TAU); ctx.fill();
   }
   function drawCrowdUmbrellas() {
     if (S.t - S.umbT > 9.6) return;
     for (const u of UMB) {
       if (u.all && !S.umbCrowd) continue;
       const base = 19 + u.fy * 0.118;
-      drawUmbrella(u.x, u.fy - base * 1.0, base * 0.62, u.c, umbScale(u.d));
+      drawUmbrella(u.x, u.fy - base * 1.05, base * 0.78, u.c, umbScale(u.d));
     }
   }
   function drawStandUmbrellas() {
     if (S.t - S.umbT > 9.6) return;
     const top = -106;
-    [[157, 0.1], [185, 0.25], [213, 0.05]].forEach(([x, d], k) => drawUmbrella(x, top - 14, 10, UMB[k * 3].c, umbScale(d)));
+    [[152, 0.1], [178, 0.25], [204, 0.05], [230, 0.18]].forEach(([x, d], k) => drawUmbrella(x, top - 15, 11, UMB[k * 3].c, umbScale(d)));
   }
 
   // ---------------- 虹 ----------------
@@ -2895,7 +2901,7 @@
   function drawDucks() {
     for (const d of ducks) {
       const t = S.t - d.t0; if (t < 0) continue;
-      const sc = d.s * Math.min(1, t * 3) * 1.6;
+      const sc = d.s * Math.min(1, t * 3) * 3.2;
       const y = surfY(d.x) + d.z * 0.12 + Math.sin(S.t * 2.2 + d.ph) * 0.8;
       ctx.save(); ctx.translate(d.x, y); ctx.scale(sc, sc); ctx.rotate(Math.sin(S.t * 1.7 + d.ph) * 0.08);
       ctx.fillStyle = '#ffd21f';
@@ -2916,11 +2922,11 @@
       if (f < 1) {
         const e = smooth(f);
         const x = lerp(p.sx, px, e), y = lerp(p.sy, py, e) - Math.sin(e * Math.PI) * 40;
-        drawBirdShape(x, y, 1, S.t * 12 + p.ph, '#ffffff');
+        drawBirdShape(x, y, 1.6, S.t * 12 + p.ph, '#ffffff');
         continue;
       }
       const bob = Math.sin(S.t * 3 + p.ph) * 0.3;
-      ctx.save(); ctx.translate(px, py - 3 + bob); ctx.scale(p.dir, 1);
+      ctx.save(); ctx.translate(px, py - 5 + bob); ctx.scale(p.dir * 1.9, 1.9);
       ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.ellipse(0, 0, 5, 2.8, 0.1, 0, TAU); ctx.fill();
       ctx.beginPath(); ctx.arc(-4, -2.6, 2.1, 0, TAU); ctx.fill();
       ctx.fillStyle = '#9aa4ad'; ctx.beginPath(); ctx.ellipse(1.5, -0.6, 4, 1.6, 0.2, 0, TAU); ctx.fill();
