@@ -157,14 +157,70 @@ function drawBackground() {
   c.setTransform(DPR, 0, 0, DPR, 0, 0);
 }
 
+// ---------------------------------------------------------------- 3x3 行列・クォータニオン
+// 行優先 [m00 m01 m02 m10 m11 m12 m20 m21 m22]
+function mMul(A, B) {
+  const o = new Array(9);
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) o[r * 3 + c] = A[r * 3] * B[c] + A[r * 3 + 1] * B[3 + c] + A[r * 3 + 2] * B[6 + c];
+  return o;
+}
+function mRx(a) { const c = Math.cos(a), s = Math.sin(a); return [1, 0, 0, 0, c, -s, 0, s, c]; }
+function mRy(a) { const c = Math.cos(a), s = Math.sin(a); return [c, 0, s, 0, 1, 0, -s, 0, c]; }
+function mRz(a) { const c = Math.cos(a), s = Math.sin(a); return [c, -s, 0, s, c, 0, 0, 0, 1]; }
+function m2q(m) {
+  const tr = m[0] + m[4] + m[8]; let w, x, y, z, s;
+  if (tr > 0) { s = Math.sqrt(tr + 1) * 2; w = 0.25 * s; x = (m[7] - m[5]) / s; y = (m[2] - m[6]) / s; z = (m[3] - m[1]) / s; }
+  else if (m[0] > m[4] && m[0] > m[8]) { s = Math.sqrt(1 + m[0] - m[4] - m[8]) * 2; w = (m[7] - m[5]) / s; x = 0.25 * s; y = (m[1] + m[3]) / s; z = (m[2] + m[6]) / s; }
+  else if (m[4] > m[8]) { s = Math.sqrt(1 + m[4] - m[0] - m[8]) * 2; w = (m[2] - m[6]) / s; x = (m[1] + m[3]) / s; y = 0.25 * s; z = (m[5] + m[7]) / s; }
+  else { s = Math.sqrt(1 + m[8] - m[0] - m[4]) * 2; w = (m[3] - m[1]) / s; x = (m[2] + m[6]) / s; y = (m[5] + m[7]) / s; z = 0.25 * s; }
+  return [w, x, y, z];
+}
+function q2m(q) {
+  const w = q[0], x = q[1], y = q[2], z = q[3];
+  return [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w),
+    2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
+    2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)];
+}
+function mSlerp(A, B, t) {
+  if (t <= 0) return A; if (t >= 1) return B;
+  const a = m2q(A); let b = m2q(B);
+  let d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+  if (d < 0) { b = b.map((x) => -x); d = -d; }
+  let q;
+  if (d > 0.9995) q = a.map((x, i) => x + (b[i] - x) * t);
+  else {
+    const th = Math.acos(d), s = Math.sin(th);
+    const wa = Math.sin((1 - t) * th) / s, wb = Math.sin(t * th) / s;
+    q = a.map((x, i) => x * wa + b[i] * wb);
+  }
+  const n = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
+  return q2m(q.map((x) => x / n));
+}
+function rotMat(yaw, pitch, roll) {
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), cr = Math.cos(roll), sr = Math.sin(roll);
+  // Rz(roll) * Rx(pitch) * Ry(yaw)
+  const a = [cy, 0, sy, sp * sy, cp, -sp * cy, -cp * sy, sp, cp * cy];
+  return [
+    cr * a[0] - sr * a[3], cr * a[1] - sr * a[4], cr * a[2] - sr * a[5],
+    sr * a[0] + cr * a[3], sr * a[1] + cr * a[4], sr * a[2] + cr * a[5],
+    a[6], a[7], a[8],
+  ];
+}
+// よく使う向き
+const FACE = mRx(-HALF_PI);                 // 軸を奥へ倒す: 紙が画面の面で扇のように開く（わっか・にじ）
+const TURTLE_MAP = [0, 1, 0, 0, 0, 1, 1, 0, 0]; // 半球のドームを上に、極を左右に（かめ）
+const FISH_MAP = [0, 1, 0, -1, 0, 0, 0, 0, 1];  // くさびを横長に（さかな）
+
 // ---------------------------------------------------------------- honeycomb ball geometry
 const T_REL = 0.1;        // 閉じた束の厚み（半径比）
 const COVER_R = 0.985;    // 表紙の半径（薄紙より少し小さい）
-const SCALES = [1, 0.95, 0.87, 0.74];   // 奥行きの層（中心へ向かう錐）
+const SCALES = [1, 0.95, 0.87, 0.74];   // 奥行きの層（面の内側へ向かう錐）
 const DEPTHF = [1.0, 0.78, 0.58];
 const LIGHT = (() => { const v = [-0.42, 0.6, 0.68]; const n = Math.hypot(v[0], v[1], v[2]); return v.map((x) => x / n); })();
 const LX = LIGHT[0], LY = LIGHT[1], LZ = LIGHT[2];
 const F_EVEN = [1, 1, 0, 0];   // 偶数番目の紙: 頂点タイプごとの貼り合わせ側
+const RING_C = 0.6, RING_A = 0.4;   // ドーナツ形の断面（中心までの距離・太さ）
+const NO_SHAPE = { ring: 0, sy: 1, sag: 0, dent: 0, jit: 1, tears: null };
 
 class Ball {
   constructor(opt) {
@@ -174,6 +230,7 @@ class Ball {
     this.shades = this.colors.map(makeShades);
     this.nC = this.colors.length;
     this.sc = new Uint8Array(N + 2);
+    this.lc = null;   // 緯度で色分けするとき（にじ）の色番号
     for (let k = -1; k <= N; k++) {
       const kk = clamp(k, 0, N - 1);
       this.sc[k + 1] = opt.sheetColor ? opt.sheetColor(kk, r) : Math.floor((kk * this.nC) / N);
@@ -208,9 +265,63 @@ class Ball {
     const ph = r() * 10;
     for (let k = 0; k < N; k++) this.jit[k] = 0.06 * Math.sin(k * 0.9 + ph) + (r() - 0.5) * 0.08;
     this.qx = new Float32Array(NV); this.qy = new Float32Array(NV); this.qz = new Float32Array(NV); this.vis = new Float32Array(NV);
+    this.nqx = new Float32Array(NV); this.nqy = new Float32Array(NV); this.nqz = new Float32Array(NV);
     this.sx = []; this.sy = [];
     for (let b = 0; b < SCALES.length; b++) { this.sx.push(new Float32Array(NV)); this.sy.push(new Float32Array(NV)); }
+    // 断面（毎フレーム形に合わせて作る）
+    this.pr = new Float32Array(V); this.py = new Float32Array(V); this.pdr = new Float32Array(V); this.pdy = new Float32Array(V); this.pin = new Float32Array(V);
+    this.tlw = [new Float32Array(V), new Float32Array(V), new Float32Array(V), new Float32Array(V)];
   }
+  // にじ: 断面の内側→外側で色を変える（外が赤）
+  latColors(on) {
+    if (!on) { this.lc = null; return; }
+    if (this.lc) return;
+    this.lc = new Uint8Array(this.V);
+    for (let j = 0; j < this.V; j++) {
+      const la = this.lat[j];
+      const u = la <= 0 ? (la + HALF_PI) / HALF_PI : (HALF_PI - la) / HALF_PI;   // 0: 内側, 1: 外側
+      this.lc[j] = clamp(Math.floor((1 - u) * this.nC * 0.999), 0, this.nC - 1);
+    }
+  }
+}
+
+// 断面の 1 点（半径 r・高さ y・接線 dr,dy）。球 → ドーナツ、縦横比、しずく形のたれ
+const PP = new Float64Array(4);
+function profilePoint(la, sh) {
+  const cs = Math.cos(la), sn = Math.sin(la);
+  let r = cs < 0 ? 0 : cs, y = sn, dr = -sn, dy = cs;
+  const ring = sh.ring || 0;
+  if (ring > 0) {
+    const c2 = Math.cos(2 * la), s2 = Math.sin(2 * la);
+    r += (RING_C + RING_A * c2 - r) * ring; y += (RING_A * s2 - y) * ring;
+    dr += (-2 * RING_A * s2 - dr) * ring; dy += (2 * RING_A * c2 - dy) * ring;
+  }
+  const sy = sh.sy || 1;
+  if (sy !== 1) { const rs = Math.pow(sy, -0.35); r *= rs; dr *= rs; y *= sy; dy *= sy; }
+  if (sh.sag) {
+    const kk = 0.16 * sh.sag, f1 = 1 - kk * y;
+    dr = dr * f1 - kk * r * dy; r *= f1; y -= 0.05 * sh.sag;
+  }
+  PP[0] = r; PP[1] = y; PP[2] = dr; PP[3] = dy;
+  return PP;
+}
+function buildProfile(b, sh) {
+  const V = b.V;
+  for (let j = 0; j < V; j++) {
+    const p = profilePoint(b.lat[j], sh);
+    b.pr[j] = p[0]; b.py[j] = p[1]; b.pdr[j] = p[2]; b.pdy[j] = p[3];
+    b.pin[j] = 1 / (Math.sqrt(p[2] * p[2] + p[3] * p[3]) + 1e-9);
+  }
+}
+// 破れ: 継ぎ目 ks の両側の紙が角度方向に開く（近くの紙ほど大きく）
+const TEAR_M = 5;
+function tearSheetW(k, ks) {
+  if (k <= ks) { const d = ks - k; return d < TEAR_M ? -0.5 * (1 - d / TEAR_M) : 0; }
+  const d = k - ks - 1; return d < TEAR_M ? 0.5 * (1 - d / TEAR_M) : 0;
+}
+function tearLatW(la, l0, l1) {
+  const u = (la - l0) / (l1 - l0);
+  return u <= 0 || u >= 1 ? 0 : Math.pow(Math.sin(Math.PI * u), 0.8);
 }
 
 // --- 描画バケット（色×明るさごとにまとめて1回で塗る）
@@ -221,19 +332,9 @@ class BucketSet {
   get(key) { let b = this.b[key]; if (!b) b = this.b[key] = new Bucket(); if (b.n === 0) this.used.push(key); return b; }
   reset() { for (let i = 0; i < this.used.length; i++) this.b[this.used[i]].n = 0; this.used.length = 0; }
 }
-const BK_IN = new BucketSet(), BK_EDGE = new BucketSet(), BK_BAND = SCALES.slice(0, -1).map(() => new BucketSet());
-
-function rotMat(yaw, pitch, roll) {
-  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), cr = Math.cos(roll), sr = Math.sin(roll);
-  // Rx(pitch)*Ry(yaw)
-  const a = [cy, 0, sy, sp * sy, cp, -sp * cy, -cp * sy, sp, cp * cy];
-  // Rz(roll) * a
-  return [
-    cr * a[0] - sr * a[3], cr * a[1] - sr * a[4], cr * a[2] - sr * a[5],
-    sr * a[0] + cr * a[3], sr * a[1] + cr * a[4], sr * a[2] + cr * a[5],
-    a[6], a[7], a[8],
-  ];
-}
+// [奥, 手前] の 2 組（ドーナツのように凸でない形は奥→手前の順に塗る）
+const BK_IN = [new BucketSet(), new BucketSet()], BK_EDGE = [new BucketSet(), new BucketSet()];
+const BK_BAND = [SCALES.slice(0, -1).map(() => new BucketSet()), SCALES.slice(0, -1).map(() => new BucketSet())];
 
 const stats = { verts: 0, quads: 0, hexes: 0, calls: 0 };
 const DBG = { noShadow: false, noOverlay: false, noBody: false, noEdges: false, noBands: false, noHex: false };
@@ -256,6 +357,23 @@ function fillBucketSet(c, set, stride, shades) {
     stats.calls++;
   }
 }
+function strokeEdgeSet(c, set, shades) {
+  const used = set.used;
+  for (let u = 0; u < used.length; u++) {
+    const key = used[u]; const bk = set.b[key]; const buf = bk.buf, n = bk.n;
+    if (!n) continue;
+    c.strokeStyle = shades[(key / NL) | 0][key % NL];
+    c.beginPath();
+    let lx = NaN, ly = NaN;
+    for (let i = 0; i < n; i += 4) {
+      if (buf[i] !== lx || buf[i + 1] !== ly) c.moveTo(buf[i], buf[i + 1]);
+      lx = buf[i + 2]; ly = buf[i + 3];
+      c.lineTo(lx, ly);
+    }
+    c.stroke();
+    stats.calls++;
+  }
+}
 
 function drawSoftShadow(c, minX, maxX, minY, maxY, R, alpha) {
   const sw = (maxX - minX) * 0.55 + R * 0.04, sh = (maxY - minY) * 0.52;
@@ -271,26 +389,49 @@ function drawSoftShadow(c, minX, maxX, minY, maxY, R, alpha) {
   c.restore();
 }
 
+// ローカル座標（R 倍済み）の点を画面へ
+function projLocal(v, m, px, py, pz) {
+  const F = v.F || v.R * 5;
+  const X = m[0] * px + m[1] * py + m[2] * pz, Y = m[3] * px + m[4] * py + m[5] * pz, Z = m[6] * px + m[7] * py + m[8] * pz;
+  const w = F / (F - Z);
+  return { x: v.cx + X * w, y: v.cy - Y * w, z: Z, w };
+}
+
+const tearKw = new Float32Array(4);
 /**
- * v: { cx, cy, R, yaw, pitch, roll, F, open(0..1), closed(0..1), bands, lw, shadow, overlay, rim }
+ * v: { cx, cy, R, m | (yaw, pitch, roll), F, open(0..1), closed(0..1), bands, lw, shadow, overlay, rim, shape }
+ * shape: { ring(0..1), sy, sag, dent, jit, tears:[{k,l0,l1,g}] }
  */
 function renderBall(c, b, v) {
   const N = b.N, V = b.V, R = v.R, F = v.F || R * 5;
   const K = DBG.K != null ? DBG.K : v.bands;
   const Theta = Math.max(1e-5, v.open * TAU);
   const dth = Theta / N, th0 = -Theta / 2;
-  const m = rotMat(v.yaw, v.pitch, v.roll);
+  const m = v.m || rotMat(v.yaw, v.pitch, v.roll);
+  v.m = m;
+  const sh = v.shape || NO_SHAPE;
+  buildProfile(b, sh);
   const m0 = m[0], m1 = m[1], m2 = m[2], m3 = m[3], m4 = m[4], m5 = m[5], m6 = m[6], m7 = m[7], m8 = m[8];
   const closed = v.closed, T = T_REL * R;
-  const qx = b.qx, qy = b.qy, qz = b.qz, vis = b.vis, cl = b.cl, sl = b.sl, f = b.f;
+  const qx = b.qx, qy = b.qy, qz = b.qz, vis = b.vis, sl = b.sl, f = b.f, lat = b.lat;
+  const nqx = b.nqx, nqy = b.nqy, nqz = b.nqz;
+  const pr = b.pr, pyA = b.py, pdr = b.pdr, pdy = b.pdy, pin = b.pin;
   const cx = v.cx, cy = v.cy;
   const sx0 = b.sx[0], sy0 = b.sy[0];
+  const jitK = sh.jit == null ? 1 : sh.jit;
+  const dent = sh.dent || 0;
+  const tears = sh.tears && sh.tears.length ? sh.tears : null;
+  const nT = tears ? Math.min(4, tears.length) : 0;
+  for (let ti = 0; ti < nT; ti++) {
+    const t = tears[ti], lw = b.tlw[ti];
+    for (let j = 0; j < V; j++) lw[j] = tearLatW(lat[j], t.l0, t.l1);
+  }
   let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
 
-  // ---- 頂点（外側の表面）
+  // ---- 頂点（外側の表面）と面の向き
   for (let k = -1; k <= N; k++) {
     const row = (k + 1) * V;
-    const jt = k >= 0 && k < N ? b.jit[k] * (1 - closed) : 0;
+    const jt = k >= 0 && k < N ? b.jit[k] * (1 - closed) * jitK : 0;
     let a0 = (k + jt) * dth, a1 = (k + 1 + jt) * dth;
     a0 = a0 < 0 ? 0 : a0 > Theta ? Theta : a0;
     a1 = a1 < 0 ? 0 : a1 > Theta ? Theta : a1;
@@ -298,16 +439,30 @@ function renderBall(c, b, v) {
     const s0 = Math.sin(t0), c0 = Math.cos(t0), s1 = Math.sin(t1), c1 = Math.cos(t1);
     let ox = ((k - (N - 1) / 2) / N) * T * closed;
     if (k < 0) ox -= 0.01 * R * closed; else if (k >= N) ox += 0.01 * R * closed;
+    let anyT = false;
+    for (let ti = 0; ti < nT; ti++) { tearKw[ti] = tearSheetW(k, tears[ti].k) * tears[ti].g; if (tearKw[ti]) anyT = true; }
+    const slow = anyT || dent > 0;
     for (let j = 0; j < V; j++) {
       const i = row + j;
       const on = f[i];
-      const st = on ? s1 : s0, ct = on ? c1 : c0;
-      const rc = R * cl[j];
-      const px = rc * st + ox, py = R * sl[j], pz = rc * ct;
+      let st, ct, rr = R * pr[j];
+      if (slow) {
+        let t = on ? t1 : t0;
+        if (anyT) for (let ti = 0; ti < nT; ti++) t += tearKw[ti] * b.tlw[ti][j];
+        st = Math.sin(t); ct = Math.cos(t);
+        if (dent > 0) {
+          const la = lat[j];
+          rr *= 1 + dent * (0.05 * Math.sin(3 * t + 1.3) * b.cl[j] + 0.035 * Math.sin(5 * t + 3 * la + 0.7) + 0.025 * Math.sin(7 * la - 2 * t));
+        }
+      } else { st = on ? s1 : s0; ct = on ? c1 : c0; }
+      const px = rr * st + ox, py = R * pyA[j], pz = rr * ct;
       const X = m0 * px + m1 * py + m2 * pz, Y = m3 * px + m4 * py + m5 * pz, Z = m6 * px + m7 * py + m8 * pz;
       qx[i] = X; qy[i] = Y; qz[i] = Z;
+      const nl = pin[j], nxl = pdy[j] * st * nl, nyl = -pdr[j] * nl, nzl = pdy[j] * ct * nl;
+      const NX = m0 * nxl + m1 * nyl + m2 * nzl, NY = m3 * nxl + m4 * nyl + m5 * nzl, NZ = m6 * nxl + m7 * nyl + m8 * nzl;
+      nqx[i] = NX; nqy[i] = NY; nqz[i] = NZ;
       const tz = F - Z;
-      const vv = (-X * X - Y * Y + Z * tz) / (R * Math.sqrt(X * X + Y * Y + tz * tz));
+      const vv = (-NX * X - NY * Y + NZ * tz) / Math.sqrt(X * X + Y * Y + tz * tz);
       vis[i] = vv;
       const w = F / tz;
       const X2 = cx + X * w, Y2 = cy - Y * w;
@@ -315,12 +470,12 @@ function renderBall(c, b, v) {
       if (vv > -0.05) { if (X2 < minX) minX = X2; if (X2 > maxX) maxX = X2; if (Y2 < minY) minY = Y2; if (Y2 > maxY) maxY = Y2; }
     }
   }
-  // ---- 奥の層（表から見える頂点だけ）
+  // ---- 奥の層（面の内側へ。表から見える頂点だけ）
   for (let bd = 1; bd <= K; bd++) {
-    const s = SCALES[bd], sxb = b.sx[bd], syb = b.sy[bd];
+    const d = R * (1 - SCALES[bd]), sxb = b.sx[bd], syb = b.sy[bd];
     for (let i = 0, NV = b.NV; i < NV; i++) {
       if (vis[i] <= 0) continue;
-      const X = qx[i] * s, Y = qy[i] * s, Z = qz[i] * s;
+      const X = qx[i] - nqx[i] * d, Y = qy[i] - nqy[i] * d, Z = qz[i] - nqz[i] * d;
       const w = F / (F - Z);
       sxb[i] = cx + X * w; syb[i] = cy - Y * w;
     }
@@ -336,24 +491,30 @@ function renderBall(c, b, v) {
   const minLen2 = 0.5 / (dpr * dpr);
   const edgeVis = DBG.edgeVis != null ? DBG.edgeVis : Theta > 4 ? 0.06 : -0.05;   // 全開に近いときは真横向きの密集した縁を省く
   const rimK = v.rim == null ? 1 : v.rim;   // ふちの暗さ（球のへり）
-  if (coversBehind) drawCovers(c, b, v, m, Theta, th0, T, F);
+  const twoPass = (sh.ring || 0) > 0.02;
+  if (coversBehind) drawCovers(c, b, v, m, Theta, th0, T, F, sh);
 
   // ---- 1) 筒の奥（六角形の口）
-  BK_IN.reset();
-  const hexStride = Math.max(1, Math.floor(Math.max(dth * R, (T * closed) / N) * (v.dpr || DPR) >= 0.35 ? 1 : 2));
+  BK_IN[0].reset(); BK_IN[1].reset();
+  const hexStride = Math.max(1, Math.floor(Math.max(dth * R, (T * closed) / N) * dpr >= 0.35 ? 1 : 2));
   for (let k = -1; k < N; k += (k < 0 || k + hexStride >= N) ? 1 : hexStride) {
-    const ci = b.sc[k + 1] * NL;
+    const ci0 = b.sc[k + 1] * NL, lc = b.lc;
     const rA = (k + 1) * V, rB = rA + V;
+    let tk = null;
+    for (let ti = 0; ti < nT; ti++) if (tears[ti].k === k && tears[ti].g > 0.012) tk = tears[ti];
     for (let j = k & 1 ? b.j3 : b.j1; j + 3 < V; j += 4) {
       const i0 = rA + j, i1 = i0 + 1, i2 = i0 + 2, i3 = i0 + 3, i4 = rB + j + 2, i5 = rB + j + 1;
       const vv = vis[i1] + vis[i2] + vis[i4] + vis[i5];
       if (vv < -0.2) continue;
       if (sl[j] === sl[j + 3]) continue;
-      const nx = qx[i1] + qx[i2] + qx[i4] + qx[i5], ny = qy[i1] + qy[i2] + qy[i4] + qy[i5], nz = qz[i1] + qz[i2] + qz[i4] + qz[i5];
+      if (tk && lat[j + 1] < tk.l1 && lat[j + 2] > tk.l0) continue;   // 破れたところは穴
+      const nx = nqx[i1] + nqx[i2] + nqx[i4] + nqx[i5], ny = nqy[i1] + nqy[i2] + nqy[i4] + nqy[i5], nz = nqz[i1] + nqz[i2] + nqz[i4] + nqz[i5];
       const d = (nx * LX + ny * LY + nz * LZ) / (Math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-6);
       const vq = vv * 0.25;
       const lum = (0.25 + 0.26 * (d > 0 ? d : d * 0.3)) * (1 - rimK * 0.3 * (1 - (vq > 0 ? Math.sqrt(vq) : 0)));
-      const bk = BK_IN.get(ci + lumLevel(lum));
+      const pass = twoPass && qz[i1] + qz[i4] < 0 ? 0 : 1;
+      const ci = lc ? lc[j + 1] * NL : ci0;
+      const bk = BK_IN[pass].get(ci + lumLevel(lum));
       bk.ensure(12);
       const buf = bk.buf; let n = bk.n;
       // 向きをそろえる（nonzero で穴が開かないように）
@@ -373,45 +534,51 @@ function renderBall(c, b, v) {
   }
 
   // ---- 2) 紙の壁（奥へ向かう帯）と 3) 切り口のふち
-  for (let bd = 0; bd < K; bd++) BK_BAND[bd].reset();
-  BK_EDGE.reset();
+  for (let p = 0; p < 2; p++) { for (let bd = 0; bd < K; bd++) BK_BAND[p][bd].reset(); BK_EDGE[p].reset(); }
   const sxs = b.sx, sys = b.sy;
   // 紙どうしが画面上で 1px 未満しか離れていないときは間引く（閉じた束・開きはじめ）
-  const sep = Math.max(dth * R, (T * closed) / N) * (v.dpr || DPR);
+  const sep = Math.max(dth * R, (T * closed) / N) * dpr;
   const stride = sep >= 0.7 ? 1 : Math.min(6, Math.ceil(0.7 / Math.max(sep, 0.05)));
+  const lcw = b.lc;
   for (let k = 0; k < N; k += (k + stride < N || k === N - 1) ? stride : N - 1 - k) {
-    const ci = b.sc[k + 1] * NL;
+    const ci0 = b.sc[k + 1] * NL;
     const row = (k + 1) * V;
     for (let j = 0; j < V - 1; j++) {
       if (sl[j] === sl[j + 1]) continue;
+      const ci = lcw ? lcw[j] * NL : ci0;
       const a = row + j, e = a + 1;
       const va = vis[a], ve = vis[e];
       const vmin = va < ve ? va : ve;
       if (vmin < -0.05) continue;
       const ax = qx[a], ay = qy[a], az = qz[a], ex = qx[e], ey = qy[e], ez = qz[e];
-      const mx = (ax + ex) * 0.5, my = (ay + ey) * 0.5, mz = (az + ez) * 0.5;
-      const ml = Math.sqrt(mx * mx + my * my + mz * mz) + 1e-6;
-      const sdot = (mx * LX + my * LY + mz * LZ) / ml;
+      // 面の向き（平均）
+      let gx = nqx[a] + nqx[e], gy = nqy[a] + nqy[e], gz = nqz[a] + nqz[e];
+      const gl = Math.sqrt(gx * gx + gy * gy + gz * gz) + 1e-9;
+      gx /= gl; gy /= gl; gz /= gl;
+      const sdot = gx * LX + gy * LY + gz * LZ;
+      const pass = twoPass && az + ez < 0 ? 0 : 1;
       // ふち（光をひろう薄紙の切り口）
       const vr = 1 - rimK * 0.28 * (1 - (vmin > 0 ? Math.sqrt(vmin) : 0));
       const elum = (0.8 + 0.7 * (sdot > 0 ? sdot : 0) + 0.32 * (sdot < 0 ? sdot : 0)) * vr;
       const ex0 = sx0[a], ey0 = sy0[a], ex1 = sx0[e], ey1 = sy0[e];
       if (vmin > edgeVis && (ex1 - ex0) * (ex1 - ex0) + (ey1 - ey0) * (ey1 - ey0) > minLen2) {
-        const ebk = BK_EDGE.get(ci + lumLevel(elum));
+        const ebk = BK_EDGE[pass].get(ci + lumLevel(elum));
         ebk.ensure(4);
         ebk.buf[ebk.n++] = ex0; ebk.buf[ebk.n++] = ey0; ebk.buf[ebk.n++] = ex1; ebk.buf[ebk.n++] = ey1;
       }
       if (vmin <= 0.015 || K === 0) continue;
-      // 壁の法線（壁は中心を通る平面）
-      let nx = ay * ez - az * ey, ny = az * ex - ax * ez, nz = ax * ey - ay * ex;
+      // 壁の法線（壁は線分 a→e と面の内向きを含む平面）
+      const dx = ex - ax, dy = ey - ay, dz = ez - az;
+      let nx = dy * gz - dz * gy, ny = dz * gx - dx * gz, nz = dx * gy - dy * gx;
       const nl = Math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-9;
       nx /= nl; ny /= nl; nz /= nl;
+      const mx = (ax + ex) * 0.5, my = (ay + ey) * 0.5, mz = (az + ez) * 0.5;
       if (-nx * mx - ny * my + nz * (F - mz) < 0) { nx = -nx; ny = -ny; nz = -nz; }
       const nd = nx * LX + ny * LY + nz * LZ;
       let g = (0.64 + 0.52 * sdot) * vr; if (g < 0.3) g = 0.3;
       let lum = (0.44 + 0.62 * (nd > 0 ? nd : 0) + 0.34 * (nd < 0 ? -nd : 0)) * g;   // 裏からの光も透ける
       if (f[a] === f[e]) lum *= 0.9;   // のりで二重になった壁
-      const clm = (cl[j] + cl[j + 1]) * 0.5;
+      const clm = (pr[j] + pr[j + 1]) * 0.5;
       const wcell = 2 * dth * R * clm + 0.004 * R;
       const dmax = (wcell * vmin) / Math.sqrt(1 - vmin * vmin + 1e-4);
       for (let bd = 0; bd < K; bd++) {
@@ -426,7 +593,7 @@ function renderBall(c, b, v) {
         const p3x = p0x + (s1x[a] - p0x) * tt, p3y = p0y + (s1y[a] - p0y) * tt;
         const area = (p1x - p0x) * (p3y - p0y) - (p3x - p0x) * (p1y - p0y);
         if (area < minArea && area > -minArea) continue;
-        const bk = BK_BAND[bd].get(ci + lumLevel(lum * DEPTHF[bd]));
+        const bk = BK_BAND[pass][bd].get(ci + lumLevel(lum * DEPTHF[bd]));
         bk.ensure(8);
         const buf = bk.buf; let n = bk.n;
         if (area >= 0) { buf[n++] = p0x; buf[n++] = p0y; buf[n++] = p1x; buf[n++] = p1y; buf[n++] = p2x; buf[n++] = p2y; buf[n++] = p3x; buf[n++] = p3y; }
@@ -438,47 +605,69 @@ function renderBall(c, b, v) {
   }
 
   const shades = b.shades;
-  if (!DBG.noHex) fillBucketSet(c, BK_IN, 12, shades);
-  if (!DBG.noBands) for (let bd = K - 1; bd >= 0; bd--) fillBucketSet(c, BK_BAND[bd], 8, shades);
-  // ふち
   c.lineWidth = v.lw; c.lineCap = 'butt';
-  const used = BK_EDGE.used;
-  for (let u = 0; u < (DBG.noEdges ? 0 : used.length); u++) {
-    const key = used[u]; const bk = BK_EDGE.b[key]; const buf = bk.buf, n = bk.n;
-    c.strokeStyle = shades[(key / NL) | 0][key % NL];
-    c.beginPath();
-    let lx = NaN, ly = NaN;
-    for (let i = 0; i < n; i += 4) {
-      if (buf[i] !== lx || buf[i + 1] !== ly) c.moveTo(buf[i], buf[i + 1]);
-      lx = buf[i + 2]; ly = buf[i + 3];
-      c.lineTo(lx, ly);
-    }
-    c.stroke();
-    stats.calls++;
+  for (let p = twoPass ? 0 : 1; p < 2; p++) {
+    if (p === 1 && nT) drawTearHoles(c, b, tears, nT);
+    if (!DBG.noHex) fillBucketSet(c, BK_IN[p], 12, shades);
+    if (!DBG.noBands) for (let bd = K - 1; bd >= 0; bd--) fillBucketSet(c, BK_BAND[p][bd], 8, shades);
+    if (!DBG.noEdges) strokeEdgeSet(c, BK_EDGE[p], shades);
   }
 
-  if (!coversBehind) drawCovers(c, b, v, m, Theta, th0, T, F);
+  if (!coversBehind) drawCovers(c, b, v, m, Theta, th0, T, F, sh);
   // 球としての陰影（全開のときだけ。光の当たる側をほんのり明るく、ふちを少し暗く）
   const full = smooth((v.open - 0.95) / 0.05);
-  if (full > 0 && v.overlay && !DBG.noOverlay) {
+  if (full > 0 && v.overlay && !DBG.noOverlay && !(sh.ring > 0.02)) {
     const Rs = R * F / Math.sqrt(F * F - R * R);
     const Re = Rs * 0.985;
-    const lg = c.createRadialGradient(cx + Rs * 0.08, cy + Rs * 0.1, Rs * 0.45, cx, cy, Re);
+    c.save();
+    c.translate(cx, cy);
+    const sy = sh.sy || 1;
+    c.scale(Math.pow(sy, -0.35), sy);
+    const lg = c.createRadialGradient(Rs * 0.08, Rs * 0.1, Rs * 0.45, 0, 0, Re);
     lg.addColorStop(0, 'rgba(60,36,24,0)');
     lg.addColorStop(0.75, 'rgba(60,36,24,' + (0.1 * full).toFixed(3) + ')');
     lg.addColorStop(1, 'rgba(60,36,24,' + (0.22 * full).toFixed(3) + ')');
-    c.fillStyle = lg; c.beginPath(); c.arc(cx, cy, Re, 0, TAU); c.fill();
-    const hx = cx - Rs * 0.36, hy = cy - Rs * 0.42;
+    c.fillStyle = lg; c.beginPath(); c.arc(0, 0, Re, 0, TAU); c.fill();
+    const hx = -Rs * 0.36, hy = -Rs * 0.42;
     const hg = c.createRadialGradient(hx, hy, 0, hx, hy, Rs * 0.95);
     hg.addColorStop(0, 'rgba(255,251,242,' + (0.2 * full).toFixed(3) + ')');
     hg.addColorStop(1, 'rgba(255,251,242,0)');
-    c.fillStyle = hg; c.beginPath(); c.arc(cx, cy, Re, 0, TAU); c.fill();
+    c.fillStyle = hg; c.beginPath(); c.arc(0, 0, Re, 0, TAU); c.fill();
+    c.restore();
   }
   return { minX, maxX, minY, maxY };
 }
 
-// 表紙（厚紙の半円）
+// 破れた穴: 継ぎ目の両側の紙の頂点を結んだ多角形を、紙の奥の濃い色で塗る（ふちはギザギザ）
+function drawTearHoles(c, b, tears, nT) {
+  const V = b.V, sx0 = b.sx[0], sy0 = b.sy[0], vis = b.vis, lat = b.lat;
+  for (let ti = 0; ti < nT; ti++) {
+    const t = tears[ti];
+    if (t.g <= 0.012) continue;
+    const rA = (t.k + 1) * V, rB = rA + V;
+    let j0 = -1, j1 = -1;
+    for (let j = 0; j < V; j++) { if (lat[j] > t.l0 && j0 < 0) j0 = j; if (lat[j] < t.l1) j1 = j; }
+    if (j0 < 0 || j1 <= j0) continue;
+    let vs = 0;
+    for (let j = j0; j <= j1; j++) vs += vis[rA + j];
+    if (vs <= 0) continue;
+    const shades = b.shades[b.sc[t.k + 1]];
+    c.beginPath();
+    c.moveTo(sx0[rA + j0], sy0[rA + j0]);
+    for (let j = j0 + 1; j <= j1; j++) c.lineTo(sx0[rA + j], sy0[rA + j]);
+    for (let j = j1; j >= j0; j--) c.lineTo(sx0[rB + j], sy0[rB + j]);
+    c.closePath();
+    c.fillStyle = shades[2];
+    c.fill();
+    c.strokeStyle = 'rgba(255,250,240,0.7)';
+    c.lineWidth = Math.max(0.8, c.lineWidth);
+    c.stroke();
+  }
+}
+
+// 表紙（厚紙。形は断面に合わせる）
 const coverPts = new Float32Array(2 * 40);
+const coverProf = new Float32Array(2 * 40);
 // 厚紙の細かい繊維（一度だけ作ってパターンで重ねる）
 let grainCanvas = null;
 const grainCache = new WeakMap();
@@ -498,8 +687,15 @@ function grainPattern(c) {
   if (!p) { p = c.createPattern(grainCanvas, 'repeat'); grainCache.set(c, p); }
   return p;
 }
-function drawCovers(c, b, v, m, Theta, th0, T, F) {
+function drawCovers(c, b, v, m, Theta, th0, T, F, sh) {
   const R = v.R, Rc = R * COVER_R, closed = v.closed, N = b.N;
+  const n = 20;
+  let rMid = 0, yMid = 0;
+  for (let i = 0; i <= n; i++) {
+    const p = profilePoint(-HALF_PI + (Math.PI * i) / n, sh);
+    coverProf[i * 2] = p[0]; coverProf[i * 2 + 1] = p[1]; rMid += p[0]; yMid += p[1];
+  }
+  rMid /= n + 1; yMid /= n + 1;
   for (let side = 0; side < 2; side++) {
     const th = side === 0 ? th0 : th0 + Theta;
     const ox = side === 0 ? (((-1 - (N - 1) / 2) / N) * T - 0.01 * R) * closed : (((N - (N - 1) / 2) / N) * T + 0.01 * R) * closed;
@@ -509,19 +705,17 @@ function drawCovers(c, b, v, m, Theta, th0, T, F) {
     const lnx = sgn * ct, lnz = -sgn * st;
     const nx = m[0] * lnx + m[2] * lnz, ny = m[3] * lnx + m[5] * lnz, nz = m[6] * lnx + m[8] * lnz;
     // 中心付近の点
-    const pcx = Rc * 0.42 * st + ox, pcz = Rc * 0.42 * ct;
-    const X = m[0] * pcx + m[2] * pcz, Y = m[3] * pcx + m[5] * pcz, Z = m[6] * pcx + m[8] * pcz;
+    const pcx = Rc * rMid * 0.85 * st + ox, pcy = Rc * yMid, pcz = Rc * rMid * 0.85 * ct;
+    const X = m[0] * pcx + m[1] * pcy + m[2] * pcz, Y = m[3] * pcx + m[4] * pcy + m[5] * pcz, Z = m[6] * pcx + m[7] * pcy + m[8] * pcz;
     if (-nx * X - ny * Y + nz * (F - Z) <= 0) continue;
     const nd = nx * LX + ny * LY + nz * LZ;
     const lum = 0.7 + 0.3 * Math.max(0, nd) - 0.1 * Math.max(0, -nd);
     const thick = 0.009 * R;
     for (let pass = 0; pass < 2; pass++) {
       const off = pass === 0 ? -thick : 0;
-      const n = 20;
       for (let i = 0; i <= n; i++) {
-        const la = -HALF_PI + (Math.PI * i) / n;
-        const rc = Rc * Math.cos(la);
-        const px = rc * st + ox + lnx * off, py = Rc * Math.sin(la), pz = rc * ct + lnz * off;
+        const rc = Rc * coverProf[i * 2];
+        const px = rc * st + ox + lnx * off, py = Rc * coverProf[i * 2 + 1], pz = rc * ct + lnz * off;
         const XX = m[0] * px + m[1] * py + m[2] * pz, YY = m[3] * px + m[4] * py + m[5] * pz, ZZ = m[6] * px + m[7] * py + m[8] * pz;
         const w = F / (F - ZZ);
         coverPts[i * 2] = v.cx + XX * w; coverPts[i * 2 + 1] = v.cy - YY * w;
@@ -547,13 +741,20 @@ function drawCovers(c, b, v, m, Theta, th0, T, F) {
   }
 }
 
-// 糸
+// 糸（吊り下げる点。v.top はローカル座標の向き、R 倍して使う）
+function topLocal(v) {
+  if (v.top) return v.top;
+  const sh = v.shape || NO_SHAPE;
+  return [0, profilePoint(HALF_PI, sh)[1], 0];
+}
 function topPoint(v) {
-  const m = rotMat(v.yaw, v.pitch, v.roll);
+  const m = v.m || rotMat(v.yaw, v.pitch, v.roll);
   const R = v.R, F = v.F || R * 5;
-  const X = m[1] * R, Y = m[4] * R, Z = m[7] * R;
+  const t = topLocal(v);
+  const X = (m[0] * t[0] + m[1] * t[1] + m[2] * t[2]) * R, Y = (m[3] * t[0] + m[4] * t[1] + m[5] * t[2]) * R, Z = (m[6] * t[0] + m[7] * t[1] + m[8] * t[2]) * R;
   const w = F / (F - Z);
-  return { x: v.cx + X * w, y: v.cy - Y * w, ux: m[1], uy: -m[4] };
+  const L = Math.hypot(t[0], t[1], t[2]) || 1;
+  return { x: v.cx + X * w, y: v.cy - Y * w, ux: X / R / L, uy: -Y / R / L };
 }
 function drawLoop(c, v, alpha) {
   const tp = topPoint(v);
@@ -1126,6 +1327,7 @@ function frame(now) {
   dt = clamp(dt, 0, 1 / 20);
   if (!benchDone && S.t > 1.0) { startupBench(); lastT = performance.now(); }
   update(dt);
+  if (DBG.freeze) return;
   const t0 = performance.now();
   render();
   const ms = performance.now() - t0;
@@ -1189,6 +1391,19 @@ window.__f86 = {
     const t0 = performance.now();
     for (let i = 0; i < n; i++) { update(1 / 60); render(); ctx.getImageData(0, 0, 1, 1); }
     return (performance.now() - t0) / n;
+  },
+  // 任意の形を描いて確認する（テスト用）
+  drawTest(list) {
+    DBG.freeze = true;
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.clearRect(0, 0, W, H);
+    sctx.setTransform(SH_DPR, 0, 0, SH_DPR, 0, 0); sctx.clearRect(0, 0, W, H);
+    for (const it of list) {
+      const b = new Ball({ N: it.N || tier.N, seed: 5, colors: PALETTES[it.pal || 0] }); b.latColors(!!it.lat);
+      const v = Object.assign({ F: it.R * 4.6, bands: 3, lw: Math.max(0.7, it.R * 0.0032), closed: 0, open: 1, shadow: 0 }, it);
+      if (it.mm) v.m = it.mm.reduce((a, x) => mMul(a, x.t === 'x' ? mRx(x.a) : x.t === 'y' ? mRy(x.a) : x.t === 'z' ? mRz(x.a) : x.t === 'face' ? FACE : x.t === 'turtle' ? TURTLE_MAP : FISH_MAP), [1, 0, 0, 0, 1, 0, 0, 0, 1]);
+      renderBall(ctx, b, v);
+      drawLoop(ctx, v, 1);
+    }
   },
   skipTo(ph) {
     if (ph === 'reveal') { S.open = 1; S.phase = 'reveal'; S.pt = 0; }
