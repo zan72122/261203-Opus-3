@@ -21,7 +21,9 @@
   const bgC = document.getElementById('bg');
   const crC = document.getElementById('crowd');
   const fxC = document.getElementById('fx');
-  const atC = document.getElementById('atmo');
+  const stC = document.getElementById('strip');
+  const stx = stC.getContext('2d');
+  let stOX = 0, stOY = 0, FXS = 1;
   const bgx = bgC.getContext('2d', { alpha: false });
   const crx = crC.getContext('2d');
   const fxx = fxC.getContext('2d');
@@ -78,10 +80,14 @@
     W = Math.max(200, window.innerWidth); H = Math.max(200, window.innerHeight);
     DPR = Math.min(2, window.devicePixelRatio || 1);
     DW = Math.round(W * DPR); DH = Math.round(H * DPR);
-    for (const c of [bgC, fxC]) {
-      c.width = DW; c.height = DH;
-      c.style.width = W + 'px'; c.style.height = H + 'px';
-    }
+    bgC.width = DW; bgC.height = DH;
+    bgC.style.width = W + 'px'; bgC.style.height = H + 'px';
+    // 紙吹雪・花火などの全画面レイヤーは CSS ピクセル解像度で十分（合成の負担を 1/4 に）
+    const FXR = DPR >= 1.5 ? 1 : DPR;
+    FXS = FXR / DPR;
+    fxC.width = Math.round(W * FXR); fxC.height = Math.round(H * FXR);
+    fxC.style.width = W + 'px'; fxC.style.height = H + 'px';
+    fxx.setTransform(FXS, 0, 0, FXS, 0, 0);
     const portrait = H > W;
     const A = portrait ? 2.05 : 2.85;
     let sw = DW * (portrait ? 0.95 : 0.9), sh = sw / A;
@@ -131,6 +137,16 @@
     G.ldS = sh * 0.095;
     G.ldX = cx;
     G.ldY = G.yF + sh * 0.075;
+    // 電光掲示板とリーダーだけの細長いキャンバス（毎フレーム描くのはここだけ）
+    {
+      const S = G.ldS;
+      const sL = Math.floor((cx - sw / 2) / DPR) - 4, sR = Math.ceil((cx + sw / 2) / DPR) + 4;
+      const sT = Math.floor((G.ldY - S * 2.45) / DPR) - 2, sB = Math.ceil((G.ldY + S * 0.15) / DPR) + 2;
+      stC.style.left = sL + 'px'; stC.style.top = sT + 'px';
+      stC.style.width = (sR - sL) + 'px'; stC.style.height = (sB - sT) + 'px';
+      stC.width = Math.round((sR - sL) * DPR); stC.height = Math.round((sB - sT) * DPR);
+      stOX = sL * DPR; stOY = sT * DPR;
+    }
 
     // crowd キャンバス（スタンドの範囲だけ）
     const cssL = Math.floor((cx - sw / 2) / DPR) - 1, cssT = Math.floor(rows[ROWS - 1].yt / DPR) - 1;
@@ -165,7 +181,8 @@
           pend: -1, pcol: -1, inP: false, ret: false, wob: 0,
           pose: 0, ola: false,
         };
-        let s = BASE_SH - 0.6 - 3.0 * smooth(0.5, 1, rn) - 1.8 * Math.pow(Math.abs(c.nx) / (G.A / 2), 2) + (rand() - 0.5) * 1.4;
+        let s = BASE_SH - 0.4 - 3.0 * smooth(0.5, 1, rn) - 0.8 * Math.pow(Math.abs(c.nx) / (G.A / 2), 2) + (rand() - 0.5) * 1.4;
+        s += lightAt((x0 + x1) / 2 + crOX, (y0 + y1) / 2 + crOY);
         c.sh = clamp(Math.round(s), 3, NS - 2);
         c.skin = pickW(SKIN_W); c.hair = pickW(HAIR_W); c.shirt = pickW(SHIRT_W);
         c.cap = rand() < 0.13 ? (rand() < 0.55 ? 0 : Math.floor(rand() * SHIRTS.length)) : -1;
@@ -237,9 +254,11 @@
     g.fillRect(c.x + c.mx, c.y + c.my, c.w - 2 * c.mx, c.h - 2 * c.my);
   }
 
-  function drawRaise(c, p) {
+  // カードをあげる途中: カードは毎フレーム大きくなる（前のフレームを必ず覆う）ので、
+  // 人は開始時に1回だけ描き、あとはカードだけ重ねる（大勢が一斉にあげても軽い）
+  function drawRaise(c, p, full) {
     const e = 1 - Math.pow(1 - p, 3);
-    drawPerson(c, true, false);
+    if (full) drawPerson(c, true, false);
     const w = c.w, h = c.h;
     const cw = lerp(w * 0.42, w - 2 * c.mx, e), ch = lerp(h * 0.16, h - 2 * c.my, e);
     const cy = lerp(c.y + h * 0.78, c.y + c.my, e);
@@ -253,9 +272,10 @@
     const col = p < 0.5 ? c.from : c.to;
     g.fillStyle = GAP[c.sh];
     g.fillRect(x, y, w, h);
-    if (sc < 0.65) {
+    if (sc < 0.65) { // カードが横向きの瞬間だけ、うしろの顔がのぞく
       g.fillStyle = SKINS[c.skin][Math.max(0, c.sh - 5)];
-      disc(g, x + w * 0.5 + c.hdx, y + h * 0.4, Math.max(1.4, w * 0.19));
+      const fr = Math.max(1, Math.round(w * 0.17));
+      g.fillRect(x + (w >> 1) + c.hdx - fr, y + Math.round(h * 0.4) - fr, fr * 2, fr * 2);
     }
     const ih = h - 2 * c.my;
     const ch = Math.max(1, Math.round(ih * sc));
@@ -282,6 +302,7 @@
   let startsThisFrame = 0;
   function startRaise(c, col) {
     c.st = RAISE; c.to = col; c.t0 = now; c.dur = 0.42 + rand() * 0.14;
+    drawPerson(c, true, false);
     active.push(c); startsThisFrame++;
   }
   function startFlip(c, col, dur) {
@@ -325,7 +346,7 @@
         drawUp(c, c.col, clamp(c.sh + c.wob, 0, NS - 1));
         if (c.ret) { c.ret = false; schedule(c, now + 0.1 + rand() * 0.06, -1); }
       } else {
-        if (c.st === RAISE) drawRaise(c, p); else if (c.st === LOWER) drawRaise(c, 1 - p); else drawFlip(c, p);
+        if (c.st === RAISE) drawRaise(c, p, false); else if (c.st === LOWER) drawRaise(c, 1 - p, true); else drawFlip(c, p);
         active[w++] = c;
       }
     }
@@ -640,6 +661,16 @@
 
     // 左右のスタンド（ボウルの続き）
     drawCorner(g, -1); drawCorner(g, 1);
+    // スマホのライトを描く範囲（左右のまとまりごと）
+    G.phoneBoxes = [];
+    for (let side = -1; side <= 1; side += 2) {
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      for (const p of G.phoneSpots) {
+        if ((p[0] < cx) !== (side < 0)) continue;
+        x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]);
+      }
+      if (x1 > x0) G.phoneBoxes.push([x0, y0, x1, y1]);
+    }
 
     // 屋根の裏・ボックス席・後ろの壁
     const wallTop = G.yT - sh * 0.022, suiteTop = G.yT - sh * 0.08;
@@ -762,8 +793,6 @@
       g.fillStyle = '#c3c6ce'; g.fillRect(x - S * 0.34, y, S * 0.68, S * 0.06);
       g.fillStyle = '#b02a30'; g.fillRect(x - S * 0.34, y + S * 0.16, S * 0.68, S * 0.05);
     }
-    // 手前（自分の席の前の列）
-    drawForeground(g);
   }
 
   function glow(g, x, y, r, col) {
@@ -1013,8 +1042,7 @@
     }
     g.closePath(); g.fill();
   }
-  function drawLED() {
-    const g = fxx;
+  function drawLED(g) {
     const x0 = G.ledX0, x1 = G.ledX1, y = G.ledTop + DPR * 1.5;
     const row = (phase === 'climax' || (phase === 'after' && Math.floor(now / 6) % 2 === 1)) ? 1 : 0;
     const off = ((now * ledH * 2.2) % ledW + ledW) % ledW;
@@ -1056,8 +1084,8 @@
     L.jy += L.jv * dt; L.jv -= 14 * dt;
     if (L.jy < 0) { L.jy = 0; L.jv = 0; }
   }
-  function drawLeader() {
-    const g = fxx, S = G.ldS, x = G.ldX, y = G.ldY - leader.jy * S * 0.18;
+  function drawLeader(g) {
+    const S = G.ldS, x = G.ldX, y = G.ldY - leader.jy * S * 0.18;
     // 脚
     g.fillStyle = '#1b2030';
     g.fillRect(x - S * 0.11, y - S * 0.46, S * 0.095, S * 0.46);
@@ -1116,15 +1144,18 @@
     }
   }
   function puff(x, y) {
+    if (confetti.length > 600) return;
     for (let k = 0; k < 24; k++) {
       const a = rand() * TAU, sp = G.sh * (0.2 + rand() * 0.5);
       confetti.push({ x: x, y: y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - G.sh * 0.3, c: CONF_COLS[(rand() * CONF_COLS.length) | 0], ph: rand() * TAU, pv: 5 + rand() * 6, w: DPR * 3, h: DPR * 5, life: 2.5 });
     }
   }
   const FW_COLS = [['#ffd060', '#fff2b0'], ['#ff6080', '#ffc0d0'], ['#60c0ff', '#d0f0ff'], ['#80ff90', '#e0ffe0'], ['#c080ff', '#f0d8ff'], ['#ffffff', '#ffe8a0']];
+  let lastFwSnd = -99;
   function launchFirework(x) {
+    if (rockets.length > 5 || sparks.length > 520) return; // 連打しても重くならないように
     rockets.push({ x: x + (rand() - 0.5) * G.sh * 0.1, y: G.skyBot + G.sh * 0.05, ty: G.skyBot * (G.portrait ? 0.35 + rand() * 0.35 : 0.3 + rand() * 0.35), vy: -G.sh * 1.4, c: FW_COLS[(rand() * FW_COLS.length) | 0] });
-    AU.firework(clamp((x - G.cx) / (G.sw / 2), -1, 1) * 0.7, 0);
+    if (now - lastFwSnd > 0.3) { lastFwSnd = now; AU.firework(clamp((x - G.cx) / (G.sw / 2), -1, 1) * 0.7, 0); }
   }
   function burst(x, y, c) {
     const n = 70;
@@ -1170,13 +1201,31 @@
       s.x += s.vx * dt; s.y += s.vy * dt;
     }
     for (let k = rings.length - 1; k >= 0; k--) if (now - rings[k].t > 0.8) rings.splice(k, 1);
+    if (rings.length > 30) rings.splice(0, rings.length - 30);
+    if (ripples.length > 200) ripples.splice(0, ripples.length - 200);
     for (let k = waves.length - 1; k >= 0; k--) if (now - waves[k].t > 1.2) waves.splice(k, 1);
   }
 
+  // fx は「前のフレームで描いた所」だけを消す（全画面を毎回消して描き直すと合成が重くなるため）
+  let dirtyPrev = [], dirtyCur = [];
+  function mark(x, y, w, h) { dirtyCur.push(x, y, w, h); }
+  function markBox(arr, pad) {
+    if (!arr.length) return;
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    for (let k = 0; k < arr.length; k++) { const p = arr[k]; if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x; if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y; }
+    mark(x0 - pad, y0 - pad, x1 - x0 + pad * 2, y1 - y0 + pad * 2);
+  }
+  function drawStrip() {
+    stx.setTransform(1, 0, 0, 1, 0, 0);
+    stx.clearRect(0, 0, stC.width, stC.height);
+    stx.setTransform(1, 0, 0, 1, -stOX, -stOY);
+    drawLED(stx);
+    drawLeader(stx);
+  }
   function drawFx() {
     const g = fxx;
-    g.clearRect(0, 0, DW, DH);
-    drawLED();
+    for (let k = 0; k < dirtyPrev.length; k += 4) g.clearRect(dirtyPrev[k] - 2, dirtyPrev[k + 1] - 2, dirtyPrev[k + 2] + 4, dirtyPrev[k + 3] + 4);
+    const tmp = dirtyPrev; dirtyPrev = dirtyCur; dirtyCur = tmp; dirtyCur.length = 0;
     // 花火（空だけ）
     if (rockets.length || sparks.length) {
       g.save();
@@ -1195,14 +1244,15 @@
         g.fillRect(s.x - s.vx * 0.03 - z / 4, s.y - s.vy * 0.03 - z / 4, z / 2, z / 2);
       }
       g.restore();
+      markBox(rockets, DPR * 22); markBox(sparks, DPR * 8);
       // 空が少し明るくなる
       if (sparks.length > 20) {
         g.globalAlpha = Math.min(0.12, sparks.length / 1500);
         g.fillStyle = '#ffe8c0'; g.fillRect(0, 0, DW, G.skyBot);
         g.globalAlpha = 1;
+        mark(0, 0, DW, G.skyBot);
       }
     }
-    drawLeader();
     // スマホのライト・フラッシュ
     if (phonesOn && glowSpr) {
       const sp = G.phoneSpots, s = glowSpr.width;
@@ -1222,6 +1272,7 @@
       }
       g.globalAlpha = 1;
       g.globalCompositeOperation = 'source-over';
+      for (let k = 0; k < G.phoneBoxes.length; k++) { const b = G.phoneBoxes[k]; mark(b[0] - s, b[1] - s, b[2] - b[0] + s * 2, b[3] - b[1] + s * 2); }
       drawPhonesFG(g);
     }
     // 紙吹雪
@@ -1233,12 +1284,14 @@
       g.fillRect(p.x - ww / 2, p.y - p.h / 2, ww, p.h);
     }
     g.globalAlpha = 1;
+    markBox(confetti, DPR * 10);
     // カードが広がる波紋
     for (const w of waves) {
       const t = (now - w.t) / 1.2;
       g.globalAlpha = (1 - t) * 0.35;
       g.strokeStyle = '#ffffff'; g.lineWidth = DPR * 2;
       g.beginPath(); g.ellipse(w.x, w.y, w.r * t * 1.1 + 1, w.r * t * 0.8 + 1, 0, 0, TAU); g.stroke();
+      mark(w.x - w.r * t * 1.1 - DPR * 3, w.y - w.r * t * 0.8 - DPR * 3, w.r * t * 2.2 + DPR * 6, w.r * t * 1.6 + DPR * 6);
     }
     // タップした所の輪
     for (const r of rings) {
@@ -1246,9 +1299,11 @@
       g.globalAlpha = (1 - t) * 0.9;
       g.strokeStyle = '#ffffff'; g.lineWidth = DPR * 3 * (1 - t) + DPR;
       g.beginPath(); g.arc(r.x, r.y, DPR * (14 + t * 46), 0, TAU); g.stroke();
+      mark(r.x - DPR * 64, r.y - DPR * 64, DPR * 128, DPR * 128);
     }
     g.globalAlpha = 1;
     drawHint(g);
+    const t2 = dirtyPrev; dirtyPrev = dirtyCur; dirtyCur = t2; dirtyCur.length = 0;
   }
 
   function drawPhonesFG(g) {
@@ -1275,6 +1330,7 @@
       // 画面にはスタンドの絵が映っている
       const iw = pw * 0.9, ih = ph * 0.8;
       g.drawImage(crC, px - iw / 2, py - ih / 2, iw, ih);
+      mark(px - pw * 1.1, py - pw * 1.1, pw * 2.2, h[1] + r * 1.5 - (py - pw * 1.1));
       g.globalAlpha = 0.2; g.fillStyle = '#ffffff'; g.fillRect(px - iw / 2, py - ih / 2, iw, ih); g.globalAlpha = 1;
     }
   }
@@ -1332,6 +1388,8 @@
     const s = handSpr.width;
     g.drawImage(handSpr, x - s * 0.42, y - s * 0.08 + press, s, s);
     g.globalAlpha = 1;
+    const R = Math.max(G.sh * 0.15, s);
+    mark(x - R, y - R, R * 2, R * 2 + s);
   }
 
   // ---------------------------------------------------------------- 状態の復元（回転・リサイズ時）
@@ -1351,28 +1409,44 @@
     }
   }
 
-  // 空気感（照明の光の筋・周辺減光）— 低解像度で一度だけ描く。毎フレームの負担なし
+  // 空気感（照明の光の筋・周辺減光）— 背景に一度だけ描く。観客席の部分は各マスの明るさに焼き込む（lightAt）
+  function beamSpec() {
+    const roofW = G.sw * 1.02;
+    return { roofW: roofW, nL: 12, yb: G.yB + G.sh * 0.1, ly: G.fasciaBot, spread: G.sh * 0.16 };
+  }
   function drawAtmo() {
-    const aw = Math.max(64, Math.round(W / 2)), ah = Math.max(64, Math.round(H / 2));
-    atC.width = aw; atC.height = ah;
-    atC.style.width = W + 'px'; atC.style.height = H + 'px';
-    const g = atC.getContext('2d');
-    g.setTransform(aw / DW, 0, 0, ah / DH, 0, 0);
-    const roofW = G.sw * 1.02, nL = 12, yb = G.yB + G.sh * 0.1;
-    for (let k = 0; k < nL; k++) {
-      const lx = G.cx - roofW / 2 + roofW * (k + 0.5) / nL, ly = G.fasciaBot;
-      const spread = G.sh * 0.16;
-      const gr = g.createLinearGradient(0, ly, 0, yb);
+    const g = bgx, B = beamSpec();
+    for (let k = 0; k < B.nL; k++) {
+      const lx = G.cx - B.roofW / 2 + B.roofW * (k + 0.5) / B.nL;
+      const gr = g.createLinearGradient(0, B.ly, 0, B.yb);
       gr.addColorStop(0, 'rgba(255,246,222,0.10)'); gr.addColorStop(0.5, 'rgba(255,246,222,0.035)'); gr.addColorStop(1, 'rgba(255,246,222,0)');
       g.fillStyle = gr;
       g.beginPath();
-      g.moveTo(lx - G.sh * 0.02, ly); g.lineTo(lx + G.sh * 0.02, ly);
-      g.lineTo(lx + spread + (lx - G.cx) * 0.12, yb); g.lineTo(lx - spread + (lx - G.cx) * 0.12, yb);
+      g.moveTo(lx - G.sh * 0.02, B.ly); g.lineTo(lx + G.sh * 0.02, B.ly);
+      g.lineTo(lx + B.spread + (lx - G.cx) * 0.12, B.yb); g.lineTo(lx - B.spread + (lx - G.cx) * 0.12, B.yb);
       g.closePath(); g.fill();
     }
     const vg = g.createRadialGradient(G.cx, G.yT + G.sh * 0.5, Math.min(DW, DH) * 0.35, G.cx, G.yT + G.sh * 0.5, Math.max(DW, DH) * 0.85);
     vg.addColorStop(0, 'rgba(0,0,12,0)'); vg.addColorStop(1, 'rgba(0,0,12,0.38)');
     g.fillStyle = vg; g.fillRect(0, 0, DW, DH);
+  }
+  // 画面上の点 (x,y) での「光の筋」と「周辺減光」による明るさの変化（シェード段数）
+  function lightAt(x, y) {
+    const B = beamSpec();
+    const fy = clamp((y - B.ly) / (B.yb - B.ly), 0, 1);
+    const a = fy < 0.5 ? lerp(0.10, 0.035, fy / 0.5) : lerp(0.035, 0, (fy - 0.5) / 0.5);
+    let beam = 0;
+    for (let k = 0; k < B.nL; k++) {
+      const lx = G.cx - B.roofW / 2 + B.roofW * (k + 0.5) / B.nL;
+      const bx = lx + (lx - G.cx) * 0.12 * fy;
+      const hw = lerp(G.sh * 0.02, B.spread, fy);
+      const d = Math.abs(x - bx);
+      if (d < hw) beam += a * smooth(hw, hw * 0.75, d);
+    }
+    const r0 = Math.min(DW, DH) * 0.35, r1 = Math.max(DW, DH) * 0.85;
+    const dd = Math.sqrt((x - G.cx) * (x - G.cx) + (y - G.yT - G.sh * 0.5) * (y - G.yT - G.sh * 0.5));
+    const vig = 0.38 * clamp((dd - r0) / (r1 - r0), 0, 1);
+    return beam * 30 - vig * 25;
   }
 
   function rebuild() {
@@ -1381,6 +1455,8 @@
     restoreState();
     drawBackground();
     drawAtmo();
+    drawForeground(bgx);
+    dirtyPrev.length = 0; dirtyCur.length = 0;
     buildLED();
     buildSprites();
     buildHand();
@@ -1407,6 +1483,7 @@
     ambient(dt);
     updateLeader(dt);
     updateFx(dt);
+    drawStrip();
     drawFx();
     AU.cards(startsThisFrame);
     AU.update(dt);
@@ -1415,8 +1492,8 @@
     if (el > 8 && stat.hist.length < 40) stat.hist.push([+now.toFixed(2), +el.toFixed(1), phase, active.length, pending.length]);
     stat.frames++;
     if (DEBUG) {
-      fxx.fillStyle = 'rgba(0,0,0,0.6)'; fxx.fillRect(0, 0, 360 * DPR / 2, 40 * DPR / 2);
-      fxx.fillStyle = '#0f0'; fxx.font = (14 * DPR / 2) + 'px monospace';
+      fxx.fillStyle = 'rgba(0,0,0,0.6)'; fxx.fillRect(0, 0, 360 * DPR, 40 * DPR); dirtyPrev.push(0, 0, 360 * DPR, 40 * DPR);
+      fxx.fillStyle = '#0f0'; fxx.font = (14 * DPR) + 'px monospace';
       fxx.fillText(phase + ' ' + now.toFixed(1) + 's up ' + numUp + '/' + N + ' ' + el.toFixed(2) + 'ms act ' + active.length, 6, 26 * DPR / 2);
     }
   }

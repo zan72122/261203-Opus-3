@@ -199,8 +199,11 @@
   };
 
   // タップした時の小さな「ポン」
+  let lastPop = 0;
   AU.pop = function (pan) {
     if (!ctx) return;
+    if (ctx.currentTime - lastPop < 0.06) return;
+    lastPop = ctx.currentTime;
     const t = ctx.currentTime + 0.005;
     const o = ctx.createOscillator(); o.type = 'sine';
     o.frequency.setValueAtTime(880, t); o.frequency.exponentialRampToValueAtTime(420, t + 0.12);
