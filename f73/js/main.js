@@ -358,7 +358,8 @@
     switch (TR.st) {
       case 'away':
         // a full tank that is waiting: the tractor comes even across standing wheat (leaving tracks)
-        TR.forced = st.fill > 0.97 && G.v < 0.3 && !G.stall && !G.path;
+        // (or when the child honks for it: it comes straight away, over the crop if it must)
+        TR.forced = (st.fill > 0.97 && G.v < 0.3 && !G.stall && !G.path) || (G.called && !busy && !sideClear());
         if (G.phase === 'play' && !busy && st.fill > 0.04 && (((G.called || st.fill >= 0.35 || TR.final) && sideClear()) || TR.forced)) {
           TR.st = 'come';
           TR.lag = 26;
@@ -392,9 +393,18 @@
         if (bad) TR.lag += dt * 2.2;
         else if (jammed()) TR.lag = Math.min(11, TR.lag + dt * 3); // back off so the stuck stone can be seen
         else TR.lag = Math.max(0, TR.lag - dt * 2.5);
-        if (TR.lag > 30) { TR.st = 'away'; trac.hidden = true; }
+        if (TR.lag > 30) {
+          TR.st = 'away';
+          trac.hidden = true;
+          if (G.aug.visit > 0.15) { outcome('unload'); G.aug.visit = 0; }
+        }
         // the driver unloads by himself if nobody does it for a while
         if (TR.alongT > 6 && !TR.auto && TR.lag < 0.5 && !G.aug.want && st.fill > 0.15) { TR.auto = true; G.aug.want = 1; G.aug.kid = false; G.aug.hadTrailer = true; }
+        // the tank is (nearly) empty: close the auger and send the trailer off
+        if (G.aug.want && G.aug.hadTrailer && st.fill < 0.03 && st.swing > 0.97) {
+          G.aug.lowT = (G.aug.lowT || 0) + dt;
+          if (G.aug.lowT > 1.2) { G.aug.want = 0; G.aug.lowT = 0; }
+        } else G.aug.lowT = 0;
         const done = !G.aug.want && st.swing < 0.05 && (st.fill < 0.04 || trac.st.fill > 0.995) && TR.alongT > 3;
         if (done) {
           TR.st = 'leave';
@@ -1041,7 +1051,7 @@
     G.horn.n = 0;
     if (n === 2) {
       AU.horn();
-      if (TR.st === 'away' && comb.st.fill > 0.2) { G.called = true; AU.tractorHorn(); }
+      if (TR.st === 'away' && comb.st.fill > 0.08) { G.called = true; AU.tractorHorn(); }
       else if (!trac.hidden) { AU.tractorHorn(); TR.wave = 1.5; }
       outcome('call');
     } else if (n >= 3) {
