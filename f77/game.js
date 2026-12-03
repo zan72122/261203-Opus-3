@@ -673,8 +673,8 @@
     for (const [x, y, r] of puffs) { g.beginPath(); g.arc(x, y, r * 1.12, 0, TAU); g.fill(); }
     g.globalAlpha = 1;
     for (const [x, y, r] of puffs) { g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); }
-    g.globalAlpha = 0.2;
-    g.fillStyle = rgba(mixC(top, [255, 255, 255], 0.6));
+    g.globalAlpha = 0.12;
+    g.fillStyle = rgba(mixC(top, [255, 255, 255], 0.5));
     for (const [x, y, r] of puffs) {
       if (y < cy + 0.05 * cw) { g.beginPath(); g.arc(x - r * 0.18, y - r * 0.24, r * 0.6, 0, TAU); g.fill(); }
     }
@@ -731,7 +731,7 @@
       spr.bigClouds.push({
         day: buildBigCloud(cw, seed, [255, 255, 255], [196, 208, 228]),
         dusk: buildBigCloud(cw, seed, [132, 142, 168], [88, 98, 124]),
-        night: buildBigCloud(cw, seed, [44, 44, 74], [128, 84, 88]),
+        night: buildBigCloud(cw, seed, [46, 48, 78], [104, 76, 88]),
       });
     }
     spr.comet = buildComet();
@@ -2148,9 +2148,9 @@
     if (!g.moved) { tapCloud(c, g.x0, g.y0); return; }
     const sp = Math.hypot(vx, vy);
     c.pushedAt = clock;
-    if (sp > m * 2.4 && !c.puff) { breakCloud(c, vx, vy); return; }   // too strong: it falls apart
+    if (sp > m * 2.0 && !c.puff) { breakCloud(c, vx, vy); return; }   // too strong: it falls apart
     c.vx = vx * 0.9; c.vy = vy * 0.9;
-    c.pushQ = sp < m * 0.15 ? 0 : sp < m * 1.4 ? 2 : 1;               // placed / nice push / rough push
+    c.pushQ = sp < m * 0.15 ? 0 : sp < m * 1.2 ? 2 : 1;               // placed / nice push / rough push
     if (sp > m * 0.15) Sound.chime('push');
   }
   function drawClouds2(s) {
@@ -2165,7 +2165,7 @@
       if (c.dying && !c.puff && c.rain > 0) sc *= 0.75 + 0.25 * c.a;
       const wd = img.width / img.k * sc, ht = img.height / img.k * sc;
       const x = c.x - img.cx * sc, y = c.y - img.cy * sc;
-      const A = 0.97 * clamp(c.a, 0, 1);
+      const A = clamp(c.a, 0, 1);
       if (T < 0.999) {
         const dayA = kDay * (1 - c.rain * 0.85);
         if (dayA < 0.999) { ctx.globalAlpha = A * (1 - T); ctx.drawImage(set.dusk, x, y, wd, ht); }
@@ -2776,8 +2776,8 @@
     const seen = run.seenClear;
     let out;
     if (run.slept) out = 'sleep';
-    else if (seen < 2 && run.seenCloud > 0.5 && run.seenCloud >= run.seenGlasses) out = 'cloudy';
-    else if (seen < 2 && run.seenGlasses > 0.5) out = 'missed';
+    else if (seen < 9 && run.seenCloud > seen && run.seenCloud >= run.seenGlasses) out = 'cloudy';
+    else if (seen < 9 && run.seenGlasses > seen) out = 'missed';
     else if (run.flicker) out = 'flicker';
     else if (seen >= 24) out = 'great';
     else if (seen >= 9) out = 'normal';
@@ -3123,12 +3123,12 @@
       return;
     }
     if (hitSun(x, y)) { touchSun(x, y); return; }
-    if (st.stars > 0.3 && y < horizonY - m * 0.03 && pickStar(x, y)) return;
     if (hitTree(x, y)) { tapTree(); return; }
     const h = hitHouse(x, y);
     if (h) { tapHouse(h); return; }
     const p = hitPerson(x, y);
     if (p) { if (p.kind === 'adult') takePhoto(); else tapChild(); return; }
+    if (st.stars > 0.3 && y < horizonY - m * 0.03 && pickStar(x, y)) return;
     g.kind = 'empty';   // keeping a finger on an empty place = eclipse glasses on
     if (st.T > 0.5) { sparkle(x, y, 6, [230, 236, 255], 0.5); Sound.chime('twinkle'); }
     else Sound.chime('soft');
@@ -3139,7 +3139,7 @@
     const now = performance.now();
     const x = e.clientX, y = e.clientY;
     const dtm = Math.max(1, now - g.lt) / 1000;
-    const k = 1 - Math.exp(-dtm / 0.05);
+    const k = 1 - Math.exp(-dtm / 0.03);
     g.vx += ((x - g.lx) / dtm - g.vx) * k;
     g.vy += ((y - g.ly) / dtm - g.vy) * k;
     const ddx = x - g.lx, ddy = y - g.ly;
