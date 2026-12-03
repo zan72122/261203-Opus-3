@@ -261,6 +261,7 @@
     SEEDSPR = [F.buildSeedSprite(seedL, 0), F.buildSeedSprite(seedL, 1)];
     BRANCH = F.buildBranch(Math.max(W, H) * 0.5);
     CAN = F.buildCan(cam.unit * 0.42 * DPR);
+    CAN.glow = buildGlow(CAN.c, Math.round(10 * DPR));
     DROPSPR = buildDrop(Math.round(48 * DPR));
     HAND = buildHand(Math.round(cam.unit * 0.24 * DPR));
     // 台の上の松葉（ころがっているもの）
@@ -618,7 +619,7 @@
     const sp = canPoseXY();
     const n = Math.ceil(dt * 70);
     for (let i = 0; i < n; i++) {
-      P.water.push({ x: sp.sx + (rnd() - 0.5) * 8, y: sp.sy + (rnd() - 0.5) * 6, vx: -cam.unit * (0.55 + rnd() * 0.5), vy: cam.unit * (0.1 + rnd() * 0.3), life: 0 });
+      P.water.push({ x: sp.sx + (rnd() - 0.5) * 8, y: sp.sy + (rnd() - 0.5) * 6, vx: -cam.unit * (0.2 + rnd() * 0.55), vy: cam.unit * (0.15 + rnd() * 0.45), life: 0 });
     }
   }
 
@@ -1119,15 +1120,26 @@
   function canPoseXY() {
     const r = canRestXY();
     const k = S.canPose;
-    const up = cam.project(0.62, 0.95, 0.1);
+    const up = cam.project(0.42, 1.36, 0.1);
     const bx = U.lerp(r.x, up[0] + CAN.w / DPR * 0.3, k);
     const by = U.lerp(r.y, up[1] + CAN.h / DPR * 0.5, k);
     const rot = -0.75 * k;
-    // はす口の位置
-    const sx0 = (CAN.spout[0] - CAN.base[0]) / DPR, sy0 = (CAN.spout[1] - CAN.base[1]) / DPR;
+    // はす口の位置（じょうろは左右反転して、はす口を松ぼっくりへ向けて描く）
+    const sx0 = -(CAN.spout[0] - CAN.base[0]) / DPR, sy0 = (CAN.spout[1] - CAN.base[1]) / DPR;
     const sx = bx + sx0 * Math.cos(rot) - sy0 * Math.sin(rot);
     const sy = by + sx0 * Math.sin(rot) + sy0 * Math.cos(rot);
     return { bx, by, rot, sx, sy };
+  }
+
+  // じょうろの「さわってね」の光：毎フレーム shadowBlur を使うと重いので、一度だけぼかした光を作っておく
+  function buildGlow(src, pad) {
+    const c = F.canvas(src.width + pad * 2, src.height + pad * 2);
+    const g = c.getContext('2d');
+    g.shadowColor = 'rgba(255,240,200,1)';
+    g.shadowBlur = pad;
+    g.shadowOffsetX = 20000;
+    g.drawImage(src, pad - 20000, pad);
+    return { c, pad };
   }
 
   function drawCan(g) {
@@ -1144,10 +1156,13 @@
     }
     g.translate(p.bx + slide, p.by);
     g.rotate(p.rot);
-    if (S.phase === 'after' && S.can >= 1) {
+    g.scale(-1, 1);
+    if (S.phase === 'after' && S.can >= 1 && CAN.glow) {
       const pulse = 0.5 + 0.5 * Math.sin(S.t * 3);
-      g.shadowColor = `rgba(255,240,200,${0.35 + 0.35 * pulse})`;
-      g.shadowBlur = 18;
+      const gp = CAN.glow.pad;
+      g.globalAlpha = 0.45 + 0.45 * pulse;
+      g.drawImage(CAN.glow.c, -(CAN.base[0] + gp) / DPR, -(CAN.base[1] + gp) / DPR, CAN.glow.c.width / DPR, CAN.glow.c.height / DPR);
+      g.globalAlpha = 1;
     }
     g.drawImage(CAN.c, -CAN.base[0] / DPR, -CAN.base[1] / DPR, CAN.w / DPR, CAN.h / DPR);
     g.restore();
@@ -1394,6 +1409,15 @@
       handleTap(x, y);
     },
     swipe: (dir) => gust(dir, 0.9),
+    canXY: () => {
+      if (!CAN) return null;
+      const p = canPoseXY();
+      return [p.bx, p.by - (CAN.h / DPR) * 0.35];
+    },
+    seedXY: () => {
+      const s = P.seeds.find((q) => q.state === 'ground');
+      return s ? cam.project(s.x, 0, s.z).slice(0, 2) : null;
+    },
     step: (sec, dt) => {
       const d = dt || 1 / 60;
       for (let t = 0; t < sec; t += d) update(d);
