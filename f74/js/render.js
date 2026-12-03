@@ -425,6 +425,7 @@
 
         // ---- 塗る
         let bot = botI;
+        const edge = !pv && started; // 手前の突起の輪郭のすぐ上から、奥の面が見え始めた
         if (!started) {
           bot = top + 1;
           started = true;
@@ -446,6 +447,12 @@
             const col = 0xff000000 | (B << 16) | (G << 8) | R;
             for (let p = top; p < bot; p++) buf[p * bw + i] = col;
           }
+          // 輪郭のなめらか化：境目の1ピクセルを手前と奥の色で面積比に混ぜる
+          if (edge && bot < bh) {
+            const a0 = bot - hz;
+            if (a0 < -0.004) aaMix(buf, bot * bw + i, (bot - 1) * bw + i, 1 + a0);
+            else if (a0 > 0.004) aaMix(buf, (bot - 1) * bw + i, bot * bw + i, 1 - a0);
+          }
           botI = top;
         }
         hz = sy;
@@ -454,10 +461,33 @@
         pg = G;
         pb = B;
       }
+      // いちばん奥の液面の縁（背景との境目）は半透明にしてなめらかに
+      if (started && botI < bh) {
+        const a0 = botI - hz;
+        const k0 = botI * bw + i;
+        if (a0 < -0.004) {
+          buf[k0] = (buf[k0] & 0xffffff) | ((((1 + a0) * 255) | 0) << 24);
+        } else if (a0 > 0.004 && botI > 0) {
+          buf[k0 - bw] = (buf[k0] & 0xffffff) | (((a0 * 255) | 0) << 24);
+        }
+      }
     }
     void tmp;
     this.ctx.putImageData(this.img, 0, 0);
   };
+
+  // buf[k] = buf[k] の色 × w + buf[o] の色 × (1-w)
+  function aaMix(buf, k, o, w) {
+    const c1 = buf[k],
+      c2 = buf[o];
+    const r2 = c2 & 255,
+      g2 = (c2 >>> 8) & 255,
+      b2 = (c2 >>> 16) & 255;
+    const r = (r2 + ((c1 & 255) - r2) * w) | 0,
+      g = (g2 + (((c1 >>> 8) & 255) - g2) * w) | 0,
+      b = (b2 + (((c1 >>> 16) & 255) - b2) * w) | 0;
+    buf[k] = 0xff000000 | (b << 16) | (g << 8) | r;
+  }
 
   function envLookup(env, ES, ESh, ESm, rx, ry, rz) {
     const m = 1 / (1 + rz);
