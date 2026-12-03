@@ -23,57 +23,59 @@
     const el = (Math.atan2(dz, horiz) * 180) / Math.PI; // 仰角
     const az = (Math.atan2(dx, dy) * 180) / Math.PI; // 0=奥, +右, -左
 
-    // 部屋の壁・天井（あたたかい明るいグレー）。奥の壁は明るめ、カメラ側は暗め。
+    // 部屋はやや暗め。奥の壁の低いところだけ少し明るい。
     const back = 0.5 + 0.5 * Math.cos((az * Math.PI) / 180);
-    const wall = 0.09 + 0.26 * back * back;
-    const ce = sstep(15, 70, el);
-    const base = wall * (1 - ce) + 0.16 * ce;
-    let r = base * 1.05,
+    const low = 1 - sstep(4, 40, el);
+    const base = 0.025 + 0.085 * back * back * low + 0.035 * sstep(35, 85, el);
+    let r = base * 1.04,
       g = base * 1.0,
-      b = base * 0.92;
+      b = base * 0.95;
 
-    // 左奥の窓（桟つき）。平らな液面にも映り、波で崩れるのが本物らしさの鍵。
-    const win = box(az, -64, -18, 1.0) * box(el, 9, 50, 1.0);
-    if (win > 0) {
+    // ※ 天井の細い蛍光灯と照明パネルは、鏡のような液面にくっきり映るよう
+    //   レンダラ側で直接（解析的に）計算する。ここには含めない。
+
+    // 左側の大きな窓（突起の左の斜面に白い光の筋をつくる）
+    const w2 = box(az, -118, -52, 1.2) * box(el, 5, 48, 1.2);
+    if (w2 > 0) {
       let m = 1;
-      m *= 1 - 0.92 * (1 - sstep(0.5, 1.3, Math.abs(az + 41)));
-      m *= 1 - 0.92 * (1 - sstep(0.5, 1.3, Math.abs(el - 29)));
-      const sky = 2.6 + 2.6 * sstep(9, 50, el);
-      const w = win * m * sky;
-      r += w * 0.9;
+      m *= 1 - 0.9 * (1 - sstep(0.6, 1.4, Math.abs(az + 85)));
+      m *= 1 - 0.9 * (1 - sstep(0.6, 1.4, Math.abs(el - 26)));
+      const sky = 3.2 + 3.0 * sstep(5, 48, el);
+      const w = w2 * m * sky;
+      r += w * 0.92;
       g += w * 0.97;
-      b += w * 1.06;
+      b += w * 1.05;
     }
 
-    // 天井の大きなソフトボックス（真上〜少し奥）
-    if (dz > 0.25) {
+    // 天井のソフトボックス（真上、小さめ）
+    if (dz > 0.3) {
       const px = dx / dz,
         py = dy / dz;
-      const sb = box(px, -0.55, 0.55, 0.08) * box(py, -0.35, 0.75, 0.08);
+      const sb = box(px, -0.42, 0.42, 0.06) * box(py, -0.12, 0.5, 0.06);
       if (sb > 0) {
-        const k = sb * 4.2;
+        const k = sb * 2.6;
         r += k * 1.0;
         g += k * 0.98;
-        b += k * 0.94;
+        b += k * 0.95;
       }
     }
 
-    // 右側の暖色ランプ（縦長）
-    const lamp = box(az, 58, 74, 2.0) * box(el, 2, 34, 2.0);
+    // 右側のスタンドライト（ほんのり暖色）
+    const lamp = box(az, 60, 76, 2.0) * box(el, 3, 36, 2.0);
     if (lamp > 0) {
-      const k = lamp * 1.5;
+      const k = lamp * 1.3;
       r += k * 1.0;
-      g += k * 0.78;
-      b += k * 0.55;
+      g += k * 0.9;
+      b += k * 0.76;
     }
 
-    // カメラ背後の壁にある淡い白い面（手前向きの斜面に柔らかい反射）
-    const front = box(Math.abs(az), 120, 180.5, 6) * box(el, 4, 40, 6);
+    // カメラ背後の白い壁（手前を向いた斜面にやわらかい反射）
+    const front = box(Math.abs(az), 118, 181, 8) * box(el, 2, 40, 6);
     if (front > 0) {
-      const k = front * 0.35;
+      const k = front * 0.5;
       r += k;
       g += k;
-      b += k;
+      b += k * 0.98;
     }
 
     out[0] = r;
@@ -124,7 +126,21 @@
     return lut;
   }
 
+  // 天井の細い蛍光灯（e=仰角の正接, a=方位の正接 の帯）と照明パネル
+  // 液面の奥行きぜんぶに3本の光の線が映るように配置する。
+  const SHARP = {
+    tubes: [
+      // [e中心, e半幅, a左, a右, 明るさ]
+      [Math.tan((37.6 * Math.PI) / 180), 0.0045, -0.17, 0.12, 2.6],
+      [Math.tan((39.8 * Math.PI) / 180), 0.0045, -0.11, 0.17, 2.6],
+      [Math.tan((42.2 * Math.PI) / 180), 0.0048, -0.16, 0.09, 2.4],
+    ],
+    panel: [0.856, 0.876, -0.078, -0.046, 3.0],
+    soft: 0.0016,
+  };
+
   F74.Env = {
+    SHARP: SHARP,
     ES: ES,
     TONE_N: TONE_N,
     TONE_SCALE: TONE_N / TONE_MAX,

@@ -19,12 +19,12 @@
     Q_MAX = 0.9;
 
   // 磁石：x,y = 真下の液面の位置、zb = 液面から磁石の底までの高さ
-  const H_MAG = 0.2;
-  const Z_START = 1.04,
-    Z_REST = 0.97,
+  const H_MAG = 0.13;
+  const Z_START = 0.98,
+    Z_REST = 0.98,
     Z_LOW = 0.42,
     Z_AUTO = 0.47;
-  const mag = { x: 0.46, y: 0.42, zb: Z_START, zt: Z_START + H_MAG, rm: 0.085, rr: 0.022, vx: 0, vy: 0 };
+  const mag = { x: 0.36, y: 0.3, zb: Z_START, zt: Z_START + H_MAG, hx: 0.24, hy: 0.065, rr: 0.021, vx: 0, vy: 0 };
   const target = { x: mag.x, y: mag.y };
   let zRest = Z_START;
 
@@ -75,10 +75,12 @@
   }
   function magnetScreenHit(sx, sy) {
     const X = view.px(mag.x, mag.y, 0);
-    const yt = view.py(mag.x, mag.y, mag.zt),
-      yb = view.py(mag.x, mag.y, mag.zb);
-    const w = mag.rm * view.s(mag.y) * 2.2;
-    return sx > X - w && sx < X + w && sy > yt - w && sy < yb + w;
+    const yt = view.py(mag.x, mag.y + mag.hy, mag.zt),
+      yb = view.py(mag.x, mag.y - mag.hy, mag.zb);
+    const s = view.s(mag.y);
+    const w = mag.hx * s + 30,
+      pad = 30;
+    return sx > X - w && sx < X + w && sy > yt - pad && sy < yb + pad;
   }
   function groundAt(sx, sy) {
     // 指先より少し奥（画面では上）に山ができるようにして、指で隠れにくくする
@@ -231,6 +233,11 @@
   }
 
   function frame(now) {
+    // 120Hz の画面（iPad Pro）では 60Hz に間引いて、熱と電池を節約する
+    if (now - last < 12.5) {
+      requestAnimationFrame(frame);
+      return;
+    }
     let dt = (now - last) / 1000;
     const rawDt = dt;
     last = now;

@@ -3,7 +3,7 @@
   'use strict';
   const F74 = (window.F74 = window.F74 || {});
 
-  const THETA = (33 * Math.PI) / 180; // 見下ろす角度
+  const THETA = (40 * Math.PI) / 180; // 見下ろす角度
   const KP = 0.12; // 遠近の強さ（奥が少し小さく見える）
   const R_OUT = 1.03; // ガラス皿の外半径（液の半径=1）
   const Z_RIM = 0.13; // 皿のふちの高さ
@@ -18,7 +18,7 @@
     this.cosT = Math.cos(THETA);
     const front = 1 / (1 - R_OUT * KP);
     const sW = (W * 0.95) / (2 * R_OUT * front);
-    const topK = 1.16; // 浮いている磁石の上端ぶん
+    const topK = 1.0; // 浮いている磁石の上端ぶん
     const botK = (R_OUT * this.sinT + 0.1 * this.cosT) * front;
     const sH = (H * 0.95) / (topK + botK);
     const S = Math.min(sW, sH);
@@ -271,72 +271,119 @@
     return { canvas: c, x: ox, y: y0, w: w, h: h };
   }
 
-  // 磁石（ニッケルめっきの円柱）と、それを持つ木の棒
-  function drawMagnet(ctx, v, m) {
-    const s = v.s(m.y);
-    const X = v.px(m.x, m.y, 0);
-    const yt = v.py(m.x, m.y, m.zt),
-      yb = v.py(m.x, m.y, m.zb);
-    const a = m.rm * s,
-      b = m.rm * v.sinT * s;
-    const ra = m.rr * s;
-    let g;
-    // 本体
+  // 棒磁石（ニッケルめっきの直方体）と、それを持つ木の棒
+  function quad(ctx, v, pts) {
     ctx.beginPath();
-    ctx.moveTo(X - a, yt);
-    ctx.lineTo(X - a, yb);
-    ctx.ellipse(X, yb, a, b, 0, Math.PI, 0, true);
-    ctx.lineTo(X + a, yt);
+    for (let k = 0; k < pts.length; k++) {
+      const p = pts[k];
+      const X = v.px(p[0], p[1], p[2]),
+        Y = v.py(p[0], p[1], p[2]);
+      if (k === 0) ctx.moveTo(X, Y);
+      else ctx.lineTo(X, Y);
+    }
     ctx.closePath();
-    g = ctx.createLinearGradient(X - a, 0, X + a, 0);
-    g.addColorStop(0, '#2f3236');
-    g.addColorStop(0.06, '#7d838a');
-    g.addColorStop(0.17, '#f2f5f7');
-    g.addColorStop(0.24, '#d6dade');
-    g.addColorStop(0.36, '#7a8087');
-    g.addColorStop(0.52, '#585d63');
-    g.addColorStop(0.66, '#8c9298');
-    g.addColorStop(0.78, '#c9cdd1');
-    g.addColorStop(0.86, '#e8d9c4');
-    g.addColorStop(0.93, '#6f747a');
-    g.addColorStop(1, '#26282b');
-    ctx.fillStyle = g;
-    ctx.fill();
-    // 下のふちの面取り
-    ctx.beginPath();
-    ctx.ellipse(X, yb, a * 0.985, b * 0.97, 0, 0, Math.PI, false);
-    ctx.lineWidth = Math.max(1, s * 0.006);
-    ctx.strokeStyle = 'rgba(20,20,22,0.55)';
-    ctx.stroke();
-    // 上面
-    ctx.beginPath();
-    ctx.ellipse(X, yt, a, b, 0, 0, Math.PI * 2);
-    g = ctx.createLinearGradient(X - a, yt - b, X + a, yt + b);
-    g.addColorStop(0, '#f7f9fa');
-    g.addColorStop(0.45, '#c3c8cd');
-    g.addColorStop(1, '#8a9096');
-    ctx.fillStyle = g;
-    ctx.fill();
-    ctx.lineWidth = Math.max(1, s * 0.004);
-    ctx.strokeStyle = 'rgba(255,255,255,0.8)';
-    ctx.stroke();
-    // 棒の差し込み口
-    ctx.beginPath();
-    ctx.ellipse(X, yt, ra * 1.15, ra * 1.15 * v.sinT, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(40,30,20,0.35)';
-    ctx.fill();
-    // 棒の付け根（上面から上）
-    g = ctx.createLinearGradient(X - ra, 0, X + ra, 0);
+  }
+  function wood(ctx, x0, x1) {
+    const g = ctx.createLinearGradient(x0, 0, x1, 0);
     g.addColorStop(0, '#4a2e17');
-    g.addColorStop(0.25, '#b9864f');
-    g.addColorStop(0.45, '#c99a62');
-    g.addColorStop(0.75, '#8a5b31');
-    g.addColorStop(1, '#3e2512');
+    g.addColorStop(0.22, '#a8774a');
+    g.addColorStop(0.42, '#d2a571');
+    g.addColorStop(0.7, '#8a5b31');
+    g.addColorStop(1, '#3a2311');
+    return g;
+  }
+  function drawMagnet(ctx, v, m) {
+    const x0 = m.x - m.hx,
+      x1 = m.x + m.hx,
+      y0 = m.y - m.hy,
+      y1 = m.y + m.hy;
+    const zb = m.zb,
+      zt = m.zt;
+    const lw = Math.max(1, v.S * 0.0025);
+    ctx.lineJoin = 'round';
+    // 側面（見えるほうだけが前面・上面に隠れずに残る）
+    for (const xs of [x0, x1]) {
+      quad(ctx, v, [
+        [xs, y0, zb],
+        [xs, y1, zb],
+        [xs, y1, zt],
+        [xs, y0, zt],
+      ]);
+      ctx.fillStyle = '#5d6166';
+      ctx.fill();
+    }
+    // 前面：手前の部屋と机を映す（上が明るく、下に机の明るい帯）
+    quad(ctx, v, [
+      [x0, y0, zb],
+      [x1, y0, zb],
+      [x1, y0, zt],
+      [x0, y0, zt],
+    ]);
+    const yTop = v.py(m.x, y0, zt),
+      yBot = v.py(m.x, y0, zb);
+    let g = ctx.createLinearGradient(0, yTop, 0, yBot);
+    g.addColorStop(0, '#eef1f3');
+    g.addColorStop(0.08, '#a9aeb3');
+    g.addColorStop(0.35, '#6b7076');
+    g.addColorStop(0.62, '#8b9096');
+    g.addColorStop(0.8, '#c7c4bd');
+    g.addColorStop(0.93, '#7a7d80');
+    g.addColorStop(1, '#3b3d40');
     ctx.fillStyle = g;
+    ctx.fill();
+    // 前面の横方向の映り込み（左の窓が明るい）
+    const xl = v.px(x0, y0, zb),
+      xr = v.px(x1, y0, zb);
+    g = ctx.createLinearGradient(xl, 0, xr, 0);
+    g.addColorStop(0, 'rgba(255,255,255,0.32)');
+    g.addColorStop(0.12, 'rgba(255,255,255,0.10)');
+    g.addColorStop(0.3, 'rgba(255,255,255,0.0)');
+    g.addColorStop(0.7, 'rgba(0,0,0,0.0)');
+    g.addColorStop(0.88, 'rgba(255,236,210,0.12)');
+    g.addColorStop(1, 'rgba(0,0,0,0.2)');
+    ctx.fillStyle = g;
+    ctx.fill();
+    // 上面：天井の明かりを映して明るい
+    quad(ctx, v, [
+      [x0, y0, zt],
+      [x1, y0, zt],
+      [x1, y1, zt],
+      [x0, y1, zt],
+    ]);
+    g = ctx.createLinearGradient(xl, v.py(m.x, y1, zt), xr, v.py(m.x, y0, zt));
+    g.addColorStop(0, '#f6f8f9');
+    g.addColorStop(0.5, '#d9dde0');
+    g.addColorStop(1, '#a3a8ad');
+    ctx.fillStyle = g;
+    ctx.fill();
+    // 角の面取りのハイライト
+    ctx.beginPath();
+    ctx.moveTo(v.px(x0, y0, zt), v.py(x0, y0, zt));
+    ctx.lineTo(v.px(x1, y0, zt), v.py(x1, y0, zt));
+    ctx.lineWidth = lw * 1.2;
+    ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(v.px(x0, y0, zb), v.py(x0, y0, zb));
+    ctx.lineTo(v.px(x1, y0, zb), v.py(x1, y0, zb));
+    ctx.lineWidth = lw;
+    ctx.strokeStyle = 'rgba(20,20,22,0.6)';
+    ctx.stroke();
+
+    // 木の棒（上面の中心から上へ）
+    const s = v.s(m.y);
+    const X = v.px(m.x, m.y, zt),
+      Y = v.py(m.x, m.y, zt);
+    const ra = m.rr * s;
+    ctx.beginPath();
+    ctx.ellipse(X, Y, ra * 1.25, ra * 1.25 * v.sinT, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(50,40,30,0.35)';
+    ctx.fill();
+    ctx.fillStyle = wood(ctx, X - ra, X + ra);
     ctx.beginPath();
     ctx.moveTo(X - ra, -10);
-    ctx.lineTo(X - ra, yt);
-    ctx.ellipse(X, yt, ra, ra * v.sinT, 0, Math.PI, 0, true);
+    ctx.lineTo(X - ra, Y);
+    ctx.ellipse(X, Y, ra, ra * v.sinT, 0, Math.PI, 0, true);
     ctx.lineTo(X + ra, -10);
     ctx.closePath();
     ctx.fill();
