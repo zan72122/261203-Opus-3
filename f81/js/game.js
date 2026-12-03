@@ -579,6 +579,8 @@
       if (S.released >= MAX_FLY_SEEDS) return false;
       if (facing < -0.15) return false;
       if (rnd() > 0.55) return false;
+      // 種がつくのは中ほどの鱗片。根元のほうからはほとんど出ない（高い所から舞い落ちるように）
+      if (CV.anch[o + 5] < 0.3 && rnd() < 0.85) return false;
     }
     const q = S.seeds[i] & 1 ? 0 : 1;
     S.seeds[i] &= ~(1 << q);
@@ -927,8 +929,6 @@
       g.arc(0, 0, rx, 0, Math.PI * 2);
       g.fill();
       // 空の映り込み（奥側）
-      const sg = g.createLinearGradient(0, -rx, 0, rx * 0.3);
-      void sg;
       const rr = g.createRadialGradient(0, -rx * 0.35, 0, 0, -rx * 0.35, rx * 0.7);
       rr.addColorStop(0, `rgba(220,228,235,${0.14 * pw})`);
       rr.addColorStop(1, 'rgba(220,228,235,0)');
