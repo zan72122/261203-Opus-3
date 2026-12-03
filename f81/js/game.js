@@ -1974,7 +1974,7 @@
     const pw = Math.max(S.plankWet * U.smooth(0, 0.65, S.water), S.flood);
     if (pw > 0.01) {
       const fl = S.flood;
-      const rx = u * (0.36 + 0.12 * pw + 0.95 * fl), ry = rx * sinE * 1.05;
+      const rx = u * (0.36 + 0.12 * pw + 0.62 * fl), ry = rx * sinE * 1.05;
       g.save();
       g.translate(bx + u * 0.02 + fl * u * 0.08, by + u * 0.02 + fl * u * 0.06);
       g.scale(1, ry / rx);
@@ -1996,10 +1996,10 @@
       g.fill();
       // あふれた水たまり：でこぼこの形で、ふちが光る
       if (fl > 0.05) {
-        const R = rx * (0.5 + 0.42 * fl);
+        const R = rx * (0.48 + 0.3 * fl);
         g.beginPath();
-        for (let a = 0; a <= 28; a++) {
-          const th = (a / 28) * Math.PI * 2;
+        for (let a = 0; a <= 56; a++) {
+          const th = (a / 56) * Math.PI * 2;
           const r = R * (1 + 0.1 * Math.sin(3 * th + 1.3) + 0.07 * Math.sin(5 * th + 0.4) + 0.025 * Math.sin(7 * th + S.t * 0.9));
           const px = Math.cos(th) * r, py = Math.sin(th) * r + (Math.sin(th) > 0 ? R * 0.12 * Math.sin(th) : 0);
           if (a === 0) g.moveTo(px, py);
@@ -2008,8 +2008,9 @@
         g.closePath();
         g.fillStyle = `rgba(80,100,118,${0.26 * fl})`;
         g.fill();
-        g.strokeStyle = `rgba(240,246,252,${0.5 * fl})`;
-        g.lineWidth = 2.2;
+        g.strokeStyle = `rgba(240,246,252,${0.42 * fl})`;
+        g.lineWidth = 3;
+        g.lineJoin = 'round';
         g.stroke();
         // 空がうつって光る所
         g.fillStyle = `rgba(235,242,250,${0.22 * fl})`;
@@ -2549,8 +2550,8 @@
       const rest = id === 'ice' ? PR.ice : PR.warm;
       const sp = id === 'ice' ? ICE : STONE;
       if (!rest || !sp || S.plate[id] > 0.5) continue;
-      const rx = (sp.rx / DPR) * rest.k + 0.07 * u, ry = (sp.ry / DPR) * rest.k + 0.06 * u;
-      const dx = (px - rest.x) / rx, dy = (py - rest.y) / ry;
+      const rx = (sp.rx / DPR) * rest.k * 1.2 + 0.08 * u, ry = (sp.ry / DPR) * rest.k * 2.4 + 0.07 * u;
+      const dx = (px - rest.x) / rx, dy = (py - rest.y - (sp.th / DPR) * rest.k * 0.4) / ry;
       if (dx * dx + dy * dy < 1) return true;
     }
     if (PR.pot) {
@@ -2561,7 +2562,7 @@
     if (py > H - 0.06 * u || px < 0.04 * u || px > W - 0.04 * u) return true;
     if (PR.bots && PR.bots.length) {
       const b0 = PR.bots[0], b2 = PR.bots[2];
-      if (px > b0.x - 0.1 * u && px < b2.x + 0.1 * u && py > b0.y - 0.3 * u * b0.k && py < b0.y + 0.08 * u) return true;
+      if (px > b0.x - 0.15 * u && px < b2.x + 0.17 * u && py > b0.y - 0.34 * u * b0.k && py < b0.y + 0.13 * u) return true;
     }
     return false;
   }
