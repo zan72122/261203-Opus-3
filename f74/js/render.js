@@ -235,7 +235,9 @@
         else if (c > 1) c = 1;
         const c1 = 1 - c;
         const c2 = c1 * c1;
-        const Fr = F0 + (1 - F0) * c2 * c2 * c1;
+        let Fr = F0 + (1 - F0) * c2 * c2 * c1;
+        // 縁（ガラスに接するメニスカス）はすれすれの反射で点々と光りやすいので抑える
+        if (x * x + y * y > 0.88) Fr *= 0.35;
 
         let er = 0,
           eg = 0,
@@ -356,7 +358,8 @@
             eg = env[e + 1];
             eb = env[e + 2];
             // 天井の蛍光灯・照明パネル（くっきりした映り込み）
-            if (ryy > 0.3 && x * x + y * y < 0.9) {
+            const rr2 = x * x + y * y;
+            if (ryy > 0.3 && rr2 < 0.84) {
               const iy = 1 / ryy;
               const te = rz * iy,
                 ta = rx * iy;
@@ -386,6 +389,8 @@
                   const bar = (me < 0.0011 && me > -0.0011) || (ma < 0.0011 && ma > -0.0011) ? 0.2 : 1;
                   L += v * w * bar * PAN[4];
                 }
+                // 縁に近づくと細い線は点々にちらつくので、なめらかに消す
+                if (rr2 > 0.7) L *= (0.84 - rr2) * 7.1428;
                 er += L * 0.97;
                 eg += L;
                 eb += L * 1.04;

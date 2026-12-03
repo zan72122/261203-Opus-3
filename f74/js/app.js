@@ -13,7 +13,8 @@
   const sim = new F74.Sim(+params.get('n') || 224);
   const ren = new F74.Renderer();
   let view, front, dpr;
-  let q = +params.get('q') || 0.62;
+  let dprCap = 2;
+  let q = +params.get('q') || 0.56;
   const qFixed = params.has('q');
   const Q_MIN = 0.36,
     Q_MAX = 0.9;
@@ -46,7 +47,7 @@
   function resize() {
     const W = Math.max(200, window.innerWidth),
       H = Math.max(200, window.innerHeight);
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    dpr = Math.min(window.devicePixelRatio || 1, dprCap);
     for (const c of [bg, fg]) {
       c.width = Math.round(W * dpr);
       c.height = Math.round(H * dpr);
@@ -58,6 +59,9 @@
     F74.Scene.drawBackground(bctx, view);
     front = F74.Scene.buildFront(view, dpr);
     setupRenderer();
+    prevMag = null;
+    fctx.setTransform(1, 0, 0, 1, 0, 0);
+    fctx.clearRect(0, 0, fg.width, fg.height);
   }
   function setupRenderer() {
     ren.setup(view, q);
@@ -215,6 +219,7 @@
 
   // ---------- ループ ----------
   let last = performance.now();
+  let slowDraw = 0;
   let emaWork = 8,
     emaFrame = 16.7,
     lastAdapt = 0,
@@ -223,9 +228,21 @@
   const dbg = DEBUG ? document.getElementById('dbg') : null;
   if (dbg) dbg.style.display = 'block';
 
+  // 前のフレームで磁石を描いた範囲（そこだけ消せばよい）
+  let prevMag = null;
+  function magnetRect() {
+    const x0 = Math.min(view.px(mag.x - mag.hx, mag.y - mag.hy, 0), view.px(mag.x - mag.hx, mag.y + mag.hy, 0));
+    const x1 = Math.max(view.px(mag.x + mag.hx, mag.y - mag.hy, 0), view.px(mag.x + mag.hx, mag.y + mag.hy, 0));
+    const y1 = view.py(mag.x, mag.y - mag.hy, mag.zb);
+    return [x0 - 4, -2, x1 + 4, y1 + 4];
+  }
   function draw() {
     fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    fctx.clearRect(0, 0, view.W, view.H);
+    const mr = magnetRect();
+    fctx.clearRect(ren.bx - 1, ren.by - 1, ren.bwCss + 2, ren.bhCss + 2);
+    fctx.clearRect(front.x - 1, front.y - 1, front.w + 2, front.h + 2);
+    if (prevMag) fctx.clearRect(prevMag[0], prevMag[1], prevMag[2] - prevMag[0], prevMag[3] - prevMag[1]);
+    prevMag = mr;
     fctx.imageSmoothingEnabled = true;
     fctx.drawImage(ren.canvas, ren.bx, ren.by, ren.bwCss, ren.bhCss);
     fctx.drawImage(front.canvas, front.x, front.y, front.w, front.h);
@@ -264,12 +281,21 @@
     // 負荷に応じて液面の解像度を調整（iPad で重くなりすぎないように）
     if (!qFixed && time - lastAdapt > 1.2 && time > 1.5) {
       lastAdapt = time;
-      if ((emaWork > 13 || emaFrame > 22) && q > Q_MIN) {
+      // 計算（JS）が重いときは液面の解像度を下げる
+      if (emaWork > 11 && q > Q_MIN) {
         q = Math.max(Q_MIN, q - 0.06);
         setupRenderer();
-      } else if (emaWork < 7 && emaFrame < 18 && q < Q_MAX) {
+      } else if (emaWork < 6.5 && emaFrame < 20 && q < Q_MAX) {
         q = Math.min(Q_MAX, q + 0.04);
         setupRenderer();
+      }
+      // 計算は軽いのに画面の更新が遅いときは、画面の合成が重い → キャンバスの密度を下げる
+      if (emaFrame > 26 && emaWork < emaFrame * 0.6 && time > 4) slowDraw++;
+      else slowDraw = 0;
+      if (slowDraw >= 3 && dprCap > 1) {
+        dprCap = Math.max(1, dprCap - 0.25);
+        slowDraw = 0;
+        resize();
       }
     }
     if (dbg && ((time * 4) | 0) !== (((time - dt) * 4) | 0)) {
@@ -295,6 +321,7 @@
   // テスト用（ヘッドレス確認）
   window.__f74 = {
     sim: sim,
+    ren: ren,
     mag: mag,
     get view() {
       return view;
@@ -310,6 +337,7 @@
         ren: stats.ren,
         draw: stats.draw,
         q: q,
+        dpr: dpr,
         bw: ren.bw,
         bh: ren.bh,
         spikes: sim.ns,

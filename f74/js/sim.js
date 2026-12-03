@@ -34,6 +34,7 @@
     this.inside = new Uint8Array(NN);
     this.men = new Float32Array(NN);
     this.wfade = new Float32Array(NN); // 壁ぎわでは波を弱める
+    this.edgeZ = new Uint8Array(NN); // 縁の近く（描画を間引かない）
     this.xs = new Float32Array(N);
     for (let i = 0; i < N; i++) this.xs[i] = -this.EXT + i * this.CELL;
     let cnt = 0;
@@ -49,6 +50,7 @@
         // ガラスの縁で液がわずかに這い上がる（メニスカス）
         this.men[k] = r < 1 ? 0.014 * Math.exp(-(1 - r) / 0.04) : 0.014;
         this.wfade[k] = r < 1 ? 1 - Math.exp(-(1 - r) / 0.035) : 0;
+        this.edgeZ[k] = r > 0.84 ? 1 : 0;
       }
     }
     this.insideCount = cnt;
@@ -406,11 +408,11 @@
       if (!er[i] && b >= BC) {
         er[i] = 1;
         this.events++;
-        this.drop(nx, ny, -0.0035, 0.03);
+        this.drop(nx, ny, -0.0018, 0.045);
       } else if (er[i] && b < BOFF) {
         er[i] = 0;
         this.collapses++;
-        this.drop(nx, ny, 0.005 * Math.min(1, a[i] * 1.5), 0.03);
+        this.drop(nx, ny, 0.0018 * Math.min(1, a[i] * 1.5), 0.05);
       }
       let aT;
       if (er[i]) {
@@ -424,8 +426,8 @@
       }
       // 高さはばねのように追いかける（立ち上がりで少し行き過ぎて、ぴょこっと揺れる）
       const ai = a[i];
-      const kk = er[i] ? 150 : 90,
-        cc = er[i] ? 13 : 14;
+      const kk = er[i] ? 150 : 110,
+        cc = er[i] ? 13 : 21;
       let av = this.av[i] + ((aT - ai) * kk - this.av[i] * cc) * dt;
       let an = ai + av * dt;
       if (an < 0) {
@@ -540,7 +542,8 @@
     SGY.fill(0);
     for (let s = 0; s < this.ns; s++) {
       const hs = this.hs[s];
-      if (hs < 0.0004) continue;
+      // ごく低い突起は刻まない（細かいざらつきの映り込みを防ぐ）
+      if (hs < 0.003) continue;
       const cx = this.px[s],
         cy = this.py[s];
       const rs = this.sp[s] * 0.64;
@@ -627,6 +630,7 @@
       GY = this.GY,
       SGX = this.SGX,
       SGY = this.SGY,
+      edgeZ = this.edgeZ,
       HG = this.HG;
     const h2 = 0.5 * this.INV;
     for (let j = 1; j < N - 1; j++) {
@@ -642,7 +646,7 @@
         HG[o + 1] = gx;
         HG[o + 2] = gy;
         // 描画の細かさの目印：平らなところは奥行きを1行おきに間引いてよい
-        HG[o + 3] = S[q] > 0.0006 || (gx < 0 ? -gx : gx) + (gy < 0 ? -gy : gy) > 0.05 ? 1 : 0;
+        HG[o + 3] = edgeZ[q] || S[q] > 0.0006 || (gx < 0 ? -gx : gx) + (gy < 0 ? -gy : gy) > 0.05 ? 1 : 0;
       }
     }
     // 端の行・列（高さだけ）
