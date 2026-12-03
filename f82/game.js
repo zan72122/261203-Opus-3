@@ -81,12 +81,12 @@
       c.style.width = W + 'px'; c.style.height = H + 'px';
     }
     const portrait = H > W;
-    const A = portrait ? 2.45 : 2.85;
+    const A = portrait ? 2.05 : 2.85;
     let sw = DW * (portrait ? 0.95 : 0.9), sh = sw / A;
-    const maxH = DH * (portrait ? 0.34 : 0.43);
+    const maxH = DH * (portrait ? 0.36 : 0.43);
     if (sh > maxH) { sh = maxH; sw = sh * A; }
     const cx = DW / 2;
-    const yT = portrait ? DH * 0.3 : DH * 0.235;
+    const yT = portrait ? DH * 0.27 : DH * 0.235;
     const yB = yT + sh;
     const taper = 0.88;
     G.cx = cx; G.yT = yT; G.yB = yB; G.sw = sw; G.sh = sh; G.A = sw / sh; G.taper = taper;
@@ -326,7 +326,7 @@
       const c = cells[i];
       const v = fn(c.nx, c.ny, now, A);
       target[i] = v;
-      if (c.st === UP && !c.inP && !c.ret && c.col !== v) startFlip(c, v, 0.2);
+      if (c.st === UP && !c.inP && !c.ret && c.col !== v) startFlip(c, v, 0.17);
     }
   }
 
@@ -536,6 +536,9 @@
     e.preventDefault();
     onTap(e.clientX, e.clientY);
   }, { passive: false });
+  // iOS では touchend / click でも音を解禁しておく
+  fxC.addEventListener('touchend', function () { AU.init(); });
+  fxC.addEventListener('click', function () { AU.init(); });
   fxC.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   document.addEventListener('touchmove', function (e) { e.preventDefault(); }, { passive: false });
   document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
@@ -573,6 +576,15 @@
     }
     g.globalAlpha = 1;
 
+    // 月
+    {
+      const mx = DW * (G.portrait ? 0.72 : 0.8), my = G.skyBot * (G.portrait ? 0.3 : 0.32), mr = sh * 0.035;
+      glow(g, mx, my, mr * 5, 'rgba(220,225,255,0.12)');
+      g.fillStyle = '#f3efd8'; g.beginPath(); g.arc(mx, my, mr, 0, TAU); g.fill();
+      g.fillStyle = 'rgba(190,185,160,0.35)';
+      g.beginPath(); g.arc(mx - mr * 0.3, my - mr * 0.2, mr * 0.22, 0, TAU); g.fill();
+      g.beginPath(); g.arc(mx + mr * 0.35, my + mr * 0.3, mr * 0.16, 0, TAU); g.fill();
+    }
     // 照明塔（四隅）
     drawTower(g, DW * (G.portrait ? 0.06 : 0.035), -1);
     drawTower(g, DW * (G.portrait ? 0.94 : 0.965), 1);
@@ -771,6 +783,7 @@
       }
     }
     line3(-52.5, 100, 52.5, 100);
+    line3(-52.5, 33, 52.5, 33);
     line3(-52.5, 100, -52.5, 33);
     line3(52.5, 100, 52.5, 33);
     line3(0, 100, 0, 33);
@@ -1194,19 +1207,29 @@
 
   function drawPhonesFG(g) {
     const hs = G.fgHeads;
-    for (let k = 0; k < hs.length; k += 2) {
+    for (let k = 0; k < hs.length; k++) {
+      if (k % 3 === 1) continue;
       const h = hs[k];
-      const up = Math.sin(now * 0.8 + k) > -0.3;
+      const up = Math.sin(now * 0.5 + k * 1.7) > -0.2;
       if (!up) continue;
       const r = h[2];
-      const px = h[0] + r * 0.9, py = h[1] - r * 1.5;
-      g.strokeStyle = '#0b0e16'; g.lineWidth = r * 0.42; g.lineCap = 'round';
-      g.beginPath(); g.moveTo(h[0] + r * 0.9, h[1] + r * 1.5); g.lineTo(px, py + r * 0.4); g.stroke();
-      g.fillStyle = '#05070b'; g.fillRect(px - r * 0.36, py - r * 0.62, r * 0.72, r * 1.2);
-      g.fillStyle = '#9fd0ff';
-      g.globalAlpha = 0.85;
-      g.fillRect(px - r * 0.3, py - r * 0.56, r * 0.6, r * 1.08);
-      g.globalAlpha = 1;
+      const pw = r * 1.25, ph = r * 0.72;
+      const px = h[0] + r * 0.15 + Math.sin(now * 0.9 + k) * r * 0.05, py = h[1] - r * 1.75;
+      // 両腕
+      g.strokeStyle = '#0a0d15'; g.lineCap = 'round'; g.lineWidth = r * 0.3;
+      g.beginPath();
+      g.moveTo(h[0] - r * 0.95, h[1] + r * 1.3); g.lineTo(px - pw * 0.45, py + ph * 0.25);
+      g.moveTo(h[0] + r * 0.95, h[1] + r * 1.3); g.lineTo(px + pw * 0.45, py + ph * 0.25);
+      g.stroke();
+      // 画面の光
+      g.globalCompositeOperation = 'lighter'; g.globalAlpha = 0.35;
+      g.drawImage(glowSpr, px - pw * 1.1, py - pw * 1.1, pw * 2.2, pw * 2.2);
+      g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
+      g.fillStyle = '#05070b'; g.fillRect(px - pw / 2, py - ph / 2, pw, ph);
+      // 画面にはスタンドの絵が映っている
+      const iw = pw * 0.9, ih = ph * 0.8;
+      g.drawImage(crC, px - iw / 2, py - ih / 2, iw, ih);
+      g.globalAlpha = 0.2; g.fillStyle = '#ffffff'; g.fillRect(px - iw / 2, py - ih / 2, iw, ih); g.globalAlpha = 1;
     }
   }
 
@@ -1344,6 +1367,12 @@
     get pic() { return pic; }, get grid() { return { rows: ROWS, cols: COLS, dpr: DPR, w: DW, h: DH }; },
     stat: stat,
     resetStat: function () { stat.n = 0; stat.sum = 0; stat.max = 0; },
+    bench: function () {
+      const out = [], keep = pic;
+      for (let k = 0; k < PICS.length; k++) { pic = k; const t0 = performance.now(); for (let m = 0; m < 10; m++) computeTarget(now + m * 0.25); out.push(((performance.now() - t0) / 10).toFixed(2)); }
+      pic = keep; computeTarget(now);
+      return out;
+    },
     tapNorm: function (nx, ny) { const s = normToScreen(nx, ny); onTap(s.x / DPR, s.y / DPR); },
   };
 })();

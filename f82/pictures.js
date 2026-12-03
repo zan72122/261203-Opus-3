@@ -74,7 +74,8 @@
     if (y > h2) return GR;
     if (y > h1) return LM;
     if (r < 0.445 && r > 0.3) {
-      let a = Math.atan2(dy, dx) / (2 * Math.PI) + t * 0.035;
+      // 光線は 1.1 秒ごとに「交互」に入れ替わる（カードスタントでよく使われる点滅）
+      let a = Math.atan2(dy, dx) / (2 * Math.PI) + (Math.floor(t / 1.1) & 1) * (0.5 / 12);
       a *= 12; a -= Math.floor(a);
       const halfw = 0.26 * (1 - (r - 0.3) / 0.145) + 0.05;
       if (Math.abs(a - 0.5) < halfw) return OR;
@@ -86,9 +87,10 @@
   // 2. にじ
   const RB_SPARK = [[-0.95, -0.3, 0], [-0.55, -0.4, 1.3], [0.6, -0.38, 2.1], [0.98, -0.25, 0.7], [0.0, 0.08, 1.7], [-1.2, 0.05, 2.6], [1.22, 0.02, 0.3]];
   function rainbow(x, y, t, A) {
-    if (cloud(x, y, -0.74, 0.37, 1.3) || cloud(x, y, 0.74, 0.37, 1.3)) return WH;
-    const r = Math.sqrt(x * x + (y - 0.62) * (y - 0.62));
-    const R0 = 1.0, bw = 0.083;
+    // 縦長の画面でもはみ出さないよう、虹の大きさを横幅に合わせる
+    const R0 = Math.min(1.0, A * 0.4), bw = 0.083 * R0, cy = R0 - 0.38;
+    if (cloud(x, y, -0.74 * R0, 0.37, 1.3 * R0) || cloud(x, y, 0.74 * R0, 0.37, 1.3 * R0)) return WH;
+    const r = Math.sqrt(x * x + (y - cy) * (y - cy));
     if (r <= R0 && r > R0 - bw * 6) {
       const k = Math.min(5, Math.floor((R0 - r) / bw));
       return [RD, OR, YL, GR, BL, PU][k];
