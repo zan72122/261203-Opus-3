@@ -58,11 +58,10 @@
     tx.fillStyle = '#bfcad6'; tx.fillRect(0, 46, 48, 2); tx.fillRect(46, 0, 2, 48);
     tx.fillStyle = 'rgba(255,255,255,0.5)'; tx.fillRect(0, 0, 48, 1); tx.fillRect(0, 0, 1, 48);
     W.tileCanvas = t;
-    W.tilePat = null;
   };
 
   // ---- 空と遠景 ----
-  let skyGrad = null, groundGrad = null, wallShade = null, floorGrad = null, fasciaGrad = null;
+  let skyGrad = null, groundGrad = null, fasciaGrad = null;
   W.drawSky = function (ctx, t) {
     G.setCam(ctx, 0);
     const v = W.view(0);
@@ -236,7 +235,9 @@
     ctx.fillStyle = '#23282e'; ctx.fillRect(E - 220, 548, X - E + 220, 14);
     ctx.fillStyle = '#9aa4ae';
     const ro = (st.conveyor || 0) % 30;
-    for (let x = E - 220 + ro; x < X; x += 30) { ctx.beginPath(); ctx.arc(x, 555, 4.5, 0, Math.PI * 2); ctx.fill(); }
+    ctx.beginPath();
+    for (let x = Math.max(E - 220 + ro, Math.floor((v.x0 - E) / 30) * 30 + E + ro); x < Math.min(X, v.x1 + 10); x += 30) { ctx.moveTo(x + 4.5, 555); ctx.arc(x, 555, 4.5, 0, Math.PI * 2); }
+    ctx.fill();
     ctx.restore();
 
     // ステーションの奥側の柱と梁
@@ -252,11 +253,11 @@
     ctx.fillStyle = 'rgba(255,255,255,0.2)';
     ctx.fillRect(ST.top - 126, 178, 3, 330); ctx.fillRect(ST.top + 116, 178, 3, 330);
     // 信号 (入口の手前、奥側)
-    drawSignal(ctx, E - 150, st.signal);
+    drawSignal(ctx, E - 150, st.signal, t);
   };
 
   function renderWall() {
-    const d = 1.4, w = X - E + 140, h = 455, c = G.mkCanvas(w * d, h * d), x = c.getContext('2d');
+    const d = 1.6, w = X - E + 140, h = 455, c = G.mkCanvas(w * d, h * d), x = c.getContext('2d');
     x.setTransform(d, 0, 0, d, 70 * d, -150 * d); // ワールド座標 (E を 0 に)
     const x0 = 0, L = X - E;
     x.fillStyle = x.createPattern(W.tileCanvas, 'repeat');
@@ -286,7 +287,7 @@
     return c;
   }
 
-  function drawSignal(ctx, x, sig) {
+  function drawSignal(ctx, x, sig, t) {
     ctx.fillStyle = '#5b6672'; ctx.fillRect(x - 5, 300, 10, 205);
     ctx.fillStyle = '#3b444e'; ctx.fillRect(x - 12, 500, 24, 8);
     // 箱
@@ -300,7 +301,7 @@
       ctx.beginPath();
       ctx.moveTo(x - 26, 248); ctx.lineTo(x + 2, 248); ctx.lineTo(x + 2, 234); ctx.lineTo(x + 28, 256);
       ctx.lineTo(x + 2, 278); ctx.lineTo(x + 2, 264); ctx.lineTo(x - 26, 264); ctx.closePath(); ctx.fill();
-      ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.5;
+      ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.3 + 0.3 * Math.sin(t * 5);
       ctx.drawImage(G.spr.glow, x - 50, 206, 100, 100);
       ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
     } else {

@@ -94,8 +94,16 @@
   C.lg = lg;
 
   // ---- きれいな車体を描く ----
-  function renderClean(col) {
-    const c = G.mkCanvas(CW * PX, CH * PX), x = c.getContext('2d');
+  // 既存のキャンバスがあれば使い回す (iPad のメモリ対策)
+  function reuseCanvas(c) {
+    if (!c) return G.mkCanvas(CW * PX, CH * PX);
+    const x = c.getContext('2d');
+    x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1; x.globalCompositeOperation = 'source-over';
+    x.clearRect(0, 0, c.width, c.height);
+    return c;
+  }
+  function renderClean(col, reuseC) {
+    const c = reuseCanvas(reuseC), x = c.getContext('2d');
     x.setTransform(PX, 0, 0, PX, OX * PX, OY * PX);
     // タイヤハウス (暗い穴)
     for (const wx of C.WHEELS) {
@@ -287,6 +295,7 @@
   C.wheelSpr = renderWheel();
   C.wheelMudSpr = renderWheelMud();
   C.renderClean = renderClean;
+  C.reuseCanvas = reuseCanvas;
 })();
 
 // ---- 泥・泡・水滴・鏡面 ----
@@ -296,8 +305,8 @@
   const lg = C.lg;
 
   // 泥テクスチャ (真っ茶色)。消しゴムで少しずつ消していく
-  C.renderMud = function (seed) {
-    const c = G.mkCanvas(CW * PX, CH * PX), x = c.getContext('2d');
+  C.renderMud = function (seed, reuseC) {
+    const c = C.reuseCanvas(reuseC), x = c.getContext('2d');
     const r = G.rng(seed || 1234);
     x.setTransform(PX, 0, 0, PX, OX * PX, OY * PX);
     x.save();
@@ -441,12 +450,13 @@
   C.glint = G.makeGlow(64, [[0, 'rgba(255,255,255,1)'], [0.15, 'rgba(255,255,255,0.8)'], [0.4, 'rgba(255,250,235,0.25)'], [1, 'rgba(255,250,235,0)']]);
 
   // ---- 車オブジェクト ----
-  C.create = function (colorIndex, seed) {
+  C.create = function (colorIndex, seed, prev) {
     const col = C.COLORS[colorIndex % C.COLORS.length];
-    const mud = C.renderMud(seed);
+    const mud = C.renderMud(seed, prev && prev.mud);
     return {
       col: col,
-      clean: C.renderClean(col),
+      clean: C.renderClean(col, prev && prev.clean),
+      foamCv: prev && prev.foamCv, foamCtx: prev && prev.foamCtx,
       mud: mud,
       mudCtx: mud.getContext('2d'),
       x: G.CFG.CAR_START, v: 0, rot: 0, bob: 0,

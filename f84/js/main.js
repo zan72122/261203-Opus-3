@@ -9,7 +9,7 @@
 
   function reset(colorIdx) {
     S.colorIdx = colorIdx;
-    car = S.car = C.create(colorIdx, 1000 + colorIdx * 77 + ((Math.random() * 1000) | 0));
+    car = S.car = C.create(colorIdx, 1000 + colorIdx * 77 + ((Math.random() * 1000) | 0), car);
     car.mudVisible = true;
     car.tint = 0.26;
     F.clear(); F.resetStations();
@@ -122,7 +122,7 @@
     const a = F.st.act;
     A.levels({
       water: Math.max(a.pre, a.rinse),
-      brush: Math.max(a.brushA, a.brushB, a.top * 0.8),
+      brush: Math.max(a.brushA, a.brushB, a.top * 0.8, a.wheel * 0.6),
       brushRate: 1 + Math.max(a.brushA, a.brushB),
       fizz: a.foam,
       dryer: a.dry,
@@ -307,6 +307,10 @@
   window.addEventListener('pointermove', onMove, { passive: true });
   window.addEventListener('pointerup', onUp); window.addEventListener('pointercancel', onUp);
   document.addEventListener('gesturestart', e => e.preventDefault());
+  document.addEventListener('contextmenu', e => e.preventDefault());
+  // iOS で音を確実に鳴らせるよう、指を離したときにも再開を試みる
+  window.addEventListener('touchend', () => A.init(), { passive: true });
+  window.addEventListener('click', () => A.init());
   document.addEventListener('visibilitychange', () => { if (A.ctx) { if (document.hidden) A.ctx.suspend(); else A.ctx.resume(); } });
 
   // ---- 起動 ----

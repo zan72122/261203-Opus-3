@@ -41,7 +41,32 @@
     x.fillStyle = 'rgba(255,230,200,0.35)'; x.beginPath(); x.arc(6, 6, 2, 0, Math.PI * 2); x.fill();
     F.mudSpr = c;
     F.topDisk = renderTopDisk();
+    F.wheelDisk = renderWheelDisk();
   };
+  function renderWheelDisk() {
+    const R = 46, d = 2, c = G.mkCanvas(R * 2 * d, R * 2 * d), x = c.getContext('2d');
+    x.setTransform(d, 0, 0, d, R * d, R * d);
+    x.lineCap = 'round';
+    const N = 30;
+    for (let layer = 0; layer < 2; layer++) {
+      for (let i = 0; i < N; i++) {
+        const a = (i + layer * 0.5) / N * Math.PI * 2;
+        x.save(); x.rotate(a);
+        x.strokeStyle = i % 3 === 0 ? G.hsl(200, 90, 45 + layer * 12) : i % 3 === 1 ? G.hsl(48, 95, 50 + layer * 10) : G.hsl(0, 0, 88 + layer * 6);
+        x.lineWidth = 5 - layer * 1.5;
+        x.beginPath(); x.moveTo(10, 0); x.lineTo(R * (0.88 + layer * 0.1), (i % 2 ? 2 : -2)); x.stroke();
+        x.restore();
+      }
+    }
+    x.globalCompositeOperation = 'source-atop';
+    const g = x.createRadialGradient(0, 0, 8, 0, 0, R);
+    g.addColorStop(0, 'rgba(10,15,30,0.5)'); g.addColorStop(0.6, 'rgba(10,15,30,0.05)'); g.addColorStop(1, 'rgba(10,15,30,0.25)');
+    x.fillStyle = g; x.fillRect(-R, -R, R * 2, R * 2);
+    x.globalCompositeOperation = 'source-over';
+    x.fillStyle = '#c9d1d8'; x.beginPath(); x.arc(0, 0, 9, 0, Math.PI * 2); x.fill();
+    x.fillStyle = '#56616c'; x.beginPath(); x.arc(0, 0, 4, 0, Math.PI * 2); x.fill();
+    return c;
+  }
 
   // ---- パーティクル ----
   const P = F.parts = [];
@@ -268,8 +293,8 @@
   const F = G.fx, ST = G.ST, GY = G.CFG.GROUND, C = G.car;
   const S = F.st = {};
   F.resetStations = function () {
-    S.act = { pre: 0, foam: 0, brushA: 0, brushB: 0, top: 0, rinse: 0, dry: 0 };
-    S.spinA = 0; S.spinB = 0; S.topSpin = 0; S.topY = 418; S.dryY = 232;
+    S.act = { pre: 0, foam: 0, brushA: 0, brushB: 0, top: 0, rinse: 0, dry: 0, wheel: 0 };
+    S.wheelSpin = 0; S.spinA = 0; S.spinB = 0; S.topSpin = 0; S.topY = 418; S.dryY = 232;
     S.acc = { foam: 0, foamSide: 0, drops: 0, air: 0, fleck: 0, bead: 0 };
   };
   F.resetStations();
@@ -292,6 +317,8 @@
     A.brushB = G.damp(A.brushB, on('brushB', 90) ? 1 : 0, 2.5, dt);
     A.rinse = G.damp(A.rinse, on('rinse', 40) ? 1 : 0, 5, dt);
     A.dry = G.damp(A.dry, on('dry', 60) ? 1 : 0, 3, dt);
+    A.wheel = G.damp(A.wheel, on('wheel', 40) ? 1 : 0, 3, dt);
+    S.wheelSpin += dt * (0.3 + A.wheel * 4) * Math.PI * 2;
     const lowFx = G.lowFx;
 
     // ブラシの回転
@@ -369,6 +396,15 @@
       churnFoam(car, bx, 60, dt, 8, true);
       if (Math.random() < dt * (lowFx ? 8 : 16)) {
         F.add({ t: 'fleck', x: ST.top + G.rand(-100, 100), y: S.topY - G.rand(0, 80), vx: G.rand(-260, -60), vy: G.rand(-260, -80), r: G.rand(3, 6), life: 2, floor: GY + 20 });
+      }
+    }
+    // ホイールブラシ: タイヤの泥を落とす
+    if (A.wheel > 0.05) {
+      for (const wx of C.WHEELS) {
+        if (Math.abs(car.x + wx - ST.wheel) < 50) {
+          car.tireMud = Math.max(0, car.tireMud - dt * 0.9);
+          if (Math.random() < dt * 20) F.add({ t: Math.random() < 0.5 ? 'drop' : 'fleck', x: ST.wheel + G.rand(-30, 30), y: GY - G.rand(20, 70), vx: G.rand(-200, 200), vy: G.rand(-250, -60), r: G.rand(2, 4), life: 1.5, floor: GY + 20 });
+        }
       }
     }
     // すすぎ: 泡と残った泥を流す
@@ -520,6 +556,16 @@
       ctx.save(); ctx.translate(ST.top, y); ctx.rotate(S.topSpin);
       const sq = 1 + 0.03 * Math.sin(t * 20) * A.top;
       ctx.drawImage(F.topDisk, -R * sq, -R / sq, R * 2 * sq, R * 2 / sq);
+      ctx.restore();
+    }
+    // ホイールブラシ (床の小さな箱から出ている円盤)
+    {
+      const x = ST.wheel, y = GY - 44;
+      ctx.fillStyle = '#56687a'; G.world.roundRect(ctx, x - 30, GY + 8, 60, 30, 6); ctx.fill();
+      ctx.fillStyle = '#ff7a2e'; ctx.fillRect(x - 30, GY + 16, 60, 4);
+      ctx.fillStyle = '#7d8a97'; ctx.fillRect(x - 6, y, 12, GY + 10 - y);
+      ctx.save(); ctx.translate(x, y); ctx.rotate(S.wheelSpin);
+      ctx.drawImage(F.wheelDisk, -46, -46, 92, 92);
       ctx.restore();
     }
     // ドライヤーのフード

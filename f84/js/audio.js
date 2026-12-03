@@ -60,6 +60,8 @@
       o1.start(); o2.start();
       loops.engine = g; loops.eng1 = o1; loops.eng2 = o2; loops.engF = f; }
     A.ok = true;
+    // iOS の解錠用: 無音を一瞬だけ鳴らす
+    try { const b = c.createBuffer(1, 1, 22050), src = c.createBufferSource(); src.buffer = b; src.connect(c.destination); src.start(0); } catch (e) { }
     if (c.state !== 'running') c.resume();
   };
 
