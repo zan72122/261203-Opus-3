@@ -215,7 +215,9 @@
   };
 
   // 開き具合 open[i] (0..1) から頂点を作る
-  Cone.prototype.build = function (open, yaw) {
+  // over: 乾かしすぎで、ふだんより大きく反り返る量（0..1）
+  Cone.prototype.build = function (open, yaw, over) {
+    const ov = over || 0;
     const N = this.N;
     const px = this.px, py = this.py, pz = this.pz;
     const nx = this.nx, ny = this.ny, nz = this.nz;
@@ -229,8 +231,8 @@
     for (let i = 0; i < N; i++) {
       const S = this.sc[i];
       const o = U.easeInOut(U.clamp(open[i], 0, 1));
-      const ab = U.lerp(S.abC, S.abO, o);
-      const bend = U.lerp(S.bendC, S.bendO, o);
+      const ab = U.lerp(S.abC, S.abO, o) + ov * o * (14 + 8 * S.tint) * DEG;
+      const bend = U.lerp(S.bendC, S.bendO, o) + ov * o * 12 * DEG;
       // 中心線（細かく積分してステーションで拾う）
       {
         let r = 0, y = 0, k = 1;
