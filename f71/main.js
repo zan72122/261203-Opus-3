@@ -4,7 +4,7 @@
    画面は鉛直な投影面なので、鉛直な線は鉛直のまま映る。 */
 (function () {
   const cv = document.getElementById('c');
-  const ctx = cv.getContext('2d', { alpha: false });
+  let ctx = cv.getContext('2d', { alpha: false });
   const Q = new URLSearchParams(location.search);
   const MANUAL = Q.has('manual');
   const PI = Math.PI, TAU = PI * 2;
@@ -730,11 +730,11 @@
       const globes = [[-0.3, 2.5], [0.3, 2.5], [0, 2.7]];
       ctx.strokeStyle = gg; ctx.lineWidth = Math.max(1, w(0.035));
       ctx.beginPath();
-      for (const gp of globes) { PL(o.cx, 2.35, o.cz); ctx.moveTo(PX, PY); PL(o.cx + gp[0] * CT0(), gp[1] - 0.08, o.cz); ctx.lineTo(PX, PY); }
+      for (const gp of globes) { PL(o.cx, 2.35, o.cz); ctx.moveTo(PX, PY); PL(o.cx + gp[0], gp[1] - 0.08, o.cz); ctx.lineTo(PX, PY); }
       ctx.stroke();
       const on = (0.45 + 0.55 * L.pal) * Math.min(1, o.lit) + (o.lit > 1 ? 0.5 : 0);
       for (const gp of globes) {
-        const k2 = PL(o.cx + gp[0] * CT0(), gp[1], o.cz);
+        const k2 = PL(o.cx + gp[0], gp[1], o.cz);
         ctx.fillStyle = 'rgb(' + (lerp(170, 255, on) | 0) + ',' + (lerp(165, 248, on) | 0) + ',' + (lerp(150, 225, on) | 0) + ')';
         ctx.beginPath(); ctx.arc(PX, PY, k2 * 0.11, 0, TAU); ctx.fill();
         glow(PX, PY, k2 * 0.42, SPR.white, 0.4 * on * (0.3 + 0.7 * L.pal));
@@ -1525,7 +1525,7 @@
       if (o.fx) { o.fxT += dt; if (o.fxT > 3.2) o.fx = o.fx; }
       if (o.birdT != null) o.birdT += dt;
       if (o.k === 'lamp' || o.k === 'gpost') {
-        if (o.light === 2) { o.lit = Math.sin(S.t * 17 + o.hx * 3) > 0 ? 1.4 : 0.15; o.partyT -= dt; if (o.partyT <= 0) o.light = 1; }
+        if (o.light === 2) { o.lit = 0.8 + 0.6 * Math.sin(S.t * 4.5 + o.hx * 1.3); o.partyT -= dt; if (o.partyT <= 0) o.light = 1; }   // ゆっくり明滅（点滅はさせない）
         else o.lit += (o.light - o.lit) * (1 - Math.exp(-dt * 10));
       }
       if (o.st === 'on') {
@@ -1884,9 +1884,23 @@
     if (A.mode !== 'idle' && A.t > A.dur) setAud('idle', 1);
     for (const h of AUD) if (h.face > 0) h.face -= dt;
   }
+  // 静かに座っている間の客席は一枚の絵にしておく（軽くするため）
+  let audC = null, audKey = '', audY = 0;
   function drawAud() {
-    const t = S.t, m = A.mode, mt = A.t, fade = Math.min(1, mt * 3) * Math.min(1, Math.max(0, (A.dur - mt) * 2));
-    const rim = 'rgba(255,' + (200 + 40 * L.spot | 0) + ',160,' + (0.25 + 0.3 * Math.max(L.foot, L.spot)).toFixed(3) + ')';
+    const rim = 'rgba(255,' + (200 + 40 * (Math.round(L.spot * 4) / 4) | 0) + ',160,' + (0.25 + 0.3 * Math.round(Math.max(L.foot, L.spot) * 25) / 25).toFixed(3) + ')';
+    const still = A.mode === 'idle' && !AUD.some(h => h.face > 0);
+    if (!still) { drawAudLive(rim); return; }
+    audY = Math.max(0, Math.floor(audTop - (H - audTop) * 0.4));
+    const key = rim + W + 'x' + H;
+    if (!audC || audKey !== key) {
+      if (!audC) audC = mk(W, H - audY); else if (audC.width !== W || audC.height !== H - audY) { audC.width = W; audC.height = H - audY; }
+      const c0 = ctx; ctx = audC.getContext('2d'); ctx.clearRect(0, 0, audC.width, audC.height);
+      ctx.save(); ctx.translate(0, -audY); drawAudLive(rim, true); ctx.restore(); ctx = c0; audKey = key;
+    }
+    ctx.drawImage(audC, 0, audY);
+  }
+  function drawAudLive(rim, still) {
+    const t = still ? 0 : S.t, m = A.mode, mt = A.t, fade = Math.min(1, mt * 3) * Math.min(1, Math.max(0, (A.dur - mt) * 2));
     for (let i = 0; i < AUD.length; i++) {
       const h = AUD[i], r = h.r, ph = h.ph;
       let dx = Math.sin(t * 0.7 + ph) * r * 0.02, dy = 0, rot = 0, hands = 0, hy = -r * 1.3, sep = r * 0.3;
@@ -2037,16 +2051,30 @@
     }
     ctx.restore();
   }
+  // メダルの棚は変わった時だけ描き直す
+  let hudC = null, hudKey = '';
   function drawBadges() {
+    let key = W + 'x' + H + ':';
+    for (const id of BADGES) key += (found[id] && !flyB.some(f => f.id === id)) ? '1' : '0';
+    const hh = Math.ceil((BS.length ? BS[BS.length - 1][1] : 0) + BR * 1.6);
+    if (!hudC || hudKey !== key) {
+      if (!hudC) hudC = mk(W, hh); else if (hudC.width !== W || hudC.height !== hh) { hudC.width = W; hudC.height = hh; }
+      const c0 = ctx; ctx = hudC.getContext('2d'); ctx.clearRect(0, 0, W, hh);
+      for (let i = 0; i < BADGES.length; i++) {
+        const id = BADGES[i], b = BS[i]; if (!b) continue;
+        const on = key[key.length - BADGES.length + i] === '1';
+        ctx.fillStyle = on ? 'rgba(52,14,20,0.92)' : 'rgba(30,8,10,0.55)';
+        ctx.beginPath(); ctx.arc(b[0], b[1], BR, 0, TAU); ctx.fill();
+        ctx.strokeStyle = on ? '#e9c56a' : 'rgba(200,160,80,0.3)'; ctx.lineWidth = Math.max(1, BR * 0.13);
+        ctx.beginPath(); ctx.arc(b[0], b[1], BR * 0.94, 0, TAU); ctx.stroke();
+        if (on) icon(id, b[0], b[1], BR * 0.68);
+        else { ctx.fillStyle = 'rgba(200,160,80,0.25)'; ctx.beginPath(); ctx.arc(b[0], b[1], BR * 0.16, 0, TAU); ctx.fill(); }
+      }
+      ctx = c0; hudKey = key;
+    }
+    ctx.drawImage(hudC, 0, 0);
     for (let i = 0; i < BADGES.length; i++) {
       const id = BADGES[i], b = BS[i]; if (!b) continue;
-      const flying = flyB.some(f => f.id === id), on = !!found[id] && !flying;
-      ctx.fillStyle = on ? 'rgba(52,14,20,0.92)' : 'rgba(30,8,10,0.55)';
-      ctx.beginPath(); ctx.arc(b[0], b[1], BR, 0, TAU); ctx.fill();
-      ctx.strokeStyle = on ? '#e9c56a' : 'rgba(200,160,80,0.3)'; ctx.lineWidth = Math.max(1, BR * 0.13);
-      ctx.beginPath(); ctx.arc(b[0], b[1], BR * 0.94, 0, TAU); ctx.stroke();
-      if (on) icon(id, b[0], b[1], BR * 0.68);
-      else { ctx.fillStyle = 'rgba(200,160,80,0.25)'; ctx.beginPath(); ctx.arc(b[0], b[1], BR * 0.16, 0, TAU); ctx.fill(); }
       if (bGlow[id] > 0) {
         ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = Math.min(1, bGlow[id]) * (0.6 + 0.4 * Math.sin(S.t * 8));
         ctx.drawImage(SPR.gold, b[0] - BR * 2.2, b[1] - BR * 2.2, BR * 4.4, BR * 4.4);
@@ -2504,22 +2532,28 @@
     if (y > audTop) for (let i = AUD.length - 1; i >= 0; i--) { const h = AUD[i]; if (Math.hypot(x - h.x, y - h.y) < h.r * 1.15) return { t: 'aud', h: h }; }
     for (let i = puffs.length - 1; i >= 0; i--) { const p = puffs[i]; if (p.small) continue; const k = P(p.x, p.y, p.z); if (Math.hypot(x - PX, y - PY) < p.r * k * 1.3 + 16 * SC) return { t: 'puff', i: i }; }
     for (const p of petalsA) if (p.st === 'rest' && p.z < DC.z) { P(p.x, p.y, p.z); if (Math.hypot(PX - x, PY - y) < 18 * SC) return { t: 'petals', fp: [p.x, p.z] }; }
+    // 手前から順に。ちょうど触った小道具が最優先、ふちの近くなら一番近い小道具
+    let near = null, nearD = 1e9;
+    const m = 18 * SC;
     for (let i = order.length - 1; i >= 0; i--) {
       const o = order[i];
       if (o.k === 'div') {
         const front = camLz < 0;
         const r = front ? flatHit(-5, -0.15, 5, -0.15, null, 7.4, x, y, 1.25) : flatHit(5, 0.15, -5, 0.15, null, 7.4, x, y, 1.25);
-        if (r) return { t: 'backdrop', f: front ? 0 : 1 };
+        if (r) return near ? { t: 'prop', o: near } : { t: 'backdrop', f: front ? 0 : 1 };
         continue;
       }
       if (o.flat) {
         const r = flatHit(o.ax, o.az, o.bx, o.bz, T[o.tex], 0, x, y, 0);
-        if (r) return side(o, camLx, camLz) > 0 ? { t: 'flat', o: o, r: r } : { t: 'disc' };
+        if (r) return near ? { t: 'prop', o: near } : side(o, camLx, camLz) > 0 ? { t: 'flat', o: o, r: r } : { t: 'disc' };
         continue;
       }
-      const m = 16 * SC;
-      if (x >= o.bx0 - m && x <= o.bx1 + m && y >= o.by0 - m && y <= o.by1 + m * 0.6) return { t: 'prop', o: o };
+      const dx = Math.max(o.bx0 - x, 0, x - o.bx1), dy = Math.max(o.by0 - y, 0, y - o.by1);
+      if (dx === 0 && dy === 0) return { t: 'prop', o: o };
+      const d = Math.hypot(dx, dy * 1.4);
+      if (d < m && d < nearD) { near = o; nearD = d; }
     }
+    if (near) return { t: 'prop', o: near };
     const fp = floorPt(x, y);
     if (fp) {
       for (const p of petalsA) if (p.st === 'rest' && Math.hypot(p.x - fp[0], p.z - fp[1]) < 0.8) return { t: 'petals', fp: fp };
@@ -2722,6 +2756,8 @@
     prop(i) { const o = PROPS[i]; setTheta(S.th); PL(o.cx, o.top * 0.5, o.cz); return { k: o.k, st: o.st, x: PX / SC, y: PY / SC }; },
     puffAt(i) { const p = puffs[i]; if (!p) return null; P(p.x, p.y, p.z); return [PX / SC, PY / SC]; },
     tassel() { const g = curtainGeom(); return [(g.lx + g.w * 0.5) / SC, (HY - (2.7 - CAM.y) * g.k) / SC]; },
+    benchStep(n) { const t0 = performance.now(); for (let i = 0; i < n; i++) step(1 / 60); return (performance.now() - t0) / n; },
+    benchRender(n) { const t0 = performance.now(); for (let i = 0; i < n; i++) render(1 / 60); ctx.getImageData(0, 0, 1, 1); return (performance.now() - t0) / n; },
     bench(n) { const t0 = performance.now(); for (let i = 0; i < n; i++) { step(1 / 60); render(1 / 60); } return (performance.now() - t0) / n; },
     setTheta(t) { S.th = t; setTheta(t); render(0); },
     layers() { return { frameLit: frameLit, frameDim: frameDim, fr: fr }; },
