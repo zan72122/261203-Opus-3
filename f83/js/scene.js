@@ -75,10 +75,74 @@
   }
   F.fillLit = fillLit;
 
+  // ---- wear / grime texture for painted metal (tileable, 512px = 2 m, world-anchored) ----
+  const GRIME_PX = 256; // texels per metre
+  let grimePat = null;
+  function makeGrime() {
+    const N = 512, c = F.makeCanvas(N, N), g = c.getContext('2d');
+    const img = g.createImageData(N, N), d = img.data;
+    // periodic value noise
+    const pn = (x, y, per, seed) => {
+      const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+      const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+      const i0 = ((xi % per) + per) % per, j0 = ((yi % per) + per) % per, i1 = (i0 + 1) % per, j1 = (j0 + 1) % per;
+      const a = F.hash2(i0, j0, seed), b = F.hash2(i1, j0, seed), cc = F.hash2(i0, j1, seed), dd = F.hash2(i1, j1, seed);
+      return a + (b - a) * u + (cc - a) * v + (a - b - cc + dd) * u * v;
+    };
+    for (let y = 0; y < N; y++) {
+      for (let x = 0; x < N; x++) {
+        // broad mottling (oily dirt) and lighter wood dust
+        let m = 0, m2 = 0, amp = 0.5, f = 4, n = 0;
+        for (let o = 0; o < 4; o++) { m += amp * pn(x * f / N, y * f / N, f, 31 + o); m2 += amp * pn(x * f / N, y * f / N, f, 71 + o); n += amp; amp *= 0.5; f *= 2; }
+        m /= n; m2 /= n;
+        let ad = 0.22 * F.smooth((m - 0.44) / 0.34);
+        let al = 0.20 * F.smooth((m2 - 0.5) / 0.32);
+        // vertical drip streaks (texture y = down)
+        const col = pn(x * 64 / N, 0.5, 64, 47);
+        const st = Math.pow(col, 6);
+        const len = pn(x * 64 / N, y * 4 / N, 64, 53);
+        ad += 0.26 * st * F.smooth((len - 0.3) / 0.4);
+        // tiny specks: dark grit and light paint chips
+        const h = F.hash2(x, y, 61);
+        if (h > 0.997) ad += 0.25; else if (h < 0.0007) al += 0.3;
+        const at = Math.min(1, ad + al), o4 = (y * N + x) * 4;
+        const wd = at > 0 ? ad / (ad + al) : 1;
+        d[o4] = 30 * wd + 176 * (1 - wd); d[o4 + 1] = 25 * wd + 166 * (1 - wd); d[o4 + 2] = 20 * wd + 146 * (1 - wd);
+        d[o4 + 3] = at * 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
+    return c;
+  }
+  const gO = new Float64Array(2), gU = new Float64Array(2), gV = new Float64Array(2);
+  // overlay grime on the current path. O: world point on the face, U/V: unit world vectors (V points "down" the face)
+  function grime(ctx, cam, ox, oy, oz, ux, uy, uz, vx, vy, vz, h) {
+    if (F.noGrime) return;
+    if (!grimePat) {
+      grimePat = Scene.mipChain(makeGrime(), 3).map((c) => ctx.createPattern(c, 'repeat'));
+      if (!grimePat[0].setTransform) { F.noGrime = true; return; }
+    }
+    const L = 0.25;
+    if (cam.proj(ox, oy, oz, gO) <= cam.near) return;
+    if (cam.proj(ox + ux * L, oy + uy * L, oz + uz * L, gU) <= cam.near) return;
+    if (cam.proj(ox + vx * L, oy + vy * L, oz + vz * L, gV) <= cam.near) return;
+    const fp = Math.min(Math.hypot(gU[0] - gO[0], gU[1] - gO[1]), Math.hypot(gV[0] - gO[0], gV[1] - gO[1])) / (L * GRIME_PX);
+    if (fp < 0.04) return;
+    const lv = fp < 0.11 ? 3 : fp < 0.22 ? 2 : fp < 0.45 ? 1 : 0;
+    const pat = grimePat[lv], k = (1 << lv) / (L * GRIME_PX);
+    pat.setTransform(new DOMMatrix([(gU[0] - gO[0]) * k, (gU[1] - gO[1]) * k, (gV[0] - gO[0]) * k, (gV[1] - gO[1]) * k, gO[0], gO[1]]));
+    ctx.globalAlpha = (1 - h) * Math.min(1, (fp - 0.04) / 0.06);
+    ctx.fillStyle = pat;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  F.grime = grime;
+
   // generic extruded convex polygon along z. poly = [[x,y],...] CCW
   F.prism = function (ctx, cam, poly, z0, z1, col, opt) {
     const n = poly.length;
     const k = opt && opt.k ? opt.k : 1;
+    const gr = !(opt && opt.grime === false);
     let cxm = 0, cym = 0;
     for (let i = 0; i < n; i++) { cxm += poly[i][0]; cym += poly[i][1]; }
     cxm /= n; cym /= n;
@@ -94,7 +158,13 @@
       pts[3] = b[0]; pts[4] = b[1]; pts[5] = z0;
       pts[6] = b[0]; pts[7] = b[1]; pts[8] = z1;
       pts[9] = a[0]; pts[10] = a[1]; pts[11] = z1;
-      fillLit(ctx, cam, pts, 4, col, lamb(nx, ny, 0) * k, h);
+      if (!fillLit(ctx, cam, pts, 4, col, lamb(nx, ny, 0) * k, h)) continue;
+      if (gr) {
+        // wall-like faces: drips run down the face; floor/roof-like faces: plain mottling
+        const ex = b[0] - a[0], ey = b[1] - a[1], el = Math.hypot(ex, ey) || 1;
+        if (Math.abs(ey) > Math.abs(ex)) { const sg = ey > 0 ? 1 : -1; grime(ctx, cam, (sg > 0 ? b[0] : a[0]), (sg > 0 ? b[1] : a[1]), z0, 0, 0, 1, -ex / el * sg, -ey / el * sg, 0, h); }
+        else grime(ctx, cam, a[0], a[1], z0, ex / el, ey / el, 0, 0, 0, 1, h);
+      }
       // catch-light on upward edges
       if (ny > 0.7 && opt && opt.hi !== false) {
         ctx.strokeStyle = 'rgba(255,240,220,' + (0.10 * (1 - h)).toFixed(3) + ')';
@@ -108,6 +178,7 @@
       const z = front ? z0 : z1;
       for (let i = 0; i < n; i++) { pts[i * 3] = poly[i][0]; pts[i * 3 + 1] = poly[i][1]; pts[i * 3 + 2] = z; }
       if (fillLit(ctx, cam, pts, n, col, lamb(0, 0, front ? -1 : 1) * k * (opt && opt.capK ? opt.capK : 1), h)) {
+        if (gr) { let ty = -1e9; for (let i = 0; i < n; i++) if (poly[i][1] > ty) ty = poly[i][1]; grime(ctx, cam, poly[0][0], ty, z, 1, 0, 0, 0, -1, 0, h); }
         ctx.strokeStyle = (opt && opt.edge) || 'rgba(0,0,0,0.18)';
         ctx.lineWidth = Math.max(1, cam.f * 0.002 / Math.max(0.5, cam.depth(cxm, cym, z)));
         ctx.stroke();
