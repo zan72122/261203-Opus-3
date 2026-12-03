@@ -34,10 +34,17 @@
     cv.height = Math.round(H * dpr);
     cv.style.width = W + 'px';
     cv.style.height = H + 'px';
-    const vs = Math.min(W / 1600, H / 1000);
+    let vs = Math.min(W / 1600, H / 1000);
     V.vs = vs;
     V.ox = (W - 1600 * vs) / 2;
     V.oy = (H - 1000 * vs) / 2;
+    if (W / H < 1.2) {
+      // 縦長の画面：左の箱の山を少し切って、圧縮機と置き場を大きく
+      vs = Math.min(W / 1300, H / 1000);
+      V.vs = vs;
+      V.ox = W - 1590 * vs;
+      V.oy = (H - 1000 * vs) * 0.32;
+    }
     V.ds = vs * dpr;
     V.vr = { x0: -V.ox / vs, y0: -V.oy / vs, x1: (W - V.ox) / vs, y1: (H - V.oy) / vs };
     buildCaches();
@@ -92,7 +99,12 @@
     F.glowW = F.glowW || F.makeGlow('255,240,200');
     F.glowG = F.glowG || F.makeGlow('120,255,140');
     // 箱・ベール
-    for (const b of G.boxes) if (b.state !== 'gone') b.spr = null;
+    for (const b of G.boxes) if (b.state !== 'gone' && b.spr) {
+      F.freeCanvas(b.spr.c);
+      b.spr = null;
+    }
+    if (C.pile) F.freeCanvas(C.pile.c);
+    C.pile = null;
     for (const b of G.boxes) if (b.state === 'pile' || b.state === 'chamber' || b.state === 'fly') buildBox(b);
     for (const s of G.stack) s.spr = F.buildCuboidSprite(BL, s.tex, s.slot.X0, s.slot.Y0, s.slot.Z0, V.ds);
     for (const p of G.pallets) p.spr = F.buildCuboidSprite(PL, C.pallet, p.X0, 0, p.Z0, V.ds);
@@ -277,10 +289,11 @@
     const rem = pileCount();
     const slotsLeft = Math.max(1, SLOTS.length - G.stack.length);
     let cap;
-    if (G.balesThisRound === 0) cap = Math.min(8, rem);
+    if (G.balesThisRound === 0 && G.round === 0) cap = Math.min(8, rem);
+    else if (G.balesThisRound === 0) cap = Math.min(10, rem);
     else cap = Math.ceil(rem / slotsLeft);
     if (rem - cap > 0 && rem - cap < 4) cap = rem;
-    G.capacity = F.clamp(cap, 1, 18);
+    G.capacity = Math.max(1, cap);
   }
 
   // ------------------------------------------------------------
@@ -327,11 +340,13 @@
     if (strict) return null;
     let best = null,
       bd = 1e9;
+    const vr = V.vr;
     for (const b of G.order) {
       if (b.state !== 'pile') continue;
       const cx = F.px(b.X0 + b.W / 2, b.Z0),
         cy = F.py(b.y + b.H / 2, b.Z0);
-      const d = Math.hypot(cx - p[0], cy - p[1]) - b.stack.row * 10 - b.level * 6;
+      const off = cx < vr.x0 + 10 || cx > vr.x1 - 10 || cy < vr.y0 || cy > vr.y1 ? 5000 : 0;
+      const d = Math.hypot(cx - p[0], cy - p[1]) - b.stack.row * 10 - b.level * 6 + off;
       if (d < bd) {
         bd = d;
         best = b;
@@ -395,7 +410,7 @@
   }
 
   function enterChamber(b) {
-    const IN = 0.6;
+    const IN = 0.74;
     const rot = (Math.random() - 0.5) * 0.9;
     const w = (Math.abs(Math.cos(rot)) * b.W + Math.abs(Math.sin(rot)) * b.H) * IN;
     const h = (Math.abs(Math.sin(rot)) * b.W + Math.abs(Math.cos(rot)) * b.H) * IN;
@@ -681,7 +696,11 @@
           G.hissed = false;
           A.motorOff();
           // 中身はベールに
-          for (const it of G.chamber) it.b.state = 'gone';
+          for (const it of G.chamber) {
+            it.b.state = 'gone';
+            if (it.b.spr) F.freeCanvas(it.b.spr.c);
+            it.b.spr = null;
+          }
           G.chamber = [];
           G.cols.fill(B.floorY);
           G.reserved = 0;
@@ -692,10 +711,20 @@
         break;
       }
       case 'opening': {
+        if (!G.revealed && T > 0.25) {
+          G.revealed = true;
+          const o = F.P(B.X0 + 60, 30, B.Z0 - 6);
+          puff(o[0] - 40, o[1], 1.2, F.sc(B.Z0));
+          puff(o[0] + 40, o[1], 1.2, F.sc(B.Z0));
+          A.chime(G.stack.length + 2);
+        }
         G.pressure += (0.55 - G.pressure) * Math.min(1, dt * 3);
         const k = F.clamp(T / 1.1, 0, 1);
         G.doorAngle = 1.62 * F.easeOutBack(k);
-        if (T > 1.2) setPhase('tying');
+        if (T > 1.2) {
+          G.revealed = false;
+          setPhase('tying');
+        }
         break;
       }
       case 'tying': {
@@ -1322,6 +1351,13 @@
     }
     // ヒントの手
     if (G.hint) drawHint(G.hint);
+    // はじまりのフェードイン
+    if (G.t < 1.2) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = `rgba(12,10,8,${1 - F.smooth(G.t / 1.2)})`;
+      ctx.fillRect(0, 0, cv.width, cv.height);
+      worldCtx(ctx, V.ds, V.ox * dpr, V.oy * dpr);
+    }
 
     if (DEBUG) drawDebug();
   }
@@ -1348,7 +1384,7 @@
     const press = cyc > 0.45 && cyc < 0.65 ? 1 : 0;
     const off = (1 - F.smooth(Math.min(1, cyc / 0.45))) * 26 + (cyc > 0.65 ? F.smooth((cyc - 0.65) / 0.35) * 26 : 0);
     const hd = C.hand;
-    const sc = 0.9 * (press ? 0.94 : 1);
+    const sc = 1.25 * (press ? 0.94 : 1);
     ctx.globalAlpha = fade;
     if (press) {
       ctx.strokeStyle = 'rgba(255,255,255,0.8)';
@@ -1409,6 +1445,10 @@
   G.cols = new Array(COLS).fill(B.floorY);
   resize();
   newRound(Q.has('seed') ? parseInt(Q.get('seed'), 10) : 8701, false);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) A.suspend();
+    else A.resume();
+  });
   window.addEventListener('resize', () => {
     clearTimeout(G.rzT);
     G.rzT = setTimeout(resize, 120);

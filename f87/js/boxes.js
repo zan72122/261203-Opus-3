@@ -12,6 +12,34 @@
   ];
   const WHITE = [226, 220, 205];
 
+  // テクスチャ用の作業キャンバスを使い回す（iPad のキャンバスメモリ対策）
+  const pool = [];
+  F.scratch = function (i, w, h) {
+    let c = pool[i];
+    if (!c) c = pool[i] = document.createElement('canvas');
+    w = Math.max(1, Math.ceil(w));
+    h = Math.max(1, Math.ceil(h));
+    if (c.width !== w || c.height !== h) {
+      c.width = w;
+      c.height = h;
+    } else {
+      const g = c.getContext('2d');
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, w, h);
+    }
+    const g = c.getContext('2d');
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = 'source-over';
+    return c;
+  };
+  F.freeCanvas = function (c) {
+    if (c) {
+      c.width = 0;
+      c.height = 0;
+    }
+  };
+
   F.newBoxLook = function (r, W, H, D) {
     const white = r() < 0.12;
     const look = {
@@ -362,7 +390,7 @@
     const r = F.rng(b.seed);
     const ink = L.white ? 'rgba(40,40,40,0.9)' : F.col(L.inkDark, 1, 0.82);
     // 正面 W x H
-    const fc = F.canvas(b.W * res, b.H * res);
+    const fc = F.scratch(0, b.W * res, b.H * res);
     let g = fc.getContext('2d');
     g.scale(res, res);
     baseFace(g, r, b.W, b.H, L.base, 1.0, true);
@@ -462,7 +490,7 @@
     edgeShade(g, b.W, b.H, 0.3);
 
     // 上面 W x D（y=0 が奥）
-    const tc = F.canvas(b.W * res, b.D * res);
+    const tc = F.scratch(1, b.W * res, b.D * res);
     g = tc.getContext('2d');
     g.scale(res, res);
     baseFace(g, r, b.W, b.D, L.base, 1.1, false);
@@ -502,7 +530,7 @@
     dents(g, r, b.W, b.D, Math.max(0, L.dents - 1));
 
     // 側面 D x H（x=0 が手前）
-    const sc = F.canvas(b.D * res, b.H * res);
+    const sc = F.scratch(2, b.D * res, b.H * res);
     g = sc.getContext('2d');
     g.scale(res, res);
     baseFace(g, r, b.D, b.H, L.base, 0.8, true);
@@ -575,6 +603,7 @@
 
   // スプライト化（静止時の見た目をキャッシュ）
   F.buildBoxSprite = function (b, ds, texRes) {
+    if (b.spr) F.freeCanvas(b.spr.c);
     const pts = F.boxCorners(b, b.X0, b.restY, b.Z0);
     let mnx = 1e9,
       mny = 1e9,
@@ -619,7 +648,7 @@
   // ---------- 山積みの生成 ----------
   F.makePile = function (seed, vr) {
     const r = F.rng(seed);
-    const leftPx = vr ? Math.min(-30, vr.x0 - 30) : -30;
+    const leftPx = vr ? Math.max(-340, vr.x0 - 30) : -30;
     // 奥の列ほど高く、大きな箱を下に
     const rows = [
       { z: 690, depth: 72, lv: [4, 6], hmax: 330, big: 1 },

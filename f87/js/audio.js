@@ -98,6 +98,12 @@
   const A = (F.audio = {
     init,
     ok: () => !!ac && ac.state === 'running',
+    suspend() {
+      if (ac && ac.state === 'running') ac.suspend();
+    },
+    resume() {
+      if (ac && ac.state !== 'running') ac.resume();
+    },
     // 段ボールの「ボスッ」
     thud(v) {
       if (!A.ok()) return;
