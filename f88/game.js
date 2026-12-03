@@ -1322,7 +1322,8 @@
     if (wet > 0.3) {
       audio.splash(0.5);
       for (let k = 0; k < 5; k++) addDrop(cx, cy, 0.6);
-      if (puddleIsCocoa(cx, cy)) { /* ココアの上 */ } else discover('puddle', cx, cy);
+      // 水の上も冷たくて色が出ない（ココアの上はあたたかいので別）
+      if (!puddleIsCocoa(cx, cy)) discover('cold', cx, cy);
     } else if (u < -0.06) {
       audio.cold();
       addSnow(cx, cy);
@@ -1553,7 +1554,15 @@
     const st = buildHandStamp(ax, ay, side, rot, scale);
     stats.stampMs = Math.max(stats.stampMs, performance.now() - tb);
     if (!st) return null;
-    const hnd = { st, tx, ty, ax, ay, side, ramp: 0, pressing: true, holders: 1, t0: now, liftAt: Infinity, glowT: 0, graded: false };
+    // 冷たい所・ぬれた所に置いた手は色が出ない
+    let coldN = 0;
+    const tcold = heatAt(tx, ty) < -0.05 || wetAt(tx + sheet.x, ty + sheet.y) > 0.3;
+    for (const [ox, oy] of [[0, 0], [0, -0.25], [-0.12, 0.1], [0.12, 0.1]]) {
+      const qx = ax + ox * L * side, qy = ay + oy * L;
+      if (heatAt(qx, qy) < -0.05 || wetAt(qx + sheet.x, qy + sheet.y) > 0.3) coldN++;
+    }
+    if (tcold) coldN += 2;
+    const hnd = { st, tx, ty, ax, ay, side, ramp: 0, pressing: true, holders: 1, t0: now, liftAt: Infinity, glowT: 0, graded: false, cold: coldN >= 2 };
     hands.push(hnd);
     unlocked = true;
     handCount++;
@@ -1579,8 +1588,7 @@
     const dur = hnd.liftAt - hnd.t0;
     const x = hnd.ax + sheet.x, y = hnd.ay + sheet.y;
     // 冷たい所・水の上に置いた手は色が出にくい
-    const u = heatAt(hnd.ax, hnd.ay);
-    if (u < 0.15 && dur > 0.4) { discover('cold', x, y); return; }
+    if (hnd.cold && dur > 0.4) { addSnow(x, y); audio.cold(); discover('cold', x, y); return; }
     if (dur >= 5) {
       imprintGhost(hnd.st, 0.95);
       addSparkles(x, y, handL * 0.45, 16, 'ghost');
@@ -1653,7 +1661,9 @@
       if (p.mode === 'prop' || p.mode === 'desk') continue;
       const moved = Math.hypot(p.x - p.sx, p.y - p.sy);
       if (p.mode === 'pending') {
-        const holdT = (unlocked && handCount < 2) ? HOLD_T_UNLOCKED : HOLD_T;
+        // 同じ所をリズムよく・連打でたたいている時は、すぐに手形にしない
+        const nearLast = p.t0 - tapLog.t < 1.05 && Math.hypot(p.sx - tapLog.x, p.sy - tapLog.y) < fingerR * 2.8;
+        const holdT = (unlocked && handCount < 2 && !nearLast) ? HOLD_T_UNLOCKED : HOLD_T;
         if (moved > Math.max(12, handL * 0.03)) { p.mode = 'drag'; lineLen = 0; }
         else if (now - p.t0 >= holdT && hands.length < 4) {
           const hnd = placeHand(p.sx, p.sy);
@@ -2029,6 +2039,11 @@
     if (everTouched && now - propUsed > 22 && now - firstTouchAt > 18 && now - hintAt > 7 && pointers.size === 0) {
       hintAt = now;
       hintWho = (hintWho + 1) % 3;
+      if (hintWho === 1 && mug.state === 'home') {
+        mug.steamUntil = now + 2.5;
+        for (let k = 0; k < 3; k++) addSteam(mug.x + (rand() - 0.5) * mugR * 0.6, mug.y - mugR * 0.2, 1.1);
+      }
+      if (hintWho === 0) audio.clink(0.25, 1800);
     }
   }
   let hintAt = -1e9, hintWho = -1;
@@ -2084,6 +2099,7 @@
   const found = new Set();
   const stickerPop = {};
   const sessionSeen = {};   // このプレイで起きた結果（確認用）
+  const seenAt = {};
   const flyers = [];        // 結果の場所からシール帳へ飛ぶ星
   let boardDirtyAt = -1;
 
@@ -2155,7 +2171,9 @@
   function discover(key, x, y) {
     const k = STICKER_INDEX[key];
     if (k === undefined) return;
-    sessionSeen[key] = (sessionSeen[key] || 0) + 1;
+    // 同じ結果が続けて呼ばれても1回と数える（確認用の記録）
+    if (!(now - (seenAt[key] || -1e9) < 1.5)) sessionSeen[key] = (sessionSeen[key] || 0) + 1;
+    seenAt[key] = now;
     if (found.has(key)) return;
     found.add(key);
     writeSave({ found: Array.from(found) });
@@ -2757,8 +2775,8 @@
       if (ic.state === 'held') { heldIces.push(ic); continue; }
       drawIceCube(c, ic.x, ic.y, half, ic.rot, 0, ic.size);
     }
-    if (towel.state !== 'held') drawTowel(c, towel.x + (hintWho === 2 ? hintK * 4 : 0), towel.y, 0);
-    if (mug.state !== 'held') drawMug(c, mug.x, mug.y, 0, hintWho === 1 ? hintK * 0.06 : 0);
+    if (towel.state !== 'held') drawTowel(c, towel.x + (towel.state === 'home' && hintWho === 2 ? hintK * 9 : 0), towel.y, 0);
+    if (mug.state !== 'held') drawMug(c, mug.x, mug.y, 0, mug.state === 'home' && hintWho === 1 ? hintK * 0.16 : 0);
     // 湯気（マグ）
     // 置き場では、戻した直後だけ湯気（ずっと出していると絵を毎フレーム描き直すことになるので）
     const steamy = mug.state !== 'home' || now < mug.steamUntil;
@@ -3200,5 +3218,6 @@
       return M[gy2 * gw + gx2];
     },
     stickerPos,
+    hint() { return { who: hintWho, k: Math.abs(now - hintAt < 1 ? Math.sin((now - hintAt) * 18) * (1 - (now - hintAt)) : 0) }; },
   };
 })();
