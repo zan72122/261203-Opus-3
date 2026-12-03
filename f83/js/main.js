@@ -123,6 +123,7 @@
     W = Math.round(cw * sc); H = Math.round(ch * sc);
     canvas.width = W; canvas.height = H;
     window.__f83.perf.q = sc;
+    if (F.HUD && F.HUD.relayout) F.HUD.relayout(W, H, sc);
   }
   let scaleCap = qs.has('scale') ? parseFloat(qs.get('scale')) : 2;
   window.addEventListener('resize', resize);

@@ -296,6 +296,8 @@
     return dy;
   }
 
+  // called right after a canvas resize so taps never hit a stale layout
+  H.relayout = function (W, Hh, sc) { layout(W, Hh, sc); };
   H.draw = function (g, S, W, Hh, sc) {
     layout(W, Hh, sc);
     const t = S.t, C = H.ctl, y0 = H.y0;
