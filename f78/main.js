@@ -660,7 +660,7 @@ const G = {
   exiting: null, firstBowlT: -1, lastUser: -1, lastGhost: -99, ghostOn: false,
   finishT: 0, glowT: 0, lit: TYPES.map(() => -1), sorted: 0, startT: -1,
   fx: [], ripples: [], fade: 0, fadeDir: 0, pileDirty: true, sweep: -1, btnT: -1, rattleT: 0,
-  tubeFirst: TYPES.map(() => false), pops: [], hintCycle: -1,
+  tubeFirst: TYPES.map(() => false), pops: [], hintCycle: -1, ping: TYPES.map(() => -9),
 };
 
 const OVL = 0.8;  // fraction of (r1+r2) under which two pile coins touch
@@ -733,7 +733,7 @@ function resetGame() {
   G.pile = genPile(); G.bowl = []; G.flying = []; G.track = []; G.falling = [];
   G.stacks = TYPES.map(() => []); G.exiting = null; G.firstBowlT = -1;
   G.lit = TYPES.map(() => -1); G.sorted = 0; G.startT = -1; G.fx = []; G.pops = [];
-  G.tubeFirst = TYPES.map(() => false); G.btnT = -1; G.sweep = -1;
+  G.tubeFirst = TYPES.map(() => false); G.btnT = -1; G.sweep = -1; G.ping = TYPES.map(() => -9);
   G.lastUser = G.t; G.lastGhost = -99; G.ghostOn = false;
   G.pileDirty = true;
   if (L.stack) renderStacksAll();
@@ -1382,6 +1382,7 @@ function update(dt) {
       drawStackCoin(ti, n);
       G.sorted++;
       AU.clink(ti, 0.5, 1.04);
+      G.ping[ti] = t;
       G.fx.push({ x: HX[ti] + rnd(-8, 8), y: ty - 2, t: 0, life: 0.45, s: rnd(5, 8), kind: 'glint' });
     }
   }
@@ -1572,6 +1573,19 @@ function drawPops(g) {
     g.restore();
   }
 }
+function drawPings(g) {
+  const ly = (MC.plinth.front + MC.plinth.bottom) / 2;
+  g.save(); g.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < TYPES.length; i++) {
+    const u = (G.t - G.ping[i]) / 0.45;
+    if (u < 0 || u > 1) continue;
+    const T = TYPES[i], R = T.r * 0.64 + 10;
+    const gr = g.createRadialGradient(HX[i], ly, 2, HX[i], ly, R);
+    gr.addColorStop(0, rgba(T.glow, 0.55 * (1 - u))); gr.addColorStop(1, rgba(T.glow, 0));
+    g.fillStyle = gr; g.beginPath(); g.arc(HX[i], ly, R, 0, TAU); g.fill();
+  }
+  g.restore();
+}
 function drawSweep(g) {
   if (G.sweep < 0) return;
   const u = G.sweep / 1.4, Tr = MC.track;
@@ -1690,6 +1704,7 @@ function render() {
   ctx.save(); ctx.translate(LAY.mx, LAY.my);
   drawDisc(ctx);
   drawLED(ctx);
+  drawPings(ctx);
   ctx.restore();
   blit(L.stack);
   ctx.save(); ctx.translate(LAY.mx, LAY.my);
