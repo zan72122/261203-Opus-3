@@ -217,7 +217,13 @@ function resize() {
   cv.style.width = W + 'px'; cv.style.height = H + 'px';
   computeLayout();
   buildBackgrounds();
-  if (R) { R.rod.hx = clamp(R.rod.hx, 0, W); if (R.phase === 'dip' && !R.busy) R.rod.hy = L.restY; }
+  if (R) {
+    R.rod.hx = clamp(R.rod.hx, 0, W);
+    if (R.busy) { R.busy.j = L.jars[R.busy.j.i]; R.busy.x0 = R.rod.hx; }
+    if (R.phase === 'dip' && !R.busy) R.rod.hy = L.restY;
+    if (R.phase === 'untie') { R.rod.hy = L.restY; R.rod.hx = W / 2; }
+    R.parts.length = 0; R.drops.length = 0; R.ripples.length = 0; R.bubbles.length = 0;
+  }
 }
 
 // ---------------------------------------------------------------- background builders
@@ -1120,7 +1126,7 @@ function updBloom(dt) {
   if (!bl.freeze) bl.p += dt / 9 + bl.boost * dt;
   bl.boost *= Math.exp(-dt * 2.5); bl.flutter *= Math.exp(-dt * 2.5);
   if (bl.p >= 1) { bl.p = 1; toReveal(); }
-  bl.o = easeSine(bl.p);
+  bl.o = lerp(easeSine(bl.p), 1 - Math.pow(1 - bl.p, 2.2), 0.55);
 }
 
 function texTri(img, s0x, s0y, s1x, s1y, s2x, s2y, d0x, d0y, d1x, d1y, d2x, d2y, clipPts, shade, s3x, s3y) {
@@ -1163,9 +1169,9 @@ function texTri(img, s0x, s0y, s1x, s1y, s2x, s2y, d0x, d0y, d1x, d1y, d2x, d2y,
 const BL_RS = [0, 0.36, 0.8];
 function edgeR(th) { return 1 / Math.max(Math.abs(Math.cos(th)), Math.abs(Math.sin(th))); }
 function bloomRadii(o) {
-  const a1 = lerp(0.14, 1, easeSine((o - 0.22) / 0.78));
-  const a2 = lerp(0.14, 1, easeSine((o - 0.06) / 0.8));
-  const a3 = lerp(0.14, 1, easeSine(o / 0.74));
+  const a1 = lerp(0.17, 1, easeSine((o - 0.22) / 0.78));
+  const a2 = lerp(0.17, 1, easeSine((o - 0.06) / 0.8));
+  const a3 = lerp(0.17, 1, easeSine(o / 0.74));
   const P1 = BL_RS[1] * a1, P2 = P1 + (BL_RS[2] - BL_RS[1]) * a2;
   return { P: [0, P1, P2, P2 + (1.414 - BL_RS[2]) * a3], op: [1, a1, a2, a3], a3 };
 }
@@ -1192,9 +1198,10 @@ function drawBloom(o, cx, cy, Sf, t) {
   }
   const pl = 0.22;
   const clip = bl.clip || (bl.clip = []);
-  for (let i = 0; i < M; i++) {
-    const i2 = (i + 1) % M;
-    const alt = (i & 1 ? -1 : 1);
+  const stp = STATS.low ? 2 : 1;
+  for (let i = 0; i < M; i += stp) {
+    const i2 = (i + stp) % M;
+    const alt = ((i / stp) & 1 ? -1 : 1);
     {
       const a = (i * 4 + 1) * 2, b = (i2 * 4 + 1) * 2;
       const sh = alt * pl * (1 - op[1]) * 1.2 + bl.shd[i] * 0.05 * (1 - o) - 0.1 * (1 - op[1]);
@@ -1348,7 +1355,7 @@ function hangFold(u, ph, wind) {
 function drawHangCloth() {
   const h = R.hg, { side, x0, y0, fm } = hangGeom();
   const tex = pickTex(side * DPR), T = tex.width;
-  const n = Math.round(clamp(side / 10, 32, 100)), sw = T / n;
+  const n = Math.round(clamp(side / (STATS.low ? 15 : 10), 24, 100)), sw = T / n;
   const { lg, dg } = hangGrads(T);
   const ph = h.ph, wind = h.wind;
   const X = new Float32Array(n + 1), Y = new Float32Array(n + 1), SH = new Float32Array(n + 1), HS = new Float32Array(n + 1);
@@ -1517,7 +1524,7 @@ function drawHand(x, y, sc, alpha, t) {
   ctx.restore();
 }
 function drawHints() {
-  const sc = clamp(Math.min(W, H) / 700, 0.6, 1.4);
+  const sc = clamp(Math.min(W, H) / 560, 0.7, 1.7);
   if (R.phase === 'dip' && !R.busy && R.dips.length < 4) {
     const thr = R.dips.length ? 2.8 : 1.6;
     if (R.idle > thr) {
@@ -1538,7 +1545,7 @@ function drawHints() {
 }
 function drawHintBloom() {
   if (R.phase !== 'bloom' || R.idle < 2.2) return;
-  const sc = clamp(Math.min(W, H) / 700, 0.6, 1.4);
+  const sc = clamp(Math.min(W, H) / 560, 0.7, 1.7);
   drawHand(L.cx + Math.min(W, H) * 0.12, L.cy + Math.min(W, H) * 0.1, sc, sstep(2.2, 2.8, R.idle) * 0.85, R.idle);
 }
 
@@ -1589,14 +1596,15 @@ cv.addEventListener('pointermove', e => {
   if (R.phase === 'bloom') { R.bl.p = Math.min(0.999, R.bl.p + d / Math.max(W, H) * 0.06); R.bl.flutter = Math.min(1, R.bl.flutter + d * 0.004); R.idle = 0; }
   if (R.phase === 'hang' && d > 4) R.hg.gust = Math.min(1.4, R.hg.gust + d * 0.0015);
 }, { passive: true });
-const up = e => { if (e.pointerId === ptr.id) ptr.down = false; };
+const up = e => { SFX.init(); if (e.pointerId === ptr.id) ptr.down = false; };
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+document.addEventListener('touchend', () => SFX.init(), { passive: true });
 document.addEventListener('gesturestart', e => e.preventDefault());
 document.addEventListener('contextmenu', e => e.preventDefault());
 
 // ---------------------------------------------------------------- loop
 const DBG = {};
-const STATS = { frames: 0, avgDt: 16.7, avgWork: 0, maxWork: 0, lowered: 0, slowAcc: 0 };
+const STATS = { frames: 0, avgDt: 16.7, avgWork: 0, maxWork: 0, lowered: 0, slowAcc: 0, lowAcc: 0, low: false };
 function update(dt) {
   R.T += dt; R.pt += dt; R.idle += dt;
   if (R.fadeIn > 0) R.fadeIn = Math.max(0, R.fadeIn - dt * 1.3);
@@ -1651,6 +1659,9 @@ function frame(now) {
   const work = performance.now() - t0;
   STATS.frames++; STATS.avgDt += (dt * 1000 - STATS.avgDt) * 0.05; STATS.avgWork += (work - STATS.avgWork) * 0.05;
   if (work > STATS.maxWork) STATS.maxWork = work;
+  // reduced detail when frames are a bit slow (fewer wedges / strips)
+  if (STATS.avgDt > 27 && STATS.frames > 120) STATS.lowAcc += dt; else STATS.lowAcc = Math.max(0, STATS.lowAcc - dt * 0.5);
+  if (!STATS.low && STATS.lowAcc > 1.5 && !Q.has('noadapt')) STATS.low = true;
   // adaptive resolution: if consistently slow, lower pixel budget (max twice)
   if (STATS.avgDt > 40 && STATS.frames > 120) STATS.slowAcc += dt; else STATS.slowAcc = Math.max(0, STATS.slowAcc - dt);
   if (STATS.slowAcc > 2.5 && STATS.lowered < 2 && !Q.has('noadapt')) {
