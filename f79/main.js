@@ -546,6 +546,7 @@ function shadeWater() {
   const scatK = 0.55 + 0.25 * sunI;
   const SCR = 0.008, SCG = 0.072, SCB = 0.19;
   const ka = 0.42;
+  const glK = 48 * Math.max(0, sunI - 0.2);
   const lapK = 0.26 * Math.max(D, 1.0);
   const MSK = MASK;
   const lvlOff = COFF;
@@ -744,6 +745,16 @@ function shadeWater() {
         let ei = ((wx - WX0) * EPPM) | 0; if (ei < 0) ei = 0; else if (ei >= EW) ei = EW - 1;
         const ej = (wy * EPPM) | 0;
         const q = ei + ej * EW; er = ER[q]; eg = EG[q]; eb = EB[q];
+        // sun glitter: the reflected ray points at the sun and passes through a window
+        const rs = (rx * TSX + ry * TSY + rz * TSZ) * inr(rx, ry, rz);
+        if (rs > 0.992 && glK > 0) {
+          const mi = ((wx - WX0) * MPPM) | 0, mj = (wy * MPPM) | 0;
+          if (mi >= 0 && mi < MW && mj < MH) {
+            let t = (rs - 0.992) * 125; t *= t; t *= t;
+            const gl = glK * t * MSK[mi + mj * MW];
+            er += gl; eg += gl * 0.96; eb += gl * 0.86;
+          }
+        }
       } else {
         const u3 = CEIL_Y / ry, cx = sx + u3 * rx, cz = sz + u3 * rz;
         // ceiling: soft rows of light (pre-filtered, so reflections do not sparkle)
@@ -762,6 +773,8 @@ function shadeWater() {
   wCtx.putImageData(wImg, 0, 0);
   lastShadeMs = performance.now() - t0;
 }
+const TSX = -SUN[0], TSY = -SUN[1], TSZ = -SUN[2];
+function inr(x, y, z) { return 1 / Math.sqrt(x * x + y * y + z * z); }
 function smoothB(x) { // 0 inside the ball's shadow → 1 outside (x = d²/r²)
   if (x < 0.55) return 0.12; if (x > 1.6) return 1; const t = (x - 0.55) / 1.05; return 0.12 + 0.88 * t * t * (3 - 2 * t);
 }
