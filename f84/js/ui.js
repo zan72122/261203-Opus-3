@@ -27,16 +27,26 @@
     for (let i = 0; i < 3; i++) if (Math.hypot(sx - L.xs[i], sy - L.y) < L.r * 1.15) return L.modes[i];
     return null;
   };
-  U.drawLever = function (ctx, mode, a, t) {
+  U.drawLever = function (ctx, mode, a, t, goHint) {
     if (a < 0.02) return;
     const L = U.leverLayout(), r = L.r;
+    // ▶ のまわりに広がる輪 (「おしてね」の合図)
+    if (goHint > 0.02) {
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = r * 0.12;
+      for (let k = 0; k < 2; k++) {
+        const ph = (t * 0.8 + k * 0.5) % 1;
+        ctx.globalAlpha = a * goHint * (1 - ph) * 0.9;
+        ctx.beginPath(); ctx.arc(L.xs[2], L.y, r * (1 + ph * 0.6), 0, Math.PI * 2); ctx.stroke();
+      }
+    }
     ctx.globalAlpha = a;
     ctx.fillStyle = 'rgba(30,45,60,0.35)';
     G.world.roundRect(ctx, L.xs[0] - r * 1.25, L.y - r * 1.25, L.xs[2] - L.xs[0] + r * 2.5, r * 2.5, r * 1.25); ctx.fill();
     const cols = { back: '#3f8cff', stop: '#ff5a5a', fwd: '#26c060' };
     for (let i = 0; i < 3; i++) {
       const md = L.modes[i], on = md === mode, x = L.xs[i], y = L.y;
-      const rr = r * (on ? 1.02 + 0.04 * Math.sin(t * 5) : 0.86);
+      const call = md === 'fwd' && goHint > 0.02 ? goHint * (0.08 + 0.08 * Math.sin(t * 6)) : 0;
+      const rr = r * ((on ? 1.02 + 0.04 * Math.sin(t * 5) : 0.86) + call);
       ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.beginPath(); ctx.arc(x + 2, y + 5, rr, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = on ? cols[md] : '#e8eef3'; ctx.beginPath(); ctx.arc(x, y, rr, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = on ? 'rgba(255,255,255,0.9)' : cols[md]; ctx.lineWidth = rr * 0.1;

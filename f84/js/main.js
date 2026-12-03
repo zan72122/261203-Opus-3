@@ -129,6 +129,9 @@
     }
     if (ph === 'finale') updateFinale(dt);
     S.leverA = G.damp(S.leverA, ph === 'wash' ? 1 : 0, 5, dt);
+    // 止めたまましばらくたつと ▶ が「おして」と光る (故障中は直すのが先)
+    S.stopIdle = ph === 'wash' && S.lever === 'stop' && !anyJam() ? (S.stopIdle || 0) + dt : 0;
+    S.goHint = G.damp(S.goHint || 0, S.stopIdle > 4 ? 1 : 0, 3, dt);
     S.flash = Math.max(0, S.flash - dt * 1.2);
     if (S.fadeDir) {
       S.fade += S.fadeDir * dt * 2.2;
@@ -391,7 +394,7 @@
       ctx.globalAlpha = 1;
     }
     // レバー
-    U.drawLever(ctx, S.lever, S.leverA, S.t);
+    U.drawLever(ctx, S.lever, S.leverA, S.t, S.goHint || 0);
     // おわりのボタン
     U.drawReplay(ctx, S.replayA, S.t);
     U.drawRewash(ctx, S.replayA, S.t);
