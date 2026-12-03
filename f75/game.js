@@ -76,7 +76,7 @@
     cv.width = W; cv.height = H;
     cv.style.width = cssW + 'px'; cv.style.height = cssH + 'px';
     const aspect = cssW / cssH;
-    const boxW = aspect >= 1.25 ? 1350 : aspect <= 0.8 ? 1100 : lerp(1100, 1350, (aspect - 0.8) / 0.45);
+    const boxW = aspect >= 1.25 ? 1350 : aspect <= 0.8 ? 1140 : lerp(1140, 1350, (aspect - 0.8) / 0.45);
     Z0 = Math.min(W / boxW, H / 1000);
     buildSprites();
   }
@@ -192,7 +192,7 @@
     ship.sub.fill(0); ship.emit.fill(0);
     HF.h.fill(0); HF.v.fill(0);
     blobs = []; jets = []; drops = []; mists = []; foams = []; rings = []; smokes = []; confetti = []; balloons = []; birds = []; timbers = []; glints = []; streamers = []; steams = [];
-    cam.x = CAM0X; cam.y = CAM0Y; cam.z = 1; cam.shake = 0;
+    cam.x = cam0x(); cam.y = CAM0Y; cam.z = 1; cam.shake = 0;
     ropeInit();
     initGulls(); initTugs();
     Snd.stopSlide();
@@ -1430,14 +1430,16 @@
     updateCam(dt);
   }
 
+  function cam0x() { return cssW < cssH ? CAM0X - 30 : CAM0X; } // 縦向きは式台の階段まで入れる
   function viewHalf() { const z = Z0 * cam.z; return [W / 2 / z, H / 2 / z]; }
   function updateCam(dt) {
     const portrait = cssW < cssH;
-    let tx = CAM0X, ty = CAM0Y, tz = 1, rate = 0.9;
+    const c0 = cam0x();
+    let tx = c0, ty = CAM0Y, tz = 1, rate = 0.9;
     const tc = S.tCut >= 0 ? S.t - S.tCut : -1;
-    if (tc >= 0 && tc < 2.9) { tx = 312; ty = -182; tz = portrait ? 1.45 : 1.7; rate = 3.0; }
+    if (tc >= 0 && tc < 2.9) { tx = 312; ty = portrait ? -205 : -182; tz = portrait ? 1.75 : 1.7; rate = 3.0; }
     else if (!ship.held) {
-      tx = Math.max(CAM0X, ship.x + (portrait ? 90 : 190));
+      tx = Math.max(c0, ship.x + (portrait ? 90 : 190));
       if (S.phase === 'calm' || S.phase === 'free') tx = ship.x + (portrait ? 10 : -110);
       rate = S.phase === 'slide' ? 1.4 : 0.8;
     }
@@ -2389,6 +2391,7 @@
   crowd = genCrowd();
   resetState();
   resize();
+  cam.x = cam0x();
   window.addEventListener('resize', () => { resize(); });
 
   window.__f75 = {
