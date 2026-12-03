@@ -11,6 +11,7 @@
   const TURN_MIN_DIG = 12;        // 最初のタップから最低何秒は「少しずつ削る」時間にするか
   const TURN_AFTER_FIRST_TAP = 32; // 最初のタップから何秒で必ず転機にするか
   const TURN_HARD_LIMIT = 46;     // 開始から何秒で必ず転機にするか（60秒以内を保証）
+  const HINT_DUR = 3.2;           // 「ここを叩いて」の波紋1回の長さ（秒）
 
   const cv = document.getElementById('c');
   const ctx = cv.getContext('2d', { alpha: false });
@@ -476,7 +477,7 @@
     return best;
   }
 
-  function strike(x, y, big) {
+  function strike(x, y, big, soft) {
     const U = Wd.U, minD = Wd.minD;
     // もう岩がない所を叩いたら、近くの岩のふちを削る（狙いが不正確でも進む）
     const ci = cellAt(x, y);
@@ -489,11 +490,13 @@
       }
       x = x + (nb[0] - x) * 0.8; y = y + (nb[1] - y) * 0.8;
     }
-    const s1 = big ? 0.1 : 0.066, s2 = big ? 0.085 : 0.047;
+    // こすった時（soft）は小さく欠ける：タップより控えめにして、こするだけで一気に見えてしまわないように
+    const sk = soft ? 0.62 : 1;
+    const s1 = (big ? 0.1 : 0.066) * sk, s2 = (big ? 0.085 : 0.047) * sk;
     const hadCrust = grid.g1[cellAt(x, y)] === 1;
     const p1 = chipPoly(x + (R() - 0.5) * 8 * U, y + (R() - 0.5) * 8 * U, minD * s1 * (0.85 + R() * 0.3), 7);
     erase(c1x, grid.g1, p1);
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0, nSat = soft ? 1 : 3; i < nSat; i++) {
       const a = R() * TAU, d = minD * s1 * (0.75 + R() * 0.2);
       erase(c1x, grid.g1, chipPoly(x + Math.cos(a) * d, y + Math.sin(a) * d, minD * s1 * (0.18 + R() * 0.16), 5));
     }
@@ -503,10 +506,10 @@
     erase(c2x, grid.g2, chipPoly(x + Math.cos(a) * d, y + Math.sin(a) * d, minD * s2 * 0.35, 5));
     // 破片と砂ぼこり
     const col = colAt(hadCrust ? colMap.c1 : colMap.c2, x, y), col2 = colAt(colMap.c2, x, y);
-    spawnDebris(x, y, minD * s1, col, col2, big ? 22 : 14);
-    dustAt(x, y, big ? 8 : 5, true);
-    shake = Math.max(shake, big ? 4 : 2.2);
-    AU.chip((x / Wd.w - 0.5) * 1.4, big ? 1 : 0.85);
+    spawnDebris(x, y, minD * s1, col, col2, soft ? 7 : big ? 22 : 14);
+    dustAt(x, y, soft ? 3 : big ? 8 : 5, true);
+    shake = Math.max(shake, soft ? 1 : big ? 4 : 2.2);
+    AU.chip((x / Wd.w - 0.5) * 1.4, soft ? 0.5 : big ? 1 : 0.85);
     return true;
   }
 
@@ -838,7 +841,7 @@
     q.acc += Math.hypot(p[0] - q.x, p[1] - q.y);
     q.x = p[0]; q.y = p[1];
     // こすっても少しずつ削れる
-    if (q.acc > Wd.minD * 0.07 && tAll - q.t > 0.12) { q.acc = 0; q.t = tAll; tap(p[0], p[1], p[2], p[3], true); }
+    if (q.acc > Wd.minD * 0.07 && tAll - q.t > 0.16) { q.acc = 0; q.t = tAll; tap(p[0], p[1], p[2], p[3], true); }
   }
   function onUp(e) { pointers.delete(e.pointerId); AU.init(); }
   cv.addEventListener('pointerdown', onDown, { passive: false });
@@ -867,15 +870,15 @@
       lastTap = tAll; lastTapPos = [x, y]; tapCount++;
       if (firstTap < 0) firstTap = tAll;
       hint = null;
-      strike(x, y, false);
+      strike(x, y, false, drag);
     } else if (state === 'reveal') {
       lastTap = tAll; tapsAfterTurn++;
-      strike(x, y, true);
+      strike(x, y, !drag, drag);
     } else if (state === 'finale' || state === 'after') {
       if (insideFossil(x, y, 6 * Wd.U)) {
         if (!drag) { sparkleAt(x, y); AU.chime(0, [NOTES[(R() * NOTES.length) | 0]], 0.06); }
       } else {
-        strike(x, y, false);
+        strike(x, y, false, drag);
       }
     }
   }
@@ -902,7 +905,7 @@
         const a = -2.3 + R() * 0.8, d = Wd.R * (0.15 + R() * 0.35);
         hint = { x: Wd.cx + Math.cos(a) * d, y: Wd.cy + Math.sin(a) * d, t: 0 };
       }
-      if (hint) { hint.t += dt; if (hint.t > 3.2) hint = null; }
+      if (hint) { hint.t += dt; if (hint.t > HINT_DUR) hint = null; }
       const rf = revealFrac();
       if (state === 'dig' && ((rf >= TURN_REVEAL && firstTap >= 0 && tAll - firstTap > TURN_MIN_DIG) || (firstTap >= 0 && tAll - firstTap > TURN_AFTER_FIRST_TAP) || tDig > TURN_HARD_LIMIT)) {
         // 叩いた直後の破片が飛び終わるのを少しだけ待つ
@@ -1154,23 +1157,25 @@
   }
 
   function drawHint(hn) {
+    // 指でトントンと叩くような拍子で、中心が沈み、そこから波紋が広がる（明るい岩でも見えるよう薄い影の縁つき）
     const S = view.S, k = view.k;
-    const x = (hn.x * k + view.ox), y = (hn.y * k + view.oy);
-    const t = hn.t;
+    const x = hn.x * k + view.ox, y = hn.y * k + view.oy, t = hn.t;
+    const fade = Math.max(0, Math.min(1, t / 0.3, (HINT_DUR - t) / 0.6));
+    let press = 0;
     for (let i = 0; i < 3; i++) {
-      const tt = t - i * 0.35;
-      if (tt < 0 || tt > 1.6) continue;
-      const p = tt / 1.6;
-      const r = (14 + 60 * p) * S;
-      ctx.globalAlpha = (1 - p) * 0.55 * Math.min(1, (3.2 - t) / 0.6);
-      ctx.lineWidth = (4 - 2.5 * p) * S;
-      ctx.strokeStyle = 'rgba(255,244,225,1)';
-      ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke();
+      const t0 = 0.3 + i * 0.85, tt = t - t0;
+      const d = tt / 0.09; press = Math.max(press, Math.exp(-d * d));
+      if (tt < 0 || tt > 1.35) continue;
+      const p = tt / 1.35, e = 1 - (1 - p) * (1 - p);
+      const r = (20 + 95 * e) * S, lw = (7 - 4 * p) * S, a = (1 - p) * 0.8 * fade;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, TAU);
+      ctx.globalAlpha = a * 0.3; ctx.strokeStyle = '#2a170a'; ctx.lineWidth = lw + 4 * S; ctx.stroke();
+      ctx.globalAlpha = a; ctx.strokeStyle = '#fff4e2'; ctx.lineWidth = lw; ctx.stroke();
     }
-    const pa = Math.max(0, Math.sin(Math.min(1, t / 0.4) * Math.PI / 2)) * Math.min(1, (3.2 - t) / 0.6);
-    ctx.globalAlpha = 0.45 * pa;
-    ctx.fillStyle = 'rgba(255,244,225,1)';
-    ctx.beginPath(); ctx.arc(x, y, 9 * S, 0, TAU); ctx.fill();
+    const rr = (17 - 6 * press) * S;
+    ctx.beginPath(); ctx.arc(x, y, rr, 0, TAU);
+    ctx.globalAlpha = 0.3 * fade; ctx.strokeStyle = '#2a170a'; ctx.lineWidth = 4 * S; ctx.stroke();
+    ctx.globalAlpha = (0.5 + 0.2 * press) * fade; ctx.fillStyle = '#fff4e2'; ctx.fill();
     ctx.globalAlpha = 1;
   }
 
@@ -1222,6 +1227,9 @@
   window.__f72 = {
     get state() { return state; },
     get hint() { return !!hint; },
+    get seed() { return Wd ? Wd.seed : null; },
+    get restartA() { return restartBtn.a; },
+    get restartCss() { return [restartBtn.x, restartBtn.y]; },
     get reveal() { return revealFrac(); },
     get tDig() { return tAll - digStart; },
     get world() { return Wd && { w: Wd.w, h: Wd.h, S: Wd.S, cx: Wd.cx, cy: Wd.cy, R: Wd.R }; },

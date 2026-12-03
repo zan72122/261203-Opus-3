@@ -253,14 +253,20 @@ var F72GEN = (function () {
         const f = clamp01((yw - L.top) / L.th);
         const eW = 6 * U / L.th, gW = (5 + 6 * L.groove) * U / L.th;
         // 層ごとの出っ張り・引っ込み（境界で連続）
-        let rec = L.recess;
-        if (f < eW) rec = (L.recess + layers[li - 1].recess) * 0.5 + (L.recess - (L.recess + layers[li - 1].recess) * 0.5) * sm(0, eW, f);
-        else if (f > 1 - eW) rec = (L.recess + layers[li + 1].recess) * 0.5 + (L.recess - (L.recess + layers[li + 1].recess) * 0.5) * sm(0, eW, 1 - f);
-        const gmod = sm(-0.9, 0.9, gm[x] + L.groove - 0.5);
-        // 層理面の溝：上下の境界から連続的に（段差の線にならないように）
-        const Ln = layers[li + 1];
-        const gWn = (5 + 6 * Ln.groove) * U / L.th;
-        const groove = ((1 - sm(0, gW, f)) * L.groove + (1 - sm(0, gWn, 1 - f)) * Ln.groove * 0.5) * gmod;
+        // 層の性質は境界の両側で同じ値になるようにぼかす（段差が細い線に見えないように）
+        const Lp = layers[li - 1], Ln = layers[li + 1];
+        let rec = L.recess, gq = L.groove, tone = L.tone;
+        if (f < eW) {
+          const k = 0.5 + 0.5 * sm(0, eW, f);
+          rec = Lp.recess + (L.recess - Lp.recess) * k; gq = Lp.groove + (L.groove - Lp.groove) * k; tone = Lp.tone + (L.tone - Lp.tone) * k;
+        } else if (f > 1 - eW) {
+          const k = 0.5 + 0.5 * sm(0, eW, 1 - f);
+          rec = Ln.recess + (L.recess - Ln.recess) * k; gq = Ln.groove + (L.groove - Ln.groove) * k; tone = Ln.tone + (L.tone - Ln.tone) * k;
+        }
+        const gmod = sm(-0.9, 0.9, gm[x] + gq - 0.5);
+        // 層理面の溝：境界で上下とも同じ深さ（下側は広く、上側は狭く）
+        const gWn = (2.5 + 3 * Ln.groove) * U / L.th;
+        const groove = ((1 - sm(0, gW, f)) * L.groove + (1 - sm(0, gWn, 1 - f)) * Ln.groove) * gmod;
         let hg = -rec * 7 * U * (0.45 + 0.55 * gmod) - groove * 2.6 * U;
         // 斜交葉理（クロスラミナ）
         let xline = 0;
@@ -273,8 +279,17 @@ var F72GEN = (function () {
         }
         // 節理（縦の割れ目）
         const jmask = sm(0.2, 0.9, jm[x]);
-        const crack = jmask > 0 ? (1 - sm(0.0, 0.07 + 0.05 * jmask, Math.abs(jt[x] + pit[x] * 0.045))) * jmask : 0;
-        hg -= crack * 7 * U;
+        // 幅のあるV字の割れ目（細い線に見えないよう、幅と深さをゆっくり変える）
+        let crack = 0;
+        if (jmask > 0) {
+          // 場の値÷横方向の傾き ≒ 割れ目の中心線までの画素距離（傾きが小さい所で太い染みにならない）
+          const xa = x > 0 ? x - 1 : x, xb = x < w - 1 ? x + 1 : x;
+          const gx = Math.abs(jt[xb] - jt[xa]) / (xb - xa) + 1e-5;
+          const cw = (1.6 + 2.6 * jmask + 0.8 * Math.max(-1, Math.min(1, col[x]))) * U;
+          const v = 1 - Math.abs(jt[x] + pit[x] * 0.03) / gx / cw;
+          if (v > 0) crack = v * v * (3 - 2 * v) * jmask; // cw>0 なので v≤1
+        }
+        hg -= crack * 6 * U;
         // 風化の小さな穴（タフォニ）
         const thr = 2.25 - 0.9 * sm(-0.2, 1.2, pitM[x]) - 0.55 * (L.rough - 0.5);
         const pd = sm(thr, thr + 0.6, pit[x]);
@@ -286,7 +301,7 @@ var F72GEN = (function () {
         if (!colRow) continue;
 
         // ---- 色（アルベド） ----
-        let t = L.tone + col[x] * 0.07 + (layer === 2 ? 0.05 : 0);
+        let t = tone + col[x] * 0.07 + (layer === 2 ? 0.05 : 0);
         let ti = (t * 255) | 0; ti = ti < 0 ? 0 : ti > 255 ? 255 : ti; ti *= 3;
         let r = PL[ti], g = PL[ti + 1], b = PL[ti + 2];
         // 鉄さびの染み
@@ -298,7 +313,7 @@ var F72GEN = (function () {
           r -= sk * 30; g -= sk * 24; b -= sk * 16;
         }
         // 層境界・割れ目・穴は暗く
-        const dk = groove * 0.10 + crack * 0.5 + pd * 0.38 + xline * 0.06;
+        const dk = groove * 0.10 + crack * 0.34 + pd * (layer === 1 ? 0.38 : 0.24) + xline * 0.06;
         r *= 1 - dk; g *= 1 - dk; b *= 1 - dk * 0.9;
         // 砂粒
         const hs = hash2(x, y, seedL);
