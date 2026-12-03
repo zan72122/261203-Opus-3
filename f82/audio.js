@@ -167,8 +167,8 @@
       const lfo = ctx.createOscillator(); lfo.frequency.value = 26 + Math.random() * 6;
       const lg = ctx.createGain(); lg.gain.value = 110; lfo.connect(lg); lg.connect(o.frequency);
       const g = ctx.createGain();
-      g.gain.setValueAtTime(0, st); g.gain.linearRampToValueAtTime(0.11, st + 0.015);
-      g.gain.setValueAtTime(0.11, st + du - 0.03); g.gain.linearRampToValueAtTime(0, st + du);
+      g.gain.setValueAtTime(0, st); g.gain.linearRampToValueAtTime(0.075, st + 0.015);
+      g.gain.setValueAtTime(0.075, st + du - 0.03); g.gain.linearRampToValueAtTime(0, st + du);
       o.connect(g); route(g, 1, 0.5, 0);
       o.start(st); lfo.start(st); o.stop(st + du + 0.05); lfo.stop(st + du + 0.05);
       const n = ctx.createBufferSource(); n.buffer = white;

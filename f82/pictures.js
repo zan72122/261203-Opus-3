@@ -240,7 +240,7 @@
     const X = x / hs, Y = -(y - 0.02) / hs + 0.15;
     const a = X * X + Y * Y - 1;
     if (a * a * a - X * X * Y * Y * Y <= 0) {
-      if (ell(x, y, -0.15 * beat, -0.14 * beat, 0.06, 0.035)) return WH;
+      if (ell(x, y, -0.23 * beat, -0.21 * beat, 0.045, 0.038)) return WH; // つやの光
       return RD;
     }
     const s2 = hs * 1.17, X2 = x / s2, Y2 = -(y - 0.02) / s2 + 0.15;

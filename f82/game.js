@@ -21,6 +21,7 @@
   const bgC = document.getElementById('bg');
   const crC = document.getElementById('crowd');
   const fxC = document.getElementById('fx');
+  const atC = document.getElementById('atmo');
   const bgx = bgC.getContext('2d', { alpha: false });
   const crx = crC.getContext('2d');
   const fxx = fxC.getContext('2d');
@@ -54,7 +55,7 @@
   function pickW(ws) { let u = rand(), i = 0; for (; i < ws.length - 1; i++) { u -= ws[i]; if (u < 0) return i; } return i; }
 
   // ---------------------------------------------------------------- 状態
-  const DOWN = 0, RAISE = 1, UP = 2, FLIP = 3;
+  const DOWN = 0, RAISE = 1, UP = 2, FLIP = 3, LOWER = 4;
   let W = 0, H = 0, DPR = 1, DW = 0, DH = 0;
   const G = {};
   let rows = [], ROWS = 0, COLS = 0, NB = 0, BLOCK = 16, AIS = 0.8;
@@ -64,6 +65,7 @@
   let numUp = 0;
 
   let phase = 'idle', phaseT = 0, now = 0;
+  let lastWhistleT = -99;
   let pic = 0, lastTapT = -99, lastTransT = -99, signalT = -1, sweepStarted = false;
   let sweepOrigin = { x: 0, y: 0.1 };
   let transEndT = -1, animTickT = 0, nextAutoT = 0;
@@ -287,11 +289,21 @@
     active.push(c); startsThisFrame++;
   }
 
+  function startLower(c) {
+    c.st = LOWER; c.to = c.col; c.t0 = now; c.dur = 0.45 + rand() * 0.15;
+    active.push(c); startsThisFrame++;
+  }
+
   function processPending() {
     let w = 0;
     for (let k = 0; k < pending.length; k++) {
       const c = pending[k];
-      if (c.pend > now || c.st === RAISE || c.st === FLIP) { pending[w++] = c; continue; }
+      if (c.pend > now || c.st === RAISE || c.st === FLIP || c.st === LOWER) { pending[w++] = c; continue; }
+      if (c.pcol === -2) { // カードをおろす
+        c.inP = false; c.pend = -1;
+        if (c.st === UP) startLower(c);
+        continue;
+      }
       const col = c.pcol >= 0 ? c.pcol : target[c.i];
       c.inP = false; c.pend = -1;
       if (c.st === DOWN) startRaise(c, col);
@@ -307,12 +319,13 @@
       const c = active[k];
       const p = (now - c.t0) / c.dur;
       if (p >= 1) {
+        if (c.st === LOWER) { c.st = DOWN; numUp--; c.pose = 0; c.ola = false; drawCell(c); continue; }
         if (c.st === RAISE) numUp++;
         c.st = UP; c.col = c.to;
         drawUp(c, c.col, clamp(c.sh + c.wob, 0, NS - 1));
         if (c.ret) { c.ret = false; schedule(c, now + 0.1 + rand() * 0.06, -1); }
       } else {
-        if (c.st === RAISE) drawRaise(c, p); else drawFlip(c, p);
+        if (c.st === RAISE) drawRaise(c, p); else if (c.st === LOWER) drawRaise(c, 1 - p); else drawFlip(c, p);
         active[w++] = c;
       }
     }
@@ -475,10 +488,33 @@
     if (tap) { const s = normToScreen(tap.x, tap.y); waves.push({ x: s.x, y: s.y, t: now, r: G.sh * 0.6 }); }
   }
 
+  // ひとまわりしたら、みんなでカードをおろして拍手 → また最初から
+  function startLowerAll(tap) {
+    phase = 'lower'; phaseT = 0;
+    const A = G.A;
+    for (let i = 0; i < N; i++) {
+      const c = cells[i];
+      c.ret = false;
+      let d;
+      if (tap) { const dx = c.nx - tap.x, dy = c.ny - tap.y; d = Math.sqrt(dx * dx + dy * dy) / 1.3; }
+      else d = (A / 2 - c.nx) / A * 2.0;
+      schedule(c, now + 0.2 + d + c.lag, -2);
+    }
+    AU.cheer(0.9); AU.applause(5, 50); AU.drum(0.3);
+    leader.party = 2.5;
+    phonesOn = false;
+  }
+  function resetToIdle() {
+    phase = 'idle'; phaseT = 0; pic = 0;
+    computeTarget(now);
+    ripples.length = 0; sweepStarted = false; signalT = -1; transEndT = -1; patIdx = 0;
+    AU.setCrowd(0.3);
+  }
+
   function update(dt) {
     phaseT += dt;
     if (phase === 'idle') {
-      if (phaseT > 8) startSignal(null);
+      if (phaseT > 9) startSignal(null);
     } else if (phase === 'raise') {
       const since = now - signalT;
       // 早めにあげる人（ぽつぽつ）
@@ -494,10 +530,15 @@
     } else if (phase === 'climax') {
       if (phaseT > 6.5) { phase = 'after'; phaseT = 0; AU.setCrowd(0.36); nextPicture('lr', null); }
     } else if (phase === 'after') {
-      if (now > nextAutoT) { nextPicture(PATTERNS[patIdx % PATTERNS.length], null); patIdx++; }
+      if (now > nextAutoT) {
+        if (pic === PICS.length - 1) startLowerAll(null);
+        else { nextPicture(PATTERNS[patIdx % PATTERNS.length], null); patIdx++; }
+      }
       if (transEndT > 0 && now > transEndT) { transEndT = -1; AU.cheer(0.4); AU.applause(2.5, 40); }
+    } else if (phase === 'lower') {
+      if (numUp <= 0 && active.length === 0 && pending.length === 0) resetToIdle();
     }
-    if (phase !== 'idle') {
+    if (phase !== 'idle' && phase !== 'lower') {
       animTickT -= dt;
       if (animTickT <= 0) { animTickT += 0.25; if (animTickT < 0) animTickT = 0.25; animTick(); }
     }
@@ -521,14 +562,19 @@
     if (phase === 'idle') {
       startSignal(p);
     } else if (phase === 'raise') {
-      AU.whistle(true);
+      if (now - lastWhistleT > 0.7) { AU.whistle(true); lastWhistleT = now; }
       sweepOrigin = p;
       rippleRaise(p.x, p.y, 0.4);
+    } else if (phase === 'lower') {
+      puff(dx, dy); AU.pop(pan);
     } else if (phase === 'climax') {
       launchFirework(clamp(dx, G.cx - G.sw * 0.48, G.cx + G.sw * 0.48));
       AU.pop(pan);
     } else {
-      if (now - lastTransT > 1.5) nextPicture(rand() < 0.6 ? 'tap' : 'tapShine', p);
+      if (now - lastTransT > 1.5) {
+        if (pic === PICS.length - 1) startLowerAll(p);
+        else nextPicture(rand() < 0.6 ? 'tap' : 'tapShine', p);
+      }
       else { puff(dx, dy); AU.pop(pan); }
     }
   }
@@ -1305,11 +1351,36 @@
     }
   }
 
+  // 空気感（照明の光の筋・周辺減光）— 低解像度で一度だけ描く。毎フレームの負担なし
+  function drawAtmo() {
+    const aw = Math.max(64, Math.round(W / 2)), ah = Math.max(64, Math.round(H / 2));
+    atC.width = aw; atC.height = ah;
+    atC.style.width = W + 'px'; atC.style.height = H + 'px';
+    const g = atC.getContext('2d');
+    g.setTransform(aw / DW, 0, 0, ah / DH, 0, 0);
+    const roofW = G.sw * 1.02, nL = 12, yb = G.yB + G.sh * 0.1;
+    for (let k = 0; k < nL; k++) {
+      const lx = G.cx - roofW / 2 + roofW * (k + 0.5) / nL, ly = G.fasciaBot;
+      const spread = G.sh * 0.16;
+      const gr = g.createLinearGradient(0, ly, 0, yb);
+      gr.addColorStop(0, 'rgba(255,246,222,0.10)'); gr.addColorStop(0.5, 'rgba(255,246,222,0.035)'); gr.addColorStop(1, 'rgba(255,246,222,0)');
+      g.fillStyle = gr;
+      g.beginPath();
+      g.moveTo(lx - G.sh * 0.02, ly); g.lineTo(lx + G.sh * 0.02, ly);
+      g.lineTo(lx + spread + (lx - G.cx) * 0.12, yb); g.lineTo(lx - spread + (lx - G.cx) * 0.12, yb);
+      g.closePath(); g.fill();
+    }
+    const vg = g.createRadialGradient(G.cx, G.yT + G.sh * 0.5, Math.min(DW, DH) * 0.35, G.cx, G.yT + G.sh * 0.5, Math.max(DW, DH) * 0.85);
+    vg.addColorStop(0, 'rgba(0,0,12,0)'); vg.addColorStop(1, 'rgba(0,0,12,0.38)');
+    g.fillStyle = vg; g.fillRect(0, 0, DW, DH);
+  }
+
   function rebuild() {
     buildLayout();
     makeCells();
     restoreState();
     drawBackground();
+    drawAtmo();
     buildLED();
     buildSprites();
     buildHand();
