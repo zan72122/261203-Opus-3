@@ -4,6 +4,8 @@
 
 const cv = document.getElementById('c');
 const ctx = cv.getContext('2d');
+const cvBg = document.getElementById('bg');      // static room + machine body, drawn once per resize
+const ctxBg = cvBg.getContext('2d', { alpha: false });
 const Q = new URLSearchParams(location.search);
 const SPEED = Math.max(0.1, parseFloat(Q.get('speed')) || 1);
 
@@ -99,7 +101,7 @@ function computeLayout() {
       pile: { cx: 190, cy: 734, sx: 150, sy: 64, hm: 74 }, btn: { x: 1122, y: 772 }, portrait };
   } else {
     LAY = { SW: 860, SH: 1200, mx: -330, my: 110, tableY: 610,
-      pile: { cx: 430, cy: 1004, sx: 240, sy: 80, hm: 80 }, btn: { x: 772, y: 1120 }, portrait };
+      pile: { cx: 430, cy: 990, sx: 150, sy: 64, hm: 74 }, btn: { x: 772, y: 1120 }, portrait };
   }
   s = Math.min(W / LAY.SW, H / LAY.SH);
   ox = (W - LAY.SW * s) / 2; oy = (H - LAY.SH * s) / 2;
@@ -658,40 +660,62 @@ const G = {
   tubeFirst: TYPES.map(() => false), pops: [],
 };
 
+const OVL = 0.8;  // fraction of (r1+r2) under which two pile coins touch
+function overlaps(c, d) {
+  const lim = (TYPES[c.t].r + TYPES[d.t].r) * OVL;
+  const dx = c.x - d.x, dy = (c.y - d.y) / A;
+  return dx * dx + dy * dy < lim * lim;
+}
+// a heap built by dropping coins one by one: each rests on the coins already under it
 function genPile() {
   const P = LAY.pile;
-  const list = [];
-  TYPES.forEach((T, ti) => {
-    for (let i = 0; i < T.n; i++) {
-      const u = Math.random(), a = rnd(0, TAU);
-      const rr = Math.pow(u, 0.72);
-      const x = Math.cos(a) * rr, y = Math.sin(a) * rr;
-      let asp = rnd(0.3, 0.78);
-      if (Math.random() < 0.1) asp = rnd(0.16, 0.26);
-      if (rr > 0.85) asp = rnd(0.42, 0.56);
-      list.push({
-        t: ti, side: Math.random() < 0.5 ? 0 : 1, v: (Math.random() * T.met.length) | 0, spin: rnd(0, TAU),
-        nx: x, ny: y, hh: (1 - rr * rr) * rnd(0.6, 1.0), asp, rot: rnd(-0.42, 0.42),
-      });
-    }
+  const drops = [];
+  TYPES.forEach((T, ti) => { for (let i = 0; i < T.n; i++) drops.push(ti); });
+  for (let i = drops.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [drops[i], drops[j]] = [drops[j], drops[i]]; }
+  const placed = [];
+  drops.forEach((ti, n) => {
+    const T = TYPES[ti];
+    // later coins land nearer the middle -> mound
+    const spread = 1 - 0.55 * (n / drops.length);
+    const u = Math.random(), a = rnd(0, TAU);
+    const rr = Math.pow(u, 0.62) * spread;
+    const c = {
+      t: ti, side: Math.random() < 0.5 ? 0 : 1, v: (Math.random() * T.met.length) | 0, spin: rnd(0, TAU),
+      nx: Math.cos(a) * rr, ny: Math.sin(a) * rr, rot: rnd(-0.42, 0.42), below: [],
+    };
+    c.x = c.nx * P.sx; c.y = c.ny * P.sy;
+    let h = 0;
+    for (const d of placed) if (overlaps(c, d)) { c.below.push(d); h = Math.max(h, d.h + T0 * 0.85); }
+    c.h = Math.min(h, P.hm);
+    c.asp = c.below.length ? rnd(0.3, 0.8) : rnd(0.42, 0.58);
+    if (c.below.length && Math.random() < 0.1) c.asp = rnd(0.17, 0.27);
+    placed.push(c);
   });
-  list.forEach((c) => { c.x = c.nx * P.sx; c.y = c.ny * P.sy; c.h = c.hh * P.hm; });
-  list.sort((a, b) => (a.h * 1.6 + a.y) - (b.h * 1.6 + b.y));
-  list.forEach((c, i) => { c.order = i; });
-  // settle: every coin rests on the coins drawn before it (no floating coins)
-  pileSupport(list);
-  list.forEach((c) => { c.h = c.hT; c.hh = c.h / P.hm; });
+  // draw order: a coin is drawn after the coins it rests on; otherwise back to front
+  const indeg = new Map(), kids = new Map();
+  placed.forEach((c) => { indeg.set(c, c.below.length); kids.set(c, []); });
+  placed.forEach((c) => c.below.forEach((d) => kids.get(d).push(c)));
+  const key = (c) => c.y + 0.29 * c.h;
+  let ready = placed.filter((c) => indeg.get(c) === 0);
+  const list = [];
+  while (ready.length) {
+    let bi = 0;
+    for (let i = 1; i < ready.length; i++) if (key(ready[i]) < key(ready[bi])) bi = i;
+    const c = ready.splice(bi, 1)[0];
+    list.push(c);
+    for (const k of kids.get(c)) { indeg.set(k, indeg.get(k) - 1); if (indeg.get(k) === 0) ready.push(k); }
+  }
+  list.forEach((c, i) => { c.order = i; c.hT = c.h; c.hh = c.h / P.hm; delete c.below; });
   return list;
 }
-// target height of each pile coin = top of the coins it lies on
+// target height of each pile coin = top of the coins it lies on (only ever lowers)
 function pileSupport(list) {
   for (let i = 0; i < list.length; i++) {
-    const c = list[i]; const rc = TYPES[c.t].r;
+    const c = list[i];
     let sup = 0;
     for (let j = 0; j < i; j++) {
-      const d = list[j]; const lim = (rc + TYPES[d.t].r) * 0.78;
-      const dx = c.x - d.x, dy = (c.y - d.y) / A;
-      if (dx * dx + dy * dy < lim * lim) { const hs = d.hT + T0 * 0.85; if (hs > sup) sup = hs; }
+      const d = list[j];
+      if (overlaps(c, d)) { const hs = d.hT + T0 * 0.85; if (hs > sup) sup = hs; }
     }
     c.hT = Math.min(c.h, sup);
   }
@@ -713,7 +737,7 @@ function resetGame() {
 }
 
 // ---------------------------------------------------------------- layers
-const L = { bg: null, stack: null, track: null, glass: null, pile: null };
+const L = { stack: null, track: null, glass: null, bowlGlass: null, pile: null };
 function mkLayer(x0, y0, w, h, space) {
   const c = mkCanvas(w * sd, h * sd);
   const g = c.getContext('2d');
@@ -732,18 +756,21 @@ function blit(Ly) {
 }
 
 function buildLayers() {
-  // background: full screen, in device pixels
-  const bg = mkCanvas(W * dpr, H * dpr);
-  const g = bg.getContext('2d');
+  // background: its own DOM canvas, composited by the browser (no per-frame blit)
+  const g = ctxBg;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.fillStyle = '#2a221c'; g.fillRect(0, 0, cvBg.width, cvBg.height);
   g.setTransform(sd, 0, 0, sd, ox * dpr, oy * dpr);
   drawRoom(g);
   g.save(); g.translate(LAY.mx, LAY.my); drawMachineBack(g); g.restore();
-  L.bg = { c: bg };
+  g.setTransform(1, 0, 0, 1, 0, 0);
   L.stack = mkLayer(630, 300, 545, 330, 'm');
   L.track = mkLayer(580, 280, 600, 150, 'm');
-  L.glass = mkLayer(325, 190, 860, 470, 'm');
+  L.glass = mkLayer(640, 370, 535, 280, 'm');      // tube fronts
+  L.bowlGlass = mkLayer(345, 190, 280, 210, 'm');  // bowl front wall + gate
   drawTrack(L.track.g);
-  drawGlass(L.glass.g);
+  drawTubeGlass(L.glass.g);
+  drawBowlGlass(L.bowlGlass.g);
   const P = LAY.pile;
   L.pile = mkLayer(P.cx - P.sx - 70, P.cy - P.sy - P.hm - 70, 2 * P.sx + 140, 2 * P.sy + P.hm + 140, 's');
   renderStacksAll();
@@ -1043,7 +1070,7 @@ function drawTrack(g) {
 }
 
 // ---------------------------------------------------------------- glass (tube fronts, bowl front)
-function drawGlass(g) {
+function drawTubeGlass(g) {
   TYPES.forEach((T, i) => {
     const x = HX[i], ro = T.ro, top = TTOP[i], bot = YB[i];
     g.save();
@@ -1066,6 +1093,8 @@ function drawGlass(g) {
     g.beginPath(); g.ellipse(x, bot + 2, ro + 6, (ro + 6) * A, 0, 0, Math.PI); g.ellipse(x, bot + 2, ro + 1, (ro + 1) * A, 0, Math.PI, 0, true); g.closePath();
     g.fillStyle = vgrad(g, bot, bot + 22, [[0, '#55595e'], [1, '#2a2c2f']]); g.fill();
   });
+}
+function drawBowlGlass(g) {
   // bowl front wall
   const B = MC.bowl, rimY = B.cy - B.wallH;
   g.save();
@@ -1145,11 +1174,14 @@ function grab(p, ghost) {
   if (!G.pile.length) return;
   const P = LAY.pile;
   const n = Math.min(G.pile.length, 5);
-  const N = G.pile.length;
-  const sc = G.pile.map((c, idx) => {
+  // prefer coins with nothing on top of them, near the tap, high on the heap
+  const L0 = G.pile;
+  const sc = L0.map((c, idx) => {
+    let covered = false;
+    for (let j = idx + 1; j < L0.length && !covered; j++) if (L0[j].hT > c.hT && overlaps(c, L0[j])) covered = true;
     const sx = P.cx + c.x, sy = P.cy + c.y - c.h;
     const d = Math.hypot(sx - p.x, (sy - p.y) * 1.3);
-    return { c, s: idx / N - Math.min(d, 400) / 400 * 0.45 + Math.random() * 0.08 };
+    return { c, s: (covered ? 0 : 1) + c.h / 120 - Math.min(d, 400) / 400 * 0.7 + Math.random() * 0.06 };
   });
   sc.sort((a, b) => b.s - a.s);
   const chosen = sc.slice(0, n).map((o) => o.c);
@@ -1279,6 +1311,7 @@ function update(dt) {
     c.h += (hT - c.h) * Math.min(1, dt * 9);
     const f = ly === 0 ? 1 : 0.35 / ly;
     c.a += w * f * dt; c.spin += w * f * dt;
+    if (ly === 0 && G.motor > 0.2) { const rm = BOWL_MAXR(TYPES[c.t]); c.r += (rm - c.r) * Math.min(1, dt * 1.2 * G.motor); }
   }
   if (G.running && G.bowl.length && Math.random() < dt * 6 * G.motor) AU.clink(pick(G.bowl).t, 0.07, rnd(0.95, 1.05));
 
@@ -1422,6 +1455,12 @@ function drawBowlCoins(g) {
   }
 }
 function drawTrackCoins(g) {
+  g.save(); g.globalAlpha = 0.35;
+  for (const k of G.track) {
+    const T = TYPES[k.c.t], y = coinTrackY(k.x, T);
+    g.drawImage(SHADOW, k.x - T.r * 1.05 + 3, y - T.r * A * 1.05 + TH + 2, T.r * 2.1, T.r * A * 2.1);
+  }
+  g.restore();
   for (const k of G.track) {
     const T = TYPES[k.c.t];
     let bump = 0;
@@ -1562,6 +1601,12 @@ function drawGlow(g) {
     hg.addColorStop(0, rgba(T.glow, 0.4 * k)); hg.addColorStop(0.55, rgba(T.glow, 0.15 * k)); hg.addColorStop(1, rgba(T.glow, 0));
     g.fillStyle = hg; g.beginPath(); g.arc(0, 0, T.r + 46, 0, TAU); g.fill();
     g.restore();
+    // light spilling onto the base in front of the tube
+    g.save(); g.translate(HX[i], MC.plinth.front + 4); g.scale(1, 0.35);
+    const sp = g.createRadialGradient(0, 0, 2, 0, 0, T.r + 30);
+    sp.addColorStop(0, rgba(T.glow, 0.3 * k)); sp.addColorStop(1, rgba(T.glow, 0));
+    g.fillStyle = sp; g.beginPath(); g.arc(0, 0, T.r + 30, 0, TAU); g.fill();
+    g.restore();
     // shimmer band climbing the stack, clipped to the stack's own shape
     if (n) {
       stackPath(g, i); g.clip();
@@ -1632,7 +1677,7 @@ function drawButton(g) {
 // ---------------------------------------------------------------- render
 function render() {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.drawImage(L.bg.c, 0, 0);
+  ctx.clearRect(0, 0, cv.width, cv.height);
   if (G.pileDirty) renderPile();
   ctx.setTransform(sd, 0, 0, sd, ox * dpr, oy * dpr);
   ctx.save(); ctx.translate(LAY.mx, LAY.my);
@@ -1651,6 +1696,7 @@ function render() {
   drawBowlCoins(ctx);
   ctx.restore();
   drawFlying(ctx, true);
+  blit(L.bowlGlass);
   blit(L.glass);
   blit(L.pile);
   ctx.setTransform(sd, 0, 0, sd, ox * dpr, oy * dpr);
@@ -1691,11 +1737,16 @@ function render() {
 }
 
 // ---------------------------------------------------------------- boot / loop
+function sizeCanvases() {
+  for (const c of [cv, cvBg]) {
+    c.width = Math.round(W * dpr); c.height = Math.round(H * dpr);
+    c.style.width = W + 'px'; c.style.height = H + 'px';
+  }
+}
 function resize() {
   const oldPortrait = LAY ? LAY.portrait : null;
   computeLayout();
-  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
-  cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  sizeCanvases();
   buildSprites();
   if (oldPortrait !== null && oldPortrait !== LAY.portrait) relayoutPile();
   buildLayers();
@@ -1716,8 +1767,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 computeLayout();
-cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
-cv.style.width = W + 'px'; cv.style.height = H + 'px';
+sizeCanvases();
 G.pile = genPile();
 buildSprites();
 buildLayers();
@@ -1725,6 +1775,9 @@ buildLayers();
 const perf = { n: 0, sum: 0, max: 0, slow: 0, hist: [] };
 let last = performance.now();
 function frame(now) {
+  requestAnimationFrame(frame);
+  // cap at ~60fps (iPad Pro panels run at 120Hz; twice the work for no visible gain)
+  if (now - last < 13) return;
   let dt = (now - last) / 1000; last = now;
   if (dt > 0.1) dt = 0.1;
   const ft0 = performance.now();
@@ -1733,9 +1786,8 @@ function frame(now) {
   render();
   const ft = performance.now() - ft0;
   perf.n++; perf.sum += ft; if (ft > perf.max) perf.max = ft; if (ft > 16) perf.slow++;
-  requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
-window.__f78 = { G, perf, LAY: () => LAY, HX, TYPES, grabAt: (x, y) => { G.lastUser = G.t; grab({ x, y }, false); } };
+window.__f78 = { G, perf, AU, LAY: () => LAY, HX, TYPES, grabAt: (x, y) => { G.lastUser = G.t; grab({ x, y }, false); } };
 })();
