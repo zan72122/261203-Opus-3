@@ -11,8 +11,8 @@
       sapE: [236, 214, 172], sapL: [196, 150, 98],
       heartE: [200, 154, 116], heartL: [152, 102, 70],
       heartFrac: 0.62, late: 0.34,
-      barkO: [92, 66, 52], barkO2: [52, 38, 31], barkI: [158, 86, 52], barkT: 0.012,
-      ringIn: 0.0078, ringOut: 0.0034, pith: [110, 62, 40], knotC: [96, 52, 30],
+      barkO: [92, 66, 52], barkO2: [52, 38, 31], barkI: [150, 98, 66], barkT: 0.012,
+      ringIn: 0.0078, ringOut: 0.0034, pith: [110, 62, 40], knotC: [112, 82, 54],
       barkStyle: 0
     },
     { // シラカバ風: pale, white bark with dark lenticels
@@ -21,7 +21,7 @@
       heartE: [232, 210, 172], heartL: [212, 186, 146],
       heartFrac: 0.28, late: 0.16,
       barkO: [228, 224, 214], barkO2: [58, 52, 50], barkI: [184, 128, 84], barkT: 0.007,
-      ringIn: 0.0062, ringOut: 0.0036, pith: [170, 130, 96], knotC: [120, 84, 56],
+      ringIn: 0.0062, ringOut: 0.0036, pith: [170, 130, 96], knotC: [118, 92, 66],
       barkStyle: 1
     },
     { // スギ風: deep red-brown heartwood, fibrous red bark
@@ -29,8 +29,8 @@
       sapE: [240, 222, 186], sapL: [206, 168, 116],
       heartE: [186, 112, 84], heartL: [140, 72, 52],
       heartFrac: 0.72, late: 0.3,
-      barkO: [128, 82, 58], barkO2: [80, 50, 38], barkI: [170, 104, 70], barkT: 0.010,
-      ringIn: 0.0088, ringOut: 0.0040, pith: [100, 50, 36], knotC: [84, 40, 26],
+      barkO: [128, 82, 58], barkO2: [80, 50, 38], barkI: [160, 110, 80], barkT: 0.010,
+      ringIn: 0.0088, ringOut: 0.0040, pith: [100, 50, 36], knotC: [98, 66, 46],
       barkStyle: 2
     }
   ];
@@ -306,7 +306,7 @@
     let t = S.tiles[ti];
     if (!t) {
       const c = F.makeCanvas(F.SHEET_TILE + 2, F.SHEET_H);
-      t = S.tiles[ti] = { canvas: c, ctx: c.getContext('2d'), pattern: null, dirty: true };
+      t = S.tiles[ti] = { canvas: c, ctx: c.getContext('2d'), pattern: null, dirty: true, ver: 0, mips: null };
     }
     return t;
   }
@@ -349,7 +349,9 @@
       if (bz > 0) {
         const n2 = F.vnoise(z * 40, m * 30, L.seedN + 5);
         F.barkAt(L, phi, bz > bk * 0.28 ? 0.2 : 0.9, n2, colA);
-        R = colA[0]; G = colA[1]; B = colA[2];
+        // dried inner-bark patches read as dull brown on the ribbon
+        const kc = sp.knotC;
+        R = colA[0] * 0.45 + kc[0] * 0.55; G = colA[1] * 0.45 + kc[1] * 0.55; B = colA[2] * 0.45 + kc[2] * 0.55;
       } else {
         // 2x2 supersampled growth-ring colour (anti-aliased figure)
         F.woodAt(L, r * ca, r * sa, z - dz, colA);
@@ -364,13 +366,13 @@
           let da = phi - kn.a; da -= Math.round(da / TAU) * TAU;
           const ds = da * r;
           const dzk = z - (kn.z + r * kn.slope);
-          const br = (0.004 + r * 0.07) * kn.size;
-          const q2 = (ds * ds * 0.55 + dzk * dzk) / (br * br);
+          const br = (0.003 + r * 0.05) * kn.size;
+          const q2 = (ds * ds * 0.45 + dzk * dzk) / (br * br);
           if (q2 < 1.6) {
             if (q2 < 1) {
               const kr = Math.sqrt(q2);
-              const ring = 0.78 + 0.22 * Math.sin(kr * 18);
-              const kc = sp.knotC, dk = kn.dead ? 0.6 : 1;
+              const ring = 0.84 + 0.16 * Math.sin(kr * 16) - (kr > 0.82 ? 0.22 : 0);
+              const kc = sp.knotC, dk = kn.dead ? 0.7 : 1;
               let ke = Math.min(1, (1 - kr) * 6); // soft edge
               const kR = kc[0] * ring * dk, kG = kc[1] * ring * dk, kB = kc[2] * ring * dk;
               R += (kR - R) * ke; G += (kG - G) * ke; B += (kB - B) * ke;
@@ -414,17 +416,17 @@
         sheetColumn(S, uu, r, phi, img.data, n * 4, k * 4);
       }
       tile.ctx.putImageData(img, u - ti * TILE + 1, 0);
-      tile.dirty = true;
+      tile.dirty = true; tile.ver++;
       // padding copies across tile seams
       if (!padImg) padImg = tile.ctx.createImageData(1, H);
       if (u === ti * TILE && ti > 0) {
         for (let j = 0; j < H; j++) for (let c = 0; c < 4; c++) padImg.data[j * 4 + c] = img.data[j * n * 4 + c];
-        const prev = getTile(S, ti - 1); prev.ctx.putImageData(padImg, TILE + 1, 0); prev.dirty = true;
+        const prev = getTile(S, ti - 1); prev.ctx.putImageData(padImg, TILE + 1, 0); prev.dirty = true; prev.ver++;
       }
       if (tEnd === (ti + 1) * TILE) {
         const k = n - 1;
         for (let j = 0; j < H; j++) for (let c = 0; c < 4; c++) padImg.data[j * 4 + c] = img.data[(j * n + k) * 4 + c];
-        const nx = getTile(S, ti + 1); nx.ctx.putImageData(padImg, 0, 0); nx.dirty = true;
+        const nx = getTile(S, ti + 1); nx.ctx.putImageData(padImg, 0, 0); nx.dirty = true; nx.ver++;
       }
       u = tEnd;
     }

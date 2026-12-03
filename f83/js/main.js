@@ -102,7 +102,7 @@
     A2: () => ({ tx: 0.22, ty: 0.98, tz: 0.6, az: 0.44, el: 0.22, d: 2.75, fs: 1 }),
     D: () => ({ tx: 2.2, ty: 0.85, tz: 0.6, az: 1.0, el: 0.32, d: 4.5, fs: 1 }),
     D1: () => ({ tx: 0.05, ty: 0.62, tz: 0.45, az: 0.12, el: 0.42, d: 2.3, fs: 1 }),
-    Load: () => ({ tx: -0.4, ty: 1.0, tz: 0.55, az: 0.50, el: 0.26, d: 4.2, fs: 1 })
+    Load: () => ({ tx: -1.5, ty: 1.0, tz: 0.7, az: -0.4, el: 0.40, d: 5.0, fs: 1 })
   };
   function camGo(name, dur) {
     camFrom = Object.assign({}, camCur);
@@ -360,8 +360,9 @@
         break;
       }
       case 'rest': {
-        S.cue = S.pt > 12 ? 1 : 0;
+        S.cue = S.pt > 22 ? 1 : 0;
         if (S.pt > 6 && S.camShot === 'D1') camGo('D', 9);
+        if (S.pt > 19 && S.camShot === 'D') camGo('Load', 6);
         if (S.pt > (qs.has('restlen') ? parseFloat(qs.get('restlen')) : 50)) setPhase('reload');
         break;
       }
@@ -650,6 +651,28 @@
     return y;
   }
 
+  // lazily built half/quarter-resolution copies of a sheet tile (rebuilt at most ~3x per second while growing)
+  function tileMip(tile, lv) {
+    const mp = tile.mips || (tile.mips = []);
+    let e = mp[lv];
+    if (!e) e = mp[lv] = { canvas: null, ctx: null, pattern: null, ver: -1, t: -9 };
+    const srcE = lv === 1 ? null : tileMip(tile, lv - 1);
+    const want = srcE ? srcE.ver : tile.ver;
+    if (e.ver !== want && (e.ver < 0 || S.t - e.t > 0.35 || srcE)) {
+      const src = srcE ? srcE.canvas : tile.canvas;
+      if (!e.canvas) {
+        e.canvas = F.makeCanvas(Math.ceil(src.width / 2), Math.ceil(src.height / 2));
+        e.ctx = e.canvas.getContext('2d');
+        e.ctx.imageSmoothingEnabled = true; e.ctx.imageSmoothingQuality = 'high';
+      }
+      e.ctx.clearRect(0, 0, e.canvas.width, e.canvas.height);
+      e.ctx.drawImage(src, 0, 0, src.width / 2, src.height / 2);
+      e.pattern = ctx.createPattern(e.canvas, 'no-repeat');
+      e.ver = want; e.t = S.t;
+    }
+    return e;
+  }
+
   function drawSheet() {
     if (!S.sheetOn) return;
     const Sh = S.sheet;
@@ -681,13 +704,40 @@
       const m = S.pLead - sp_[i];
       for (let k = 0; k < 3; k++) {
         const y = pp.y + sheetWave(sp_[i], m, zs[k]);
-        sd[i] = cam.proj(pp.x, y, zs[k], P);
+        const dk = cam.proj(pp.x, y, zs[k], P);
+        if (k === 0 || dk < sd[i]) sd[i] = dk; // nearest of the three: a sample is usable only if all are in front
         sx[i * 3 + k] = P[0]; sy[i * 3 + k] = P[1];
         if (k === 0) sNear[i] = y;
       }
     }
     // textured or flat segments
-    let flatRun = -1;
+    let flatRun = -1, litA = -1, litB = -1;
+    const litOverlay = (a, b) => {
+      // one polygon over samples a..b with a gradient of the lamp falloff along the ribbon
+      const ax = sx[a * 3 + 1], ay = sy[a * 3 + 1], bx = sx[b * 3 + 1], by = sy[b * 3 + 1];
+      const L2 = (bx - ax) * (bx - ax) + (by - ay) * (by - ay);
+      if (L2 < 4) return;
+      const g = ctx.createLinearGradient(ax, ay, bx, by);
+      const nst = Math.min(18, b - a);
+      let lastT = -1;
+      for (let q = 0; q <= nst; q++) {
+        const i = a + Math.round((b - a) * q / nst);
+        let t = ((sx[i * 3 + 1] - ax) * (bx - ax) + (sy[i * 3 + 1] - ay) * (by - ay)) / L2;
+        t = F.clamp(t, 0, 1);
+        if (t <= lastT) continue;
+        lastT = t;
+        const pp = pathAt(sp_[i]);
+        const k = F.lamb(0, 1, 0) * F.spot(pp.x, pp.y, LZ / 2) * 0.92;
+        const sh = F.clamp(1 - k, -0.25, 0.6);
+        g.addColorStop(t, sh > 0 ? 'rgba(20,12,6,' + (sh * 0.8).toFixed(3) + ')' : 'rgba(255,240,220,' + (-sh * 0.5).toFixed(3) + ')');
+      }
+      ctx.beginPath();
+      for (let i = a; i <= b; i++) i === a ? ctx.moveTo(sx[i * 3], sy[i * 3]) : ctx.lineTo(sx[i * 3], sy[i * 3]);
+      for (let i = b; i >= a; i--) ctx.lineTo(sx[i * 3 + 2], sy[i * 3 + 2]);
+      ctx.closePath();
+      ctx.fillStyle = g;
+      ctx.fill();
+    };
     const flush = (a, b) => { // flat polygon from sample a..b
       if (b <= a) return;
       const ma = S.pLead - sp_[a], mb = S.pLead - sp_[b];
@@ -708,9 +758,15 @@
       ctx.fill();
     };
     for (let i = 0; i < n - 1; i++) {
-      if (sd[i] <= cam.near || sd[i + 1] <= cam.near) continue;
+      if (sd[i] <= cam.near || sd[i + 1] <= cam.near) {
+        // behind the camera: close any open run so no polygon spans an unprojectable sample
+        if (flatRun >= 0) { if (sd[i] > cam.near && i > flatRun) flush(flatRun, i); flatRun = -1; }
+        if (litA >= 0) { litOverlay(litA, litB); litA = -1; }
+        continue;
+      }
       const far = sd[i] > 13 || Math.hypot(sx[i * 3 + 3] - sx[i * 3], sy[i * 3 + 3] - sy[i * 3]) < 2.5 * scale;
       if (far) {
+        if (litA >= 0) { litOverlay(litA, litB); litA = -1; }
         if (flatRun < 0) flatRun = i;
         if (i - flatRun >= 8) { flush(flatRun, i); flatRun = i; }
         continue;
@@ -723,6 +779,13 @@
       const tile = Sh.tiles[ti];
       if (!tile) continue;
       if (tile.dirty || !tile.pattern) { tile.pattern = ctx.createPattern(tile.canvas, 'no-repeat'); tile.dirty = false; }
+      // texel footprint -> mip level (pre-filtered copies avoid shimmering stripes far away)
+      const segPx = Math.hypot(sx[i * 3 + 4] - sx[i * 3 + 1], sy[i * 3 + 4] - sy[i * 3 + 1]) / Math.max(1e-3, (ma - mb) * PX);
+      const widPx = Math.hypot(sx[i * 3 + 2] - sx[i * 3], sy[i * 3 + 2] - sy[i * 3]) / TEXH;
+      const fp = Math.min(segPx, widPx);
+      const lv = fp < 0.22 ? 2 : fp < 0.45 ? 1 : 0;
+      const lvE = lv ? tileMip(tile, lv) : null;
+      const tpat = lvE ? lvE.pattern : tile.pattern, tcan = lvE ? lvE.canvas : tile.canvas, tsc = lvE ? 1 << lv : 1;
       const ua = ma * PX - ti * TILE + 1, ub = mb * PX - ti * TILE + 1;
       for (let half = 0; half < 2; half++) {
         const k0 = half, k1 = half + 1;
@@ -747,29 +810,35 @@
         ctx.moveTo(Ax - ex, Ay - ey); ctx.lineTo(Bx + ex, By + ey); ctx.lineTo(Cx + fx + hx, Cy + fy + hy); ctx.lineTo(Dx - fx + gx, Dy - fy + gy);
         ctx.closePath();
         if (patOK) {
-          tile.pattern.setTransform(new DOMMatrix([Dux, Duy, Dvx, Dvy, Ox, Oy]));
-          ctx.fillStyle = tile.pattern;
+          tpat.setTransform(new DOMMatrix([Dux * tsc, Duy * tsc, Dvx * tsc, Dvy * tsc, Ox, Oy]));
+          ctx.fillStyle = tpat;
           ctx.fill();
         } else {
           ctx.save(); ctx.clip();
-          ctx.setTransform(Dux, Duy, Dvx, Dvy, Ox, Oy);
-          ctx.drawImage(tile.canvas, 0, 0);
+          ctx.setTransform(Dux * tsc, Duy * tsc, Dvx * tsc, Dvy * tsc, Ox, Oy);
+          ctx.drawImage(tcan, 0, 0);
           ctx.restore();
         }
       }
-      // lighting overlay (curvature + lamp falloff)
-      {
+      // lighting overlay: per segment on the curved part, merged gradient on the conveyor part
+      if (pa < path.pF + 0.02) {
         const pp = pathAt((pa + pb) / 2);
         const nx = -pp.ty, ny = pp.tx;
         const k = F.lamb(nx, ny, 0) * F.spot(pp.x, pp.y, LZ / 2) * 0.92;
         const sh = F.clamp(1 - k, -0.25, 0.6);
+        let ex = sx[i * 3 + 4] - sx[i * 3 + 1], ey = sy[i * 3 + 4] - sy[i * 3 + 1];
+        const el = Math.hypot(ex, ey) || 1; ex = ex / el * 0.6 * scale; ey = ey / el * 0.6 * scale;
         ctx.beginPath();
-        ctx.moveTo(sx[i * 3], sy[i * 3]); ctx.lineTo(sx[i * 3 + 3], sy[i * 3 + 3]);
-        ctx.lineTo(sx[i * 3 + 5], sy[i * 3 + 5]); ctx.lineTo(sx[i * 3 + 2], sy[i * 3 + 2]); ctx.closePath();
+        ctx.moveTo(sx[i * 3] - ex, sy[i * 3] - ey); ctx.lineTo(sx[i * 3 + 3] + ex, sy[i * 3 + 3] + ey);
+        ctx.lineTo(sx[i * 3 + 5] + ex, sy[i * 3 + 5] + ey); ctx.lineTo(sx[i * 3 + 2] - ex, sy[i * 3 + 2] - ey); ctx.closePath();
         ctx.fillStyle = sh > 0 ? 'rgba(20,12,6,' + (sh * 0.8).toFixed(3) + ')' : 'rgba(255,240,220,' + (-sh * 0.5).toFixed(3) + ')';
         ctx.fill();
+      } else {
+        if (litA < 0) litA = i;
+        litB = i + 1;
       }
     }
+    if (litA >= 0) litOverlay(litA, litB);
     if (flatRun >= 0) flush(flatRun, n - 1);
 
     // near edge thickness line
@@ -887,21 +956,21 @@
 
   function drawControlPanel() {
     const C = F.COL;
-    const X = -2.3;
-    F.box(ctx, cam, X - 0.05, X + 0.05, 0, 1.0, -0.75, -0.65, [60, 62, 64]);
-    F.prism(ctx, cam, [[X - 0.2, 1.0], [X + 0.2, 1.0], [X + 0.2, 1.32], [X - 0.2, 1.32]], -0.8, -0.6, [176, 146, 52]);
+    const X = -2.05, Z = -1.3;
+    F.box(ctx, cam, X - 0.05, X + 0.05, 0, 1.0, Z - 0.05, Z + 0.05, [60, 62, 64]);
+    F.prism(ctx, cam, [[X - 0.2, 1.0], [X + 0.2, 1.0], [X + 0.2, 1.32], [X - 0.2, 1.32]], Z - 0.1, Z + 0.1, [176, 146, 52]);
     const on = S.phase !== 'idle' && S.phase !== 'rest';
     const btns = [[X - 0.1, 1.2, on ? [90, 230, 110] : [40, 90, 50]], [X + 0.04, 1.2, [170, 40, 34]]];
     for (const b of btns) {
-      const d = cam.proj(b[0], b[1], -0.805, P);
+      const d = cam.proj(b[0], b[1], Z - 0.105, P);
       if (d <= cam.near) continue;
       const r = cam.f * 0.035 / d;
       ctx.fillStyle = F.rgb(b[2][0], b[2][1], b[2][2]);
       ctx.beginPath(); ctx.arc(P[0], P[1], r, 0, TAU); ctx.fill();
     }
     // beacon light on top
-    F.rod(ctx, cam, X, 1.32, -0.7, X, 1.4, -0.7, 0.012, [60, 62, 64], false);
-    const d = cam.proj(X, 1.44, -0.7, P);
+    F.rod(ctx, cam, X, 1.32, Z, X, 1.4, Z, 0.012, [60, 62, 64], false);
+    const d = cam.proj(X, 1.44, Z, P);
     if (d > cam.near) {
       const r = cam.f * 0.05 / d;
       ctx.fillStyle = on ? (Math.sin(S.t * 6) > 0 ? '#ffb43a' : '#9a5a18') : '#4a3a22';
@@ -1032,20 +1101,26 @@
   }
 
   function drawCues() {
-    // pulsing "touch" rings: on the log before start, on the waiting log after the show
+    // pulsing "touch" glow: on the log before the first start, on the waiting log after the show
     let tx = null, ty = null, rr = 0;
     if (S.phase === 'idle' && S.cycle === 0 && S.pt > 1.2 && !started) {
-      if (cam.proj(0, AY, 0, P) > cam.near) { tx = P[0]; ty = P[1]; rr = cam.f * 0.2 / cam.depth(0, AY, 0); }
+      if (cam.proj(0, AY, 0, P) > cam.near) { tx = P[0]; ty = P[1]; rr = cam.f * S.log.maxR * 1.05 / cam.depth(0, AY, 0); }
     } else if (S.phase === 'rest' && S.cue && S.next) {
       const pos = nextLogPos(S.next.L);
-      if (cam.proj(pos[0], pos[1], 0, P) > cam.near) { tx = P[0]; ty = P[1]; rr = cam.f * 0.28 / cam.depth(pos[0], pos[1], 0); }
+      if (cam.proj(pos[0], pos[1], 0, P) > cam.near) { tx = P[0]; ty = P[1]; rr = cam.f * S.next.L.maxR * 1.05 / cam.depth(pos[0], pos[1], 0); }
     }
     if (tx !== null) {
+      const pulse = 0.5 + 0.5 * Math.sin(S.t * 3.2);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.18 + 0.16 * pulse;
+      ctx.drawImage(F.Scene.glow, tx - rr * 1.5, ty - rr * 1.5, rr * 3, rr * 3);
+      ctx.restore();
       for (let k = 0; k < 2; k++) {
-        const q = ((S.t * 0.6 + k * 0.5) % 1);
-        ctx.strokeStyle = 'rgba(255,246,220,' + (0.55 * (1 - q)).toFixed(3) + ')';
-        ctx.lineWidth = 3 * scale * (1 - q) + 1;
-        ctx.beginPath(); ctx.arc(tx, ty, rr * (0.5 + q * 0.9), 0, TAU); ctx.stroke();
+        const q = ((S.t * 0.55 + k * 0.5) % 1);
+        ctx.strokeStyle = 'rgba(255,240,205,' + (0.6 * (1 - q) * (1 - q)).toFixed(3) + ')';
+        ctx.lineWidth = (5 * (1 - q) + 1.5) * scale;
+        ctx.beginPath(); ctx.arc(tx, ty, rr * (1.02 + q * 0.55), 0, TAU); ctx.stroke();
       }
     }
     for (const t of S.taps) {
@@ -1085,7 +1160,7 @@
   let last = 0, acc = 0;
   const STEP = 1 / 120;
   const perf = window.__f83.perf;
-  let slowT = 0;
+  let slowT = 0, runT = 0;
   function frame(ts) {
     requestAnimationFrame(frame);
     if (!last) last = ts;
@@ -1100,9 +1175,11 @@
     perf.avg = perf.avg * 0.95 + dt * 1000 * 0.05;
     perf.draw = perf.draw * 0.95 + (t1 - t0) * 0.05;
     // adaptive resolution: if frames are consistently slow, render fewer pixels
-    if (perf.frame > 90 && perf.avg > 26 && scale > 0.75) {
+    // (time based, so it also reacts on very slow devices; ignores the first second after boot/resize)
+    runT += dt;
+    if (runT > 1 && perf.avg > 26 && scale > 0.6) {
       slowT += dt;
-      if (slowT > 2) { scaleCap = Math.max(0.75, scale * 0.85); resize(); slowT = 0; perf.avg = 16; }
+      if (slowT > 1.5) { scaleCap = Math.max(0.6, scale * 0.82); resize(); slowT = 0; runT = 0; perf.avg = 16; }
     } else slowT = 0;
   }
 

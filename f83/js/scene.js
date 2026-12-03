@@ -233,6 +233,28 @@
     }
     g.putImageData(im, 0, 0);
     Scene.concrete = c;
+    // stacked veneer edge texture
+    const st = F.makeCanvas(128, 256), sg = st.getContext('2d');
+    const sim = sg.createImageData(128, 256);
+    const rr = F.rng(5);
+    let y = 0;
+    while (y < 256) {
+      const hgt = 2 + ((rr() * 3) | 0);
+      const base = 0.82 + rr() * 0.25;
+      const off = rr() * 40;
+      for (let yy = y; yy < Math.min(256, y + hgt); yy++) {
+        for (let x = 0; x < 128; x++) {
+          const edge = yy === y ? 0.62 : 1;
+          const n = 0.92 + 0.1 * F.vnoise((x + off) / 6, yy * 0.3, 9);
+          const v = base * edge * n;
+          const o = (yy * 128 + x) * 4;
+          sim.data[o] = 222 * v; sim.data[o + 1] = 190 * v; sim.data[o + 2] = 146 * v; sim.data[o + 3] = 255;
+        }
+      }
+      y += hgt;
+    }
+    sg.putImageData(sim, 0, 0);
+    Scene.stackTex = st;
     // veneer stacks in background (positions)
     const r = F.rng(77);
     Scene.stacks = [];
@@ -360,30 +382,85 @@
     ctx.fill();
   };
 
-  Scene.stack = function (ctx, cam, s) {
-    const h = haze(cam, s.x, 0.5, s.z);
-    // pallet
-    F.box(ctx, cam, s.x, s.x + s.w, 0, 0.14, s.z, s.z + s.d, [92, 74, 54]);
-    // stack of veneer
-    const col = F.mix3([214, 186, 140], [196, 150, 104], s.hue);
-    F.box(ctx, cam, s.x + 0.03, s.x + s.w - 0.03, 0.14, 0.14 + s.h, s.z + 0.03, s.z + s.d - 0.03, col);
-    // layer lines on the front face
-    if (cam.pz < s.z) {
-      const dpt = cam.depth(s.x, 0.5, s.z);
-      if (dpt < 30) {
-        ctx.strokeStyle = 'rgba(80,60,40,' + (0.25 * (1 - h)).toFixed(3) + ')';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        const n = Math.min(14, Math.floor(s.h / 0.06));
-        for (let i = 1; i < n; i++) {
-          const y = 0.14 + (i / n) * s.h;
-          cam.proj(s.x + 0.03, y, s.z + 0.029, P); cam.proj(s.x + s.w - 0.03, y, s.z + 0.029, Q);
-          ctx.moveTo(P[0], P[1]); ctx.lineTo(Q[0], Q[1]);
-        }
-        ctx.stroke();
-      }
-    }
+  // map pattern onto a planar quad A(u0,v0) B(u1,v0) D(u0,v1); C = B + D - A in world space.
+  // The outline is the true projected (near-clipped) quad; only the texture mapping is affine.
+  const qa = new Float64Array(2), qb = new Float64Array(2), qd = new Float64Array(2), qpts = new Float64Array(12);
+  Scene.texQuad = function (ctx, cam, pats, A, B, D, tw, th, fallback) {
+    qpts[0] = A[0]; qpts[1] = A[1]; qpts[2] = A[2];
+    qpts[3] = B[0]; qpts[4] = B[1]; qpts[5] = B[2];
+    qpts[6] = B[0] + D[0] - A[0]; qpts[7] = B[1] + D[1] - A[1]; qpts[8] = B[2] + D[2] - A[2];
+    qpts[9] = D[0]; qpts[10] = D[1]; qpts[11] = D[2];
+    if (!F.polyPath(ctx, cam, qpts, 4)) return;
+    const ok = cam.proj(A[0], A[1], A[2], qa) > cam.near && cam.proj(B[0], B[1], B[2], qb) > cam.near && cam.proj(D[0], D[1], D[2], qd) > cam.near;
+    if (ok && pats) {
+      // pick a pre-filtered level so distant faces do not shimmer
+      const sv = Math.hypot(qd[0] - qa[0], qd[1] - qa[1]) / th, su = Math.hypot(qb[0] - qa[0], qb[1] - qa[1]) / tw;
+      const mn = Math.min(su, sv);
+      const lv = mn < 0.22 ? 2 : mn < 0.45 ? 1 : 0;
+      const pat = pats[lv], s = 1 << lv;
+      if (pat && pat.setTransform) {
+        pat.setTransform(new DOMMatrix([(qb[0] - qa[0]) / tw * s, (qb[1] - qa[1]) / tw * s, (qd[0] - qa[0]) / th * s, (qd[1] - qa[1]) / th * s, qa[0], qa[1]]));
+        ctx.fillStyle = pat;
+      } else ctx.fillStyle = fallback;
+    } else ctx.fillStyle = fallback;
+    ctx.fill();
   };
+  // half / quarter resolution copies of a texture (box-filtered by the browser)
+  Scene.mipChain = function (src, levels) {
+    const out = [src];
+    for (let i = 1; i <= levels; i++) {
+      const p = out[i - 1];
+      const c = F.makeCanvas(Math.max(1, Math.ceil(p.width / 2)), Math.max(1, Math.ceil(p.height / 2)));
+      const g = c.getContext('2d');
+      g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+      g.drawImage(p, 0, 0, p.width / 2, p.height / 2);
+      out.push(c);
+    }
+    return out;
+  };
+
+  Scene.stack = function (ctx, cam, s) {
+    const h = haze(cam, s.x + s.w / 2, 0.5, s.z);
+    const sp = F.spot(s.x + s.w / 2, 0.6, s.z);
+    // pallet
+    F.box(ctx, cam, s.x, s.x + s.w, 0, 0.14, s.z, s.z + s.d, [84, 68, 50]);
+    const x0 = s.x + 0.03, x1 = s.x + s.w - 0.03, y0 = 0.14, y1 = 0.14 + s.h, z0 = s.z + 0.03, z1 = s.z + s.d - 0.03;
+    const col = F.mix3([214, 186, 140], [196, 150, 104], s.hue);
+    // top sheet
+    pts.set([x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1]);
+    F.fillPoly(ctx, cam, pts.subarray(0, 12), F.shade(col, 1.0 * sp, h, F.HAZE));
+    if (!Scene.stackPat) Scene.stackPat = Scene.mipChain(Scene.stackTex, 2).map((c) => ctx.createPattern(c, 'repeat'));
+    const tw = Scene.stackTex.width, th = Scene.stackTex.height;
+    const k = Math.min(1, 0.62 * sp);
+    ctx.save();
+    // front face (veneer edges)
+    if (cam.pz < z0) Scene.texQuad(ctx, cam, Scene.stackPat, [x0, y1, z0], [x1, y1, z0], [x0, y0, z0], tw * (s.w / 1.2), th * (s.h / 1.0), F.shade(col, 0.8, h, F.HAZE));
+    // side face
+    if (cam.px < x0) Scene.texQuad(ctx, cam, Scene.stackPat, [x0, y1, z1], [x0, y1, z0], [x0, y0, z1], tw * (s.d / 1.2), th * (s.h / 1.0), F.shade(col, 0.7, h, F.HAZE));
+    else if (cam.px > x1) Scene.texQuad(ctx, cam, Scene.stackPat, [x1, y1, z0], [x1, y1, z1], [x1, y0, z0], tw * (s.d / 1.2), th * (s.h / 1.0), F.shade(col, 0.7, h, F.HAZE));
+    ctx.restore();
+    // darken by light falloff + haze over the textured faces
+    const dark = 1 - k;
+    if (dark > 0.02 || h > 0.02) {
+      ctx.fillStyle = F.rgb(F.HAZE[0] * h, F.HAZE[1] * h, F.HAZE[2] * h, Math.min(0.85, dark * 0.8 + h * 0.8));
+      if (cam.pz < z0) { pts.set([x0, y1, z0, x1, y1, z0, x1, y0, z0, x0, y0, z0]); if (F.polyPath(ctx, cam, pts.subarray(0, 12))) ctx.fill(); }
+      if (cam.px < x0) { pts.set([x0, y1, z1, x0, y1, z0, x0, y0, z0, x0, y0, z1]); if (F.polyPath(ctx, cam, pts.subarray(0, 12))) ctx.fill(); }
+      else if (cam.px > x1) { pts.set([x1, y1, z0, x1, y1, z1, x1, y0, z1, x1, y0, z0]); if (F.polyPath(ctx, cam, pts.subarray(0, 12))) ctx.fill(); }
+    }
+    // strapping bands
+    ctx.strokeStyle = F.rgb(30 * sp, 30 * sp, 34 * sp, 0.8 * (1 - h));
+    ctx.lineWidth = Math.max(1, cam.f * 0.02 / Math.max(1, cam.depth(s.x, 0.5, s.z)));
+    ctx.beginPath();
+    for (const fx of [0.25, 0.75]) {
+      const xb = x0 + (x1 - x0) * fx;
+      cam.proj(xb, y0, z0 - 0.002, P); cam.proj(xb, y1 + 0.002, z0 - 0.002, Q);
+      ctx.moveTo(P[0], P[1]); ctx.lineTo(Q[0], Q[1]);
+      cam.proj(xb, y1 + 0.002, z1, P);
+      ctx.lineTo(P[0], P[1]);
+    }
+    ctx.stroke();
+  };
+
 
   // overhead lamps & window light shafts (drawn late, additive feel)
   Scene.drawLights = function (ctx, cam, W, H, light) {
