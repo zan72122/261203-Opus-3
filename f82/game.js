@@ -207,7 +207,7 @@
     g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
   }
 
-  function drawPerson(c, armsUp, lap) {
+  function drawPerson(c, armsUp, lap, fast) {
     const g = crx, x = c.x, y = c.y, w = c.w, h = c.h, s = c.sh;
     g.clearRect(x, y, w, h);
     const lift = c.ola ? h * 0.1 : 0;
@@ -231,6 +231,12 @@
       g.fillRect(bx + bw - aw + (aw >> 1), top, aw, Math.max(1, aw));
     }
     g.fillStyle = SKINS[c.skin][s];
+    if (fast) { // アニメーション中の簡易版（円を描かない）
+      g.fillRect(hx - hr, hy - hr, hr * 2, hr * 2);
+      g.fillStyle = c.cap >= 0 ? SHIRTS[c.cap][Math.max(0, s - 1)] : HAIRS[c.hair][s];
+      g.fillRect(hx - hr, hy - hr * 1.15, hr * 2, hr * 0.9);
+      return;
+    }
     disc(g, hx, hy, hr);
     if (c.cap >= 0) {
       g.fillStyle = SHIRTS[c.cap][Math.max(0, s - 1)];
@@ -258,7 +264,7 @@
   // 人は開始時に1回だけ描き、あとはカードだけ重ねる（大勢が一斉にあげても軽い）
   function drawRaise(c, p, full) {
     const e = 1 - Math.pow(1 - p, 3);
-    if (full) drawPerson(c, true, false);
+    if (full) drawPerson(c, true, false, true);
     const w = c.w, h = c.h;
     const cw = lerp(w * 0.42, w - 2 * c.mx, e), ch = lerp(h * 0.16, h - 2 * c.my, e);
     const cy = lerp(c.y + h * 0.78, c.y + c.my, e);
@@ -311,7 +317,7 @@
   }
 
   function startLower(c) {
-    c.st = LOWER; c.to = c.col; c.t0 = now; c.dur = 0.45 + rand() * 0.15;
+    c.st = LOWER; c.to = c.col; c.t0 = now; c.dur = 0.36 + rand() * 0.12;
     active.push(c); startsThisFrame++;
   }
 
