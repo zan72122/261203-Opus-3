@@ -148,6 +148,7 @@
     G.parked = false;
     G.hints = [];
     G.idleT = 0;
+    G.focus = null;
     G.pouring = false;
     TR.st = 'away';
     TR.lag = 0;
@@ -199,7 +200,7 @@
   const camS = { x: 0, y: 0, z: 0, yh: 0.38 };
   function followTarget() {
     const dir = Math.cos(comb.th) >= 0 ? 1 : -1;
-    let tx = comb.x + dir * 0.6;
+    let tx = comb.x + dir * 3; // look a little ahead: stones show up in time
     const inside = comb.x > WL.X0 + 3 && comb.x < WL.X1 - 3 && !G.wp;
     tx = inside ? F.clamp(tx, WL.X0 + 3, WL.X1 - 3) : F.clamp(tx, WL.X0 - 16, WL.X1 + 14);
     let D = 17.5, y = 4.7;
@@ -207,10 +208,25 @@
       // look down into the trailer from higher up
       D = 25;
       y = 9.5;
-      tx = comb.x - 1.5 * dir;
+      tx = comb.x + 1.2 * dir;
     }
     if (comb.z < WL.Z0) D = 15; // out on the road / meadow: come a bit closer
-    return { x: tx, y: y, z: comb.z - D, yh: cam.portrait ? 0.4 : 0.37 };
+    let z = comb.z - D;
+    if (G.focus && G.focus.t > 0 && !(G.jam && !G.jam.freed)) {
+      // the child is busy with something on the ground: keep it in view for a while
+      const f = G.focus;
+      const hw = (cam.W * 0.5 / cam.f0) * Math.max(8, f.z - z) * 0.5;
+      tx = F.clamp(tx, f.x - hw, f.x + hw);
+      z = Math.min(z, f.z - 10);
+    }
+    if (G.jam && !G.jam.freed) {
+      // stuck: come in close to the header so the stone is easy to find
+      D = 13.5;
+      y = 4.4;
+      tx = comb.x + dir * 2.2;
+      z = comb.z - D;
+    }
+    return { x: tx, y: y, z: z, yh: cam.portrait ? 0.4 : 0.37 };
   }
   function setCamera(dt, snap) {
     const ft = followTarget();
@@ -334,6 +350,7 @@
     }
     return true;
   }
+  const jammed = () => G.jam && !G.jam.freed;
   function updateTractor(dt) {
     const st = comb.st;
     const busy = !!G.path || G.stall;
@@ -357,6 +374,7 @@
         break;
       case 'come':
         if (!TR.forced && !sideClear()) TR.lag += dt * 2.5;
+        else if (jammed()) TR.lag = Math.max(11, TR.lag - dt * 3.6);
         else TR.lag -= dt * (G.v > 0.2 ? 3.6 : 5);
         if (TR.lag <= 0) {
           TR.lag = 0;
@@ -371,6 +389,7 @@
         TR.alongT += dt;
         const bad = (!TR.forced && !sideClear()) || Math.abs(G.omega) > 0.18 || (G.path && G.path.cur.turn);
         if (bad) TR.lag += dt * 2.2;
+        else if (jammed()) TR.lag = Math.min(11, TR.lag + dt * 3); // back off so the stuck stone can be seen
         else TR.lag = Math.max(0, TR.lag - dt * 2.5);
         if (TR.lag > 30) { TR.st = 'away'; trac.hidden = true; }
         // the driver unloads by himself if nobody does it for a while
@@ -422,7 +441,7 @@
     if (G.aug.want && st.swing > 0.97) {
       const sp = F.xLocal(comb, st.spoutLocal, []);
       G.spoutW = sp;
-      if (st.fill > 0.004) {
+      if (st.fill > 0.004 && !G.aug.wasEmpty) {
         G.aug.emptyT = 0;
         const d = Math.min(st.fill, POUR * dt);
         st.fill -= d;
@@ -831,6 +850,7 @@
     S.time = G.clock;
     FD.wind = 0.75 + 0.35 * Math.sin(G.clock * 0.21) + 0.15 * Math.sin(G.clock * 0.53 + 1);
     G.shake = Math.max(0, G.shake - dt * 2);
+    if (G.focus) G.focus.t -= dt;
     UI.updatePops(dt);
     IT.update(dt);
     FX.updateSky(dt);
@@ -846,8 +866,11 @@
     if (G.phase === 'play') {
       G.introK = Math.min(1, G.introK + dt / 6.5);
       // throttle: holding speeds up gradually; letting go slows down gently
-      if (G.hold && !G.stall) G.thr = Math.min(1, G.thr + dt * 0.45);
-      else G.thr = Math.max(0, G.thr - dt * 0.1);
+      // (let go above the middle and it settles back to a comfortable cruise;
+      //  below that it drifts down slowly, so a touch now and then keeps it "just right")
+      if (G.hold && !G.stall) G.thr = Math.min(1, G.thr + dt * 0.42);
+      else if (G.thr > 0.5) G.thr = Math.max(0.5, G.thr - dt * 0.2);
+      else G.thr = Math.max(0, G.thr - dt * 0.035);
       // header up / down
       st.hdrA += F.clamp((G.hdrUp ? 0.3 : 0) - st.hdrA, -dt * 0.5, dt * 0.5);
       st.reelOn = G.stall ? 0 : G.hdrUp ? 0.15 : 1;
@@ -1350,6 +1373,10 @@
     ['header', [2.4, 4.9, 0, 1.5, -4.15, 4.15], true],
     ['body', [-5.6, 2.4, 0, 2.6, -1.3, 1.3], false],
   ];
+  function insideCombine(X, Y) {
+    for (const [, box, hdr] of REG) if (hullDist(hullOf(comb, box, hdr), X, Y) === 0) return true;
+    return false;
+  }
   function hitCombine(X, Y) {
     let best = null, bd = 34;
     for (const [id, box, hdr] of REG) {
@@ -1364,6 +1391,20 @@
         const p = projW([a[0] + (b[0] - a[0]) * (i / 6), a[1] + (b[1] - a[1]) * (i / 6), a[2] + (b[2] - a[2]) * (i / 6)]);
         if (p && Math.hypot(p[0] - X, p[1] - Y) < Math.max(30, 0.5 * p[2])) return 'tank';
       }
+    }
+    return best;
+  }
+  // things standing on the ground are tapped where they are seen, not just at their foot
+  function pickScreen(list, X, Y, hgt, rad, filt) {
+    let best = null, bd = 1e9;
+    for (const o of list) {
+      if (filt && !filt(o)) continue;
+      const p = projW([o.x, 0, o.z]);
+      if (!p) continue;
+      const H = (typeof hgt === 'function' ? hgt(o) : hgt) * p[2], R = rad * p[2] + 26;
+      if (X < p[0] - R || X > p[0] + R || Y < p[1] - H - 26 || Y > p[1] + 0.3 * R + 10) continue;
+      const d = Math.hypot(X - p[0], Y - (p[1] - H * 0.5));
+      if (d < bd) { bd = d; best = o; }
     }
     return best;
   }
@@ -1383,7 +1424,13 @@
     if (G.phase !== 'play') return;
     G.idleT = 0;
     const st = comb.st;
-    const reg = hitCombine(X, Y);
+    let reg = hitCombine(X, Y);
+    // a stone right in front of the header wins over a near miss on the machine
+    if (reg && !insideCombine(X, Y)) {
+      const g0 = screenToGround(X, Y);
+      const loose = (o) => o.st === 'field' || o.st === 'loose';
+      if (pickScreen(IT.stones, X, Y, 1.6, 0.8, loose) || IT.nearest(IT.stones, g0[0], g0[1], 2.4 * Math.max(1, (g0[1] - cam.z) / 22), loose)) reg = null;
+    }
     if (reg) {
       if (reg === 'header') {
         if (G.jam && !G.jam.freed) { tapStuckStone(); return; }
@@ -1424,7 +1471,8 @@
     const gx = g[0], gz = g[1];
     const pick = (r) => r * Math.max(1, (gz - cam.z) / 22);
     // a stone in the crop: lift it out before the combine gets there
-    const stone = IT.nearest(IT.stones, gx, gz, pick(2.4), (o) => o.st === 'field' || o.st === 'loose');
+    const loose = (o) => o.st === 'field' || o.st === 'loose';
+    const stone = pickScreen(IT.stones, X, Y, (o) => (o.st === 'field' ? 1.6 : 0.6), 0.8, loose) || IT.nearest(IT.stones, gx, gz, pick(2.4), loose);
     if (stone) {
       const was = stone.st;
       stone.st = 'flying';
@@ -1455,6 +1503,7 @@
           FX.sparks(w[0], w[1], w[2], 1, 0.5);
         });
       }
+      G.focus = { x: ear.x, z: ear.z, t: 4 };
       outcome('glean', () => [ear.x, 2, ear.z]);
       return;
     }
@@ -1474,13 +1523,15 @@
         } : null);
       }
       AU.collect(0);
+      G.focus = { x: pile.x, z: pile.z, t: 4 };
       outcome('scoop', () => [pile.x, 2, pile.z]);
       return;
     }
     // straw: pile it up, and the rhythm of the taps decides the shape
-    const heap = IT.nearest(IT.heaps, gx, gz, pick(1.9));
+    const heap = pickScreen(IT.heaps, X, Y, IT.heapH, 0.9) || IT.nearest(IT.heaps, gx, gz, pick(1.9));
     if (heap) {
       const id = IT.tapHeap(heap, G.clock);
+      G.focus = { x: heap.x, z: heap.z, t: 5 };
       AU.rustle(heap.n);
       for (let i = 0; i < 4; i++) FX.add('straw', heap.x + (Math.random() - 0.5), 0.8 + Math.random() * 0.8, heap.z, (Math.random() - 0.5) * 2, 1.5, (Math.random() - 0.5), 1, 0.2);
       if (id) outcome(id, () => [heap.x, 3, heap.z]);
@@ -1500,6 +1551,7 @@
       if (have > 2) {
         const h = IT.addHeap(gx, gz);
         h.last = G.clock;
+        G.focus = { x: gx, z: gz, t: 5 };
         AU.rustle(0);
         for (let i = 0; i < 6; i++) FX.add('straw', gx + (Math.random() - 0.5) * 2, 0.3, gz + (Math.random() - 0.5), (Math.random() - 0.5), 2, 0, 0.8, 0.2);
         outcome('h-mound', () => [gx, 2.5, gz]);
@@ -1592,6 +1644,7 @@
     step: (sec, fn) => { const h = 1 / 30; for (let t = 0; t < sec; t += h) { if (fn) fn(t); update(h); } },
     tap: onTap,
     tapLocal: (p, hdr) => { const w = hdr ? F.xLocalH(comb, p, []) : F.xLocal(comb, p, []); const q = projW(w); if (q) onTap(q[0], q[1]); return q; },
+    proj: (w) => projW(w),
     tapWorld: (x, y, z) => { const q = projW([x, y, z]); if (q) onTap(q[0], q[1]); return q; },
     hit: hitCombine,
     draw: draw,

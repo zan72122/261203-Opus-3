@@ -370,8 +370,10 @@
 
   function drawPart(ctx, inst, part) {
     if (part.hide && part.hide()) return;
+    // hand-drawn bits project their own points: skip them when they come too close to the lens
+    const near = part.wc && part.wc[2] - cam.z < 3;
     if (part.custom) {
-      part.custom(ctx, inst, part);
+      if (!near) part.custom(ctx, inst, part);
       return;
     }
     const wv = part.wv, pc = part.wc;
@@ -392,7 +394,7 @@
           ctx.fill();
         }
       }
-      if (part.inner) part.inner(ctx, inst, part);
+      if (part.inner && !near) part.inner(ctx, inst, part);
     }
     for (let i = 0; i < faces.length; i++) {
       const f = faces[i];

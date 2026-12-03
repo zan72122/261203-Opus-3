@@ -59,7 +59,7 @@
     if (X < -80 || X > cam.W + 80) return;
     const L = lit();
     const wig = o.wig > 0 ? Math.sin(o.wig * 40) * 0.08 * o.wig : 0;
-    const r = o.r * s, h = (o.st === 'field' ? 1.05 : 0.55) * s;
+    const r = o.r * s * (o.st === 'field' ? 1.25 : 1), h = (o.st === 'field' ? 1.6 : 0.55) * s; // big enough to peek over the wheat
     ctx.save();
     ctx.translate(X, Y);
     ctx.rotate(wig);
@@ -91,7 +91,7 @@
       if (k > 0.05) {
         ctx.globalCompositeOperation = 'lighter';
         ctx.globalAlpha = k;
-        F.fx.drawTwinkle(ctx, X - r * 0.2, Y - h * 0.95, Math.max(6, 0.45 * s) * (0.6 + 0.4 * k), 'rgb(255,250,220)');
+        F.fx.drawTwinkle(ctx, X - r * 0.2, Y - h * 0.95, Math.max(9, 0.75 * s) * (0.6 + 0.4 * k), 'rgb(255,250,220)');
         ctx.globalAlpha = 1;
         ctx.globalCompositeOperation = 'source-over';
       }
@@ -169,6 +169,17 @@
         return 'h-mound';
     }
     return '';
+  };
+  // how tall it looks (for tapping it on screen)
+  IT.heapH = function (h) {
+    switch (h.shape) {
+      case 'mound': return Math.max(0.5, h.size * 0.7);
+      case 'cone': return 2.0;
+      case 'daruma': return 2.2;
+      case 'bunny': return 2.6;
+      case 'tower': case 'falling': return 0.9 + 0.55 * h.k;
+    }
+    return 0.4;
   };
   IT.heapSpecial = function (h) {
     return h.shape === 'cone' || h.shape === 'daruma' || h.shape === 'bunny' || h.shape === 'tower';
@@ -484,14 +495,15 @@
   };
   // items in front of the field (z < field start) are drawn by the caller after the verge grass
   IT.drawStuckStone = function (ctx, inst, lz, wig) {
-    const w = F.xLocalH(inst, [4.25, 0.32, lz], []);
+    const w = F.xLocalH(inst, [4.3, 0.5, lz], []);
     const p = proj(w[0], w[1], w[2]);
     if (!p) return;
     const L = lit();
-    const r = 0.36 * p[2];
+    const r = 0.5 * p[2];
+    const t = cam.clock || 0;
     ctx.save();
-    ctx.translate(p[0], p[1]);
-    ctx.rotate(Math.sin((cam.clock || 0) * 40) * 0.12 * wig);
+    ctx.translate(p[0], p[1] - Math.abs(Math.sin(t * 2.2)) * 0.06 * p[2]);
+    ctx.rotate(Math.sin(t * 40) * 0.12 * wig + Math.sin(t * 2.2) * 0.06);
     F.fx.drawRock(ctx, 0, 0, r, L);
     ctx.restore();
   };
