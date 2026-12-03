@@ -60,21 +60,29 @@
     const land = Wc >= Hc;
     const cols = land ? n : Math.ceil(n / 2);
     const rows = land ? 1 : 2;
-    const span = 0.98; // world units per slot
-    const s = Math.min((Wc * 0.88) / (cols * span), (Hc * (land ? 0.3 : 0.42)) / (rows * 0.9 + 0.3));
+    const span = land ? 0.92 : 0.98; // world units per slot
+    const rowGap = 1.0;
+    // sill (world): back edge at the wall, front edge towards the viewer, lip thickness
+    const sill = land ? { yb: 0.62, yf: -0.95, th: 0.11 } : { yb: 0.62 + rowGap, yf: -1.05, th: 0.11 };
+    const s = Math.min((Wc * (land ? 0.94 : 0.9)) / (cols * span), (Hc * (land ? 0.34 : 0.5)) / (rows * 0.9));
     cam.s = s;
     cam.ox = Wc / 2;
-    cam.oy = land ? Hc * 0.74 : Hc * 0.76;
+    cam.oy = land ? Hc * 0.72 : Hc * 0.7;
     st.cam = cam;
-    st.sillY = cam.oy - s * 0.65 * cam.sp; // back edge of the sill on screen
+    st.sill = sill;
+    st.sillY = cam.py(0, sill.yb, 0); // back edge of the sill on screen
+    st.frontY = cam.py(0, sill.yf, 0);
+    st.lipY = cam.py(0, sill.yf, -sill.th);
     const prevEnv = R.envMode;
     const geos = {};
     st.cups = S.cups.map((c, i) => {
       const m = F.MOLDS[c.mold];
       const key = 'g' + c.mold;
-      const col = i % cols, row = land ? 0 : Math.floor(i / cols);
-      const x = (col - (cols - 1) / 2) * span;
-      const y = row === 0 ? 0 : 0.8;
+      // portrait: one column per colour, star/heart in a checkerboard
+      const col = land ? i : Math.floor(i / 2);
+      const row = land ? 0 : (i + col) % 2;
+      const x = (col - (cols - 1) / 2) * span + (land ? 0 : (row ? -0.12 : 0.12));
+      const y = row * rowGap;
       if (!geos[key]) geos[key] = R.renderSprite({ mold: m, mode: 'cup', cam, scale: s * DPR, ss: 2, envMode: 1, wx: 0, wy: 0, wz: 0 });
       const spr = R.colorSprite(geos[key], F.COLORS[c.colorIdx], { glow: 1 });
       return { m, colorIdx: c.colorIdx, x, y, spr, hop: 0, t: Math.random() * 6, shadow: shadowMask(m, F.COLORS[c.colorIdx]), note: i };
@@ -178,21 +186,73 @@
     ctx.fillRect(wx0, wy0 + (wy1 - wy0) * 0.42, wx1 - wx0, fw * 0.8);
     ctx.fillStyle = 'rgba(0,0,0,0.06)';
     ctx.fillRect(wx0, wy0, wx1 - wx0, fw * 0.5);
-    // sill (white painted wood) — top surface and front edge
-    const sg = ctx.createLinearGradient(0, sillY, 0, Hc);
-    sg.addColorStop(0, '#f7f4ee');
-    sg.addColorStop(0.5, '#efe9df');
-    sg.addColorStop(1, '#e1d8ca');
+    // sill (white painted wood) — top surface, rounded front lip, wall below
+    const frontY = st.frontY, lipY = st.lipY;
+    const sg = ctx.createLinearGradient(0, sillY, 0, frontY);
+    sg.addColorStop(0, '#f2eee6');
+    sg.addColorStop(0.35, '#f8f5ef');
+    sg.addColorStop(1, '#fbf9f5');
     ctx.fillStyle = sg;
-    ctx.fillRect(0, sillY, Wc, Hc - sillY);
-    ctx.fillStyle = 'rgba(255,255,255,0.9)';
-    ctx.fillRect(0, sillY, Wc, 2);
-    // sunlight spilling over the sill
-    const lg = ctx.createLinearGradient(0, sillY, 0, Hc);
-    lg.addColorStop(0, 'rgba(255,240,200,0.35)');
-    lg.addColorStop(1, 'rgba(255,240,200,0)');
+    ctx.fillRect(0, sillY, Wc, frontY - sillY);
+    // faint reflection of the bright window in the glossy paint
+    const rg = ctx.createLinearGradient(0, sillY, 0, sillY + (frontY - sillY) * 0.45);
+    rg.addColorStop(0, 'rgba(200,228,250,0.35)');
+    rg.addColorStop(1, 'rgba(200,228,250,0)');
+    ctx.fillStyle = rg;
+    ctx.fillRect(wx0, sillY, wx1 - wx0, (frontY - sillY) * 0.45);
+    // crease where sill meets the window
+    ctx.fillStyle = 'rgba(120,100,80,0.18)';
+    ctx.fillRect(0, sillY - 1, Wc, 2);
+    // front lip (rounded edge catches the light, then the face turns away)
+    const lg2 = ctx.createLinearGradient(0, frontY - 3, 0, lipY);
+    lg2.addColorStop(0, '#ffffff');
+    lg2.addColorStop(0.25, '#f1ece4');
+    lg2.addColorStop(1, '#d9d0c2');
+    ctx.fillStyle = lg2;
+    ctx.fillRect(0, frontY - 3, Wc, lipY - frontY + 3);
+    // wall below the sill, in the sill's shadow
+    const wg = ctx.createLinearGradient(0, lipY, 0, Hc);
+    wg.addColorStop(0, '#c9bba6');
+    wg.addColorStop(0.12, '#e3d8c8');
+    wg.addColorStop(1, '#ece3d6');
+    ctx.fillStyle = wg;
+    ctx.fillRect(0, lipY, Wc, Hc - lipY);
+    // sunlight spilling over the sill top
+    const lg = ctx.createLinearGradient(0, sillY, 0, frontY);
+    lg.addColorStop(0, 'rgba(255,240,200,0.0)');
+    lg.addColorStop(1, 'rgba(255,240,200,0.25)');
     ctx.fillStyle = lg;
-    ctx.fillRect(0, sillY, Wc, Hc - sillY);
+    ctx.fillRect(0, sillY, Wc, frontY - sillY);
+  }
+
+  function drawGlare(ctx) {
+    // soft diagonal reflections on the glass, drawn over the sky only
+    const Wc = st.Wc, Hc = st.Hc;
+    const wx0 = Wc * 0.06, wx1 = Wc * 0.94, wy0 = Hc * 0.04, wy1 = st.sillY;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(wx0, wy0, wx1 - wx0, wy1 - wy0);
+    ctx.clip();
+    ctx.globalCompositeOperation = 'lighter';
+    const h = wy1 - wy0;
+    const bands = [[0.18, 0.09, 0.055], [0.3, 0.03, 0.045], [0.66, 0.07, 0.04], [0.76, 0.025, 0.035]];
+    for (const b of bands) {
+      const x = wx0 + (wx1 - wx0) * b[0];
+      const w = (wx1 - wx0) * b[1];
+      const g = ctx.createLinearGradient(x, 0, x + w, 0);
+      g.addColorStop(0, 'rgba(255,255,255,0)');
+      g.addColorStop(0.5, 'rgba(255,255,255,' + b[2] + ')');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(x + h * 0.35, wy0);
+      ctx.lineTo(x + w + h * 0.35, wy0);
+      ctx.lineTo(x + w - h * 0.1, wy1);
+      ctx.lineTo(x - h * 0.1, wy1);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   Fi.draw = function (ctx, DPR) {
@@ -206,6 +266,7 @@
       return;
     }
     drawRoom(ctx);
+    drawGlare(ctx);
     const cam = st.cam;
     D.dpr = DPR;
     // coloured light pools (cast towards the viewer)
