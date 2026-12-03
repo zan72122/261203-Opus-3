@@ -40,12 +40,22 @@ const N_W = 1.333, ETA = 1 / N_W;
 const LADDER_X = 4.6, LADDER_HW = 0.27;
 const LANE0 = 1.25, LANE_P = 2.5, LANE_HW = 0.125;
 const WX0 = -36, WX1 = 36;                         // far-wall texture span
+const LX = PX1 - PX0;
+// movable floor: depth below the deck at the left (x=PX0) and right (x=PX1) jack.  Stops on a grid.
+const LEVELS = [0.025, 0.42, 0.815, 1.21, 1.605, 2.0, 2.395, 2.79];
+const F_TOP = LEVELS[0], F_BOT = LEVELS[LEVELS.length - 1];
+const GUT_RATE = 0.15;      // what the overflow gutter swallows (m of pool depth / s)
+const HOSE_RATE = 0.085;    // per strength unit
+const DRAIN_RATE = 0.11;
+const DRX = -1.7, DRZ = 5.2, DR_R = 0.3;           // drain in the floor
+const REACH = 0.5;                                 // the hook pole reaches this far below the deck
 
 const SUN = (() => { const v = [0.30, -0.46, -0.84]; const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; })();
 const KY = -SUN[1] / -SUN[2];   // wall height gained per metre walked toward the far wall
 const KX = SUN[0] / -SUN[1];    // x shift per metre of height
 const SW = (() => { const hx = SUN[0] * ETA, hz = SUN[2] * ETA; return [hx, -Math.sqrt(1 - hx * hx - hz * hz), hz]; })();
 const GX = SW[0] / -SW[1], GZ = SW[2] / -SW[1]; // horizontal travel per metre of depth (in water)
+const GAX = SUN[0] / -SUN[1], GAZ = SUN[2] / -SUN[1]; // same, in air
 
 // window opening (analytic, 0/1)
 function winFn(wx, wy) {
@@ -423,7 +433,7 @@ const STEEL_C = [s2l(200), s2l(206), s2l(210)];
 // =====================================================================================
 let scale = 3, minScale = 2, maxScale = 5.5;
 let wCv = mk(1, 1), wCtx = wCv.getContext('2d'), wImg = null, wU32 = null, bw = 1, bh = 1;
-let WN = 0, WN0 = 0, interlace = false, field = 0, WIdx, WSx, WSz, WAx, WAz, WJxx, WJxz, WJzx, WJzz, WDx, WDy, WDz, WF0, WFx, WFz, WT, WSun, WAi, WAj, WAu, WAv, WAm, WGq, WGx, WGz, pixAng = 0.004;
+let WN = 0, WN0 = 0, interlace = false, field = 0, WIdx, WSx, WSz, WAx, WAz, WJxx, WJxz, WJzx, WJzz, WDx, WDy, WDz, WF0, WFx, WFz, WT, WSun, WAi, WAj, WAu, WAv, WAm, WIY, pixAng = 0.004;
 
 function refr(dx, dy, dz, nx, ny, nz, o) {
   const c1 = -(dx * nx + dy * ny + dz * nz);
@@ -469,7 +479,7 @@ function buildWater() {
   WIdx = new Int32Array(WN); WSx = F32(); WSz = F32(); WAx = F32(); WAz = F32();
   WJxx = F32(); WJxz = F32(); WJzx = F32(); WJzz = F32(); WDx = F32(); WDy = F32(); WDz = F32();
   WF0 = F32(); WFx = F32(); WFz = F32(); WT = F32(); WSun = F32();
-  WAi = new Int32Array(WN); WAj = new Int32Array(WN); WAu = F32(); WAv = F32(); WAm = F32(); WGq = new Int32Array(WN); WGx = F32(); WGz = F32();
+  WAi = new Int32Array(WN); WAj = new Int32Array(WN); WAu = F32(); WAv = F32(); WAm = F32(); WIY = F32();
   const eps = 0.02, ne = 1 / Math.sqrt(1 + eps * eps);
   for (let k = 0; k < WN; k++) {
     const o = k * 7;
@@ -500,10 +510,7 @@ function buildWater() {
     WAj[k] = ((a1 - a0 + 1024) | (((b1 - b0) * n + 32768) << 16)) >>> 0;
     WAu[k] = tx - ti; WAv[k] = tz - tj;
     WAm[k] = clamp(1.2 - fs * 3.2, 0.38, 1);   // distant water: average out the glitter (footprint filtering)
-    // ripple grid cell + bilinear weights
-    const gx = (sx - PX0) * INV_CELL, gz = (sz - PZ0) * INV_CELL;
-    const i0 = Math.min(NX - 2, gx | 0), j0 = Math.min(NZ - 2, gz | 0);
-    WGq[k] = i0 + j0 * NX; WGx[k] = gx - i0; WGz[k] = gz - j0;
+    WIY[k] = 1 / Math.max(1e-3, -dy);
   }
 }
 
@@ -512,13 +519,61 @@ function buildWater() {
 // =====================================================================================
 let now = 0;                       // seconds since start
 const st = {
-  D: D_DEEP, v: 0, pending: 0, phase: 0, arriveT: -1, firstTap: -1, lastTap: -1,
-  sunI: 0.3, taps: 0, auto: !QS.has('noauto'), nextDrip: 0,
+  phase: 0, arriveT: -1, sunI: 0.3, auto: !QS.has('noauto'), autoOn: false, nextDrip: 0,
+  D: D_DEEP,            // mean water depth (caustic focus, bubbles)
+  lastInput: -1, grade: -1, firstCmd: -1,
 };
-if (QS.has('p')) { const p = clamp(parseFloat(QS.get('p')) || 0, 0, 1); st.D = D_DEEP + (D_KIDS - D_DEEP) * p; if (p >= 1) { st.phase = 2; st.arriveT = -10; } }
-const progress = () => (D_DEEP - st.D) / (D_DEEP - D_KIDS);
+// the pool: two jacks under the movable floor, water volume (m of depth over the whole pool)
+const pool = {
+  Fl: D_DEEP, Fr: D_DEEP, Tl: D_DEEP, Tr: D_DEEP, vl: 0, vr: 0,
+  V: D_DEEP, Ls: 0, fa: D_DEEP, fb: 0, wetTop: 0,
+  hose: 0, hoseK: 1, wild: 0, plug: false, whirl: 0,
+  A1: 0, P1: 0, A2: 0, P2: 0, spillRate: 0, spillVis: 0,
+};
+function setFloor() { pool.fb = (pool.Fr - pool.Fl) / LX; pool.fa = pool.Fl - pool.fb * PX0; }
+function floorAt(x) { return pool.fa + pool.fb * x; }
+// water surface depth below the deck for the current volume (negative = too much water)
+function solveLevel() {
+  const Fl = pool.Fl, Fr = pool.Fr, lo = Math.min(Fl, Fr), hi = Math.max(Fl, Fr), mean = (Fl + Fr) / 2;
+  if (pool.V >= mean - lo) return mean - pool.V;
+  if (pool.V <= 0) return hi;
+  return hi - Math.sqrt(2 * pool.V * Math.max(1e-6, hi - lo));
+}
+(function debugStart() {
+  let F = D_DEEP;
+  if (QS.has('p')) { const p = clamp(parseFloat(QS.get('p')) || 0, 0, 1); F = D_DEEP + (D_KIDS - D_DEEP) * p; if (p >= 1) { st.phase = 2; st.arriveT = -10; } }
+  pool.Fl = pool.Fr = pool.Tl = pool.Tr = F; pool.V = F;
+  if (QS.has('fl')) pool.Fl = pool.Tl = parseFloat(QS.get('fl'));
+  if (QS.has('fr')) pool.Fr = pool.Tr = parseFloat(QS.get('fr'));
+  if (QS.has('v')) pool.V = parseFloat(QS.get('v'));
+  else if (QS.has('fl') || QS.has('fr')) pool.V = (pool.Fl + pool.Fr) / 2;
+  if (QS.has('plug')) pool.plug = true;
+  if (QS.has('fl') || QS.has('v')) { st.phase = 2; st.arriveT = -10; }
+  setFloor(); pool.Ls = Math.max(0, solveLevel()); pool.wetTop = pool.Ls;
+})();
+const meanFloor = () => (pool.Fl + pool.Fr) / 2;
+const progress = () => clamp((D_DEEP - meanFloor()) / (D_DEEP - D_KIDS), 0, 1);
+// slow sloshing modes along the pool (2 standing waves) → slope table for the shader
+const SEI_N = 128, SEI = new Float32Array(SEI_N + 1), SEI_K = SEI_N / LX;
+function seicheH(x) {
+  const u = (x - PX0) / LX;
+  return pool.A1 * Math.cos(Math.PI * u) * Math.cos(pool.P1) + pool.A2 * Math.cos(TAU * u) * Math.cos(pool.P2);
+}
+function buildSeiche() {
+  const c1 = -pool.A1 * Math.PI / LX * Math.cos(pool.P1), c2 = -pool.A2 * TAU / LX * Math.cos(pool.P2);
+  for (let i = 0; i <= SEI_N; i++) { const u = i / SEI_N; SEI[i] = c1 * Math.sin(Math.PI * u) + c2 * Math.sin(TAU * u); }
+}
+// whirlpool over the open drain: surface dip
+function whirlH(x, z) {
+  if (pool.whirl < 0.01) return 0;
+  const e2 = (x - DRX) * (x - DRX) + (z - DRZ) * (z - DRZ);
+  return -0.12 * pool.whirl / (1 + e2 * 2.8);
+}
+// height of the water surface (y) at a point, including waves
+function surfY(x, z) { return -pool.Ls + seicheH(x) * 0.6 + simHeight(x, z) * 0.8 + whirlH(x, z); }
 
-const ball = { x: 2.6, z: 5.2, y: 0.17, vx: 0.02, vz: -0.01, r: 0.25, M: [1, 0, 0, 0, 1, 0, 0, 0, 1], spin: 0.15 };
+const ball = { kind: 'ball', x: 2.6, z: 5.2, y: 0.17, vx: 0.02, vz: -0.01, vy: 0, r: 0.25, M: [1, 0, 0, 0, 1, 0, 0, 0, 1], spin: 0.15,
+  state: 'swim', draft: 0.2, rest: 0.25, lift: 0.165, wy: 0, t: 0, ph: 0.4, dunk: 0, beached: false, slideV: 0 };
 (function initBallRot() { rotBall([0.3, 0.8, 0.5], 1.1); })();
 function rotBall(axis, ang) {
   const l = Math.hypot(axis[0], axis[1], axis[2]); if (l < 1e-9) return;
@@ -533,161 +588,273 @@ function rotBall(axis, ang) {
 // Water shading (the heavy loop)
 // =====================================================================================
 let lastShadeMs = 0, lastCausMs = 0;
+// albedo helpers write here (avoids allocations in the hot loop)
+let aR = 0, aG = 0, aB = 0;
+const fC0 = FLOOR_C[0], fC1 = FLOOR_C[1], fC2 = FLOOR_C[2];
+const lC0 = LANE_C[0], lC1 = LANE_C[1], lC2 = LANE_C[2];
+const tC0 = TILE_C[0], tC1 = TILE_C[1], tC2 = TILE_C[2];
+const gC0 = GROUT_C[0], gC1 = GROUT_C[1], gC2 = GROUT_C[2];
+// movable floor at (px, pz); returns the ambient occlusion near the walls
+function floorAlb(px, pz, fw) {
+  let r = fC0, g = fC1, b = fC2;
+  // tiles (0.25 m) — thin grout, box-filtered
+  if (fw < 0.09) {
+    let u = px * 4; u -= Math.floor(u); u = (u < 0.5 ? u : 1 - u) * 0.25;
+    let v = pz * 4; v -= Math.floor(v); v = (v < 0.5 ? v : 1 - v) * 0.25;
+    const fwm = fw > 0.008 ? fw : 0.008;
+    const du = u < v ? u : v;
+    let gc = 0.008 / fwm * (1 - du / fwm); if (gc < 0) gc = 0; if (gc > 0.8) gc = 0.8;
+    gc *= 0.55;
+    r += (gC0 - r) * gc; g += (gC1 - g) * gc; b += (gC2 - b) * gc;
+  } else { r *= 0.96; g *= 0.965; b *= 0.97; }
+  // movable floor panel seams (every 2.5 m in z between lanes, every 2 m in x)
+  {
+    let u = (px - PX0) * 0.5; u -= Math.floor(u); u = (u < 0.5 ? u : 1 - u) * 2;
+    let v = pz * 0.4; v -= Math.floor(v); v = (v < 0.5 ? v : 1 - v) * 2.5;
+    const du = u < v ? u : v, fwm = fw > 0.012 ? fw : 0.012;
+    let sc = 0.014 / fwm * (1 - du / fwm); if (sc > 0) { if (sc > 0.9) sc = 0.9; r *= 1 - 0.55 * sc; g *= 1 - 0.5 * sc; b *= 1 - 0.45 * sc; }
+  }
+  // lane lines with T ends
+  const li = Math.round((pz - LANE0) / LANE_P);
+  if (li >= 0 && li <= 3) {
+    const dv = Math.abs(pz - (LANE0 + li * LANE_P));
+    const xa = PX0 + 2.0, xb = PX1 - 2.0;
+    let cov = 0;
+    if (px > xa - 0.125 && px < xb + 0.125 && dv < 0.125 + fw) {
+      cov = clamp((LANE_HW - dv) / fw + 0.5, 0, 1);
+      cov *= clamp((px - (xa - 0.125)) / fw + 0.5, 0, 1) * clamp(((xb + 0.125) - px) / fw + 0.5, 0, 1);
+    }
+    const dt1 = Math.min(Math.abs(px - xa), Math.abs(px - xb));
+    if (dv < 0.5 + fw && dt1 < 0.125 + fw) {
+      const ct = clamp((0.125 - dt1) / fw + 0.5, 0, 1) * clamp((0.5 - dv) / fw + 0.5, 0, 1);
+      if (ct > cov) cov = ct;
+    }
+    if (cov > 0) { r += (lC0 - r) * cov; g += (lC1 - g) * cov; b += (lC2 - b) * cov; }
+  }
+  // drain: steel ring + white stopper (or the dark open hole)
+  const ex = px - DRX, ez = pz - DRZ, e2 = ex * ex + ez * ez, eR = DR_R + 0.06 + fw;
+  if (e2 < eR * eR) {
+    const e = Math.sqrt(e2);
+    if (e < DR_R) {
+      if (pool.plug) {
+        const c = clamp((DR_R - 0.04 - e) / fw + 0.5, 0, 1), k = 1 - 0.8 * c;
+        r *= k; g *= k * 1.02; b *= k * 1.05;
+        // cross bar
+        const bar = clamp((0.025 - Math.min(Math.abs(ex), Math.abs(ez))) / fw + 0.5, 0, 1) * c;
+        r += (STEEL_C[0] * 0.7 - r) * bar; g += (STEEL_C[1] * 0.7 - g) * bar; b += (STEEL_C[2] * 0.7 - b) * bar;
+      } else {
+        const c = clamp((DR_R - 0.05 - e) / fw + 0.5, 0, 1);
+        r += (0.86 - r) * c; g += (0.88 - g) * c; b += (0.9 - b) * c;
+      }
+    }
+    const ring = clamp((0.035 - Math.abs(e - DR_R)) / fw + 0.5, 0, 1);
+    r += (STEEL_C[0] - r) * ring; g += (STEEL_C[1] - g) * ring; b += (STEEL_C[2] - b) * ring;
+  }
+  // edge gap & occlusion near the walls
+  let ao = 1;
+  let dw = px - PX0; const d2 = PX1 - px, d3 = pz - PZ0, d4 = PZ1 - pz;
+  if (d2 < dw) dw = d2; if (d3 < dw) dw = d3; if (d4 < dw) dw = d4;
+  if (dw < 0.45) {
+    if (dw < 0.09) { const c = clamp((0.09 - dw) / fw + 0.5, 0, 1) * clamp((dw - 0.03) / fw + 0.5, 0, 1); r += (STEEL_C[0] - r) * c; g += (STEEL_C[1] - g) * c; b += (STEEL_C[2] - b) * c; }
+    const e = 1 - dw / 0.45; ao = 1 - 0.42 * e * e; if (dw < 0.03) ao *= 0.25 + 0.75 * clamp((dw - 0.012) / fw + 0.5, 0, 1);
+  }
+  aR = r; aG = g; aB = b;
+  return ao;
+}
+// pool wall tiles: u = horizontal coordinate along the wall, dd = depth below the deck
+function wallAlb(type, u, dd, fw) {
+  let r = tC0, g = tC1, b = tC2;
+  if (fw < 0.09) {
+    let a = u * 4; a -= Math.floor(a); a = (a < 0.5 ? a : 1 - a) * 0.25;
+    let c = dd * 4; c -= Math.floor(c); c = (c < 0.5 ? c : 1 - c) * 0.25;
+    const du = a < c ? a : c, fwm = fw > 0.008 ? fw : 0.008;
+    let gc = 0.009 / fwm * (1 - du / fwm); if (gc < 0) gc = 0; if (gc > 0.8) gc = 0.8;
+    gc *= 0.6;
+    r += (gC0 - r) * gc; g += (gC1 - g) * gc; b += (gC2 - b) * gc;
+  } else { r *= 0.95; g *= 0.96; b *= 0.97; }
+  // dark-blue band at the top of the wall
+  if (dd < 0.2) { const c = clamp((0.15 - dd) / fw + 0.5, 0, 1); r += (BAND_C[0] - r) * c; g += (BAND_C[1] - g) * c; b += (BAND_C[2] - b) * c; }
+  if (type === 2 || type === 3) {
+    // end-wall lane targets (u = z)
+    const li = Math.round((u - LANE0) / LANE_P);
+    if (li >= 0 && li <= 3) {
+      const dv = Math.abs(u - (LANE0 + li * LANE_P));
+      let cov = 0;
+      if (dd > 0.3) cov = clamp((LANE_HW - dv) / fw + 0.5, 0, 1) * clamp((dd - 0.3) / fw + 0.5, 0, 1);
+      const dc = Math.abs(dd - 0.42);
+      if (dc < 0.125 + fw && dv < 0.5 + fw) { const c2 = clamp((0.125 - dc) / fw + 0.5, 0, 1) * clamp((0.5 - dv) / fw + 0.5, 0, 1); if (c2 > cov) cov = c2; }
+      if (cov > 0) { r += (lC0 - r) * cov; g += (lC1 - g) * cov; b += (lC2 - b) * cov; }
+    }
+  } else if (type === 1) {
+    // ladder on the far wall (u = x)
+    const lx = Math.abs(u - LADDER_X);
+    if (lx < LADDER_HW + 0.03 + fw) {
+      let cov = clamp((0.03 - Math.abs(lx - LADDER_HW)) / fw + 0.5, 0, 1);
+      const si = Math.round(dd / 0.3);
+      if (si >= 1 && si <= 6 && lx < LADDER_HW) { const ds = Math.abs(dd - si * 0.3); const c2 = clamp((0.028 - ds) / fw + 0.5, 0, 1); if (c2 > cov) cov = c2; }
+      if (cov > 0) { r += (STEEL_C[0] - r) * cov; g += (STEEL_C[1] - g) * cov; b += (STEEL_C[2] - b) * cov; }
+    }
+  }
+  aR = r; aG = g; aB = b;
+}
+// direct sun through the windows reaching (qx, qz) on the deck plane (after travelling up from the point)
+function sunAt(qx, qz) {
+  let e = qx - PX0; const e2 = PX1 - qx, e3 = qz - PZ0, e4 = PZ1 - qz;
+  if (e2 < e) e = e2; if (e3 < e) e = e3; if (e4 < e) e = e4;
+  if (e <= -0.04) return 0;
+  const wy = (WALL_Z - qz) * KY, wx = qx - wy * KX;
+  const mi = ((wx - WX0) * MPPM) | 0, mj = (wy * MPPM) | 0;
+  if (mi < 0 || mi >= MW || mj < 0 || mj >= MH) return 0;
+  let m = MASK[mi + mj * MW];
+  if (m > 0.001 && e < 0.04) m *= (e + 0.04) * 12.5;
+  return m;
+}
 function shadeWater() {
   const t0 = performance.now();
-  const D = st.D, sunI = st.sunI;
+  const Ls = pool.Ls, fa = pool.fa, fb = pool.fb, sunI = st.sunI;
   const ampA = waveAmp;
   const simOn = !simClean;
   const ballX = ball.x, ballZ = ball.z, bR2 = ball.r * ball.r * 1.05;
-  const blobR = 0.32 + 0.22 * D, blobK = 1 / (blobR * blobR);
+  const Dm = Math.max(0.05, st.D);
+  const blobR = 0.32 + 0.22 * Dm, blobK = 1 / (blobR * blobR);
   const pa = pixAng;
-  const ambF = 0.52 + 0.10 * sunI, ambW = 0.40 + 0.08 * sunI;
+  const ambF = 0.52 + 0.10 * sunI, ambW = 0.40 + 0.08 * sunI, ambD = 0.5 + 0.14 * sunI;
   const sunK = 1.45 * sunI;
   const scatK = 0.55 + 0.25 * sunI;
   const SCR = 0.008, SCG = 0.072, SCB = 0.19;
   const ka = 0.42;
   const glK = 48 * Math.max(0, sunI - 0.2);
-  const lapK = 0.26 * Math.max(D, 1.0);
-  const MSK = MASK;
+  const lapK = 0.26 * Math.max(Dm, 1.0);
   const lvlOff = COFF;
   const u32 = wU32;
-  const fC0 = FLOOR_C[0], fC1 = FLOOR_C[1], fC2 = FLOOR_C[2];
-  const lC0 = LANE_C[0], lC1 = LANE_C[1], lC2 = LANE_C[2];
-  const tC0 = TILE_C[0], tC1 = TILE_C[1], tC2 = TILE_C[2];
-  const gC0 = GROUT_C[0], gC1 = GROUT_C[1], gC2 = GROUT_C[2];
   const swCos = -SW[1], swR = SW[0], swN = -SW[2];
+  const dryCheck = Ls > 0.001 || Math.min(pool.Fl, pool.Fr) < Ls + 0.003;
+  const wetTop = pool.wetTop;
+  const seiOn = pool.A1 + pool.A2 > 0.002;
+  const whOn = pool.whirl > 0.01 && Dm > 0.05, whA = 2 * 0.12 * pool.whirl * 2.8, whS = 0.05 * pool.whirl, whT = now * 7;
   let kStart = 0, kEnd = WN;
   if (interlace) { field ^= 1; if (field) kEnd = WN0; else kStart = WN0; }
   for (let k = kStart; k < kEnd; k++) {
     const sx = WSx[k], sz = WSz[k];
-    // ---- surface slope: ambient waves + ripples
+    const vdx = WDx[k], vdy = WDy[k], vdz = WDz[k];
+    const uW = Ls * WIY[k];
+    if (dryCheck) {
+      // does the view ray meet a dry wall / dry floor before the water surface?
+      let u = 1e9, ty = -1;
+      if (vdx > 1e-5) { const q = (PX1 - sx) / vdx; if (q < u) { u = q; ty = 2; } }
+      else if (vdx < -1e-5) { const q = (PX0 - sx) / vdx; if (q < u) { u = q; ty = 3; } }
+      if (vdz > 1e-5) { const q = (PZ1 - sz) / vdz; if (q < u) { u = q; ty = 1; } }
+      else if (vdz < -1e-5) { const q = (PZ0 - sz) / vdz; if (q < u) { u = q; ty = 4; } }
+      const den = -vdy - fb * vdx;
+      if (den > 1e-6) { const q = (fa + fb * sx) / den; if (q < u) { u = q; ty = 0; } }
+      if (u < 0) u = 0;
+      if (u < uW) {
+        const px = sx + vdx * u, db = -vdy * u, pz = sz + vdz * u;
+        const fw = pa * (WT[k] + u) * (ty === 0 ? Math.min(4, WIY[k]) : 1.6);
+        let ao, sc;
+        if (ty === 0) {
+          ao = floorAlb(px, pz, fw); sc = -SUN[1];
+          const bx = px - ballX, bz = pz - ballZ, bd = (bx * bx + bz * bz) * 6;
+          if (bd < 4) ao *= 1 - 0.3 * (1 - bd * 0.25) * (1 - bd * 0.25);
+        } else {
+          wallAlb(ty, (ty === 2 || ty === 3) ? pz : px, db, fw);
+          sc = ty === 2 ? SUN[0] : ty === 4 ? -SUN[2] : 0;
+          const df = (fa + fb * px) - db;
+          ao = 1;
+          if (df < 0.45) { const e = 1 - df / 0.45; ao = 1 - 0.45 * e * e; if (df < 0.035) ao *= 0.2 + 0.8 * clamp((df - 0.015) / fw + 0.5, 0, 1); }
+        }
+        let sun = 0;
+        if (sc > 0 && sunK > 0.001) {
+          sun = sunAt(px - db * GAX, pz - db * GAZ);
+          if (sun > 0) {
+            const bx = px - db * GAX - ballX, bz = pz - db * GAZ - ballZ, b2 = bx * bx + bz * bz;
+            if (b2 < bR2 * 1.6) sun *= smoothB(b2 / bR2);
+            sun *= sc * sunK;
+          }
+        }
+        // damp just above the water (where it was recently)
+        let dk = 1;
+        if (db > wetTop) dk = 1 - 0.22 * clamp((db - wetTop) / 0.06, 0, 1);
+        const occ = 1 - 0.4 * smooth(0.3, 3.0, db);
+        const light = (ambD * occ + sun) * ao * dk;
+        let ir = (aR * light * 1024) | 0, ig = (aG * light * 1024) | 0, ib = (aB * light * (dk < 1 ? 1.04 : 1) * 1024) | 0;
+        if (ir > 4095) ir = 4095; if (ig > 4095) ig = 4095; if (ib > 4095) ib = 4095;
+        u32[WIdx[k]] = 0xff000000 | (TONE[ib] << 16) | (TONE[ig] << 8) | TONE[ir];
+        continue;
+      }
+    }
+    // ---- the water surface point
+    let wx = sx, wz = sz;
+    if (uW > 0) { wx = sx + vdx * uW; wz = sz + vdz * uW; }
+    // ---- surface slope: ambient waves + ripples + sloshing + whirlpool
     const ai = WAi[k], pk = WAj[k], oi = (pk & 0xffff) - 1024, oj = (pk >>> 16) - 32768;
     const au = WAu[k], av = WAv[k], am = ampA * WAm[k];
     const a00 = (1 - au) * (1 - av) * am, a10 = au * (1 - av) * am, a01 = (1 - au) * av * am, a11 = au * av * am;
     let hx = SLX[ai] * a00 + SLX[ai + oi] * a10 + SLX[ai + oj] * a01 + SLX[ai + oi + oj] * a11;
     let hz = SLZ[ai] * a00 + SLZ[ai + oi] * a10 + SLZ[ai + oj] * a01 + SLZ[ai + oi + oj] * a11;
     if (simOn) {
-      const gq = WGq[k], gfx = WGx[k], gfz = WGz[k];
+      const gx = (wx - PX0) * INV_CELL, gz = (wz - PZ0) * INV_CELL;
+      let i0 = gx | 0, j0 = gz | 0;
+      if (i0 < 0) i0 = 0; else if (i0 > NX - 2) i0 = NX - 2;
+      if (j0 < 0) j0 = 0; else if (j0 > NZ - 2) j0 = NZ - 2;
+      const gfx = clamp(gx - i0, 0, 1), gfz = clamp(gz - j0, 0, 1), gq = i0 + j0 * NX;
       const w00 = (1 - gfx) * (1 - gfz), w10 = gfx * (1 - gfz), w01 = (1 - gfx) * gfz, w11 = gfx * gfz;
       hx += SGX[gq] * w00 + SGX[gq + 1] * w10 + SGX[gq + NX] * w01 + SGX[gq + NX + 1] * w11;
       hz += SGZ[gq] * w00 + SGZ[gq + 1] * w10 + SGZ[gq + NX] * w01 + SGZ[gq + NX + 1] * w11;
+    }
+    if (seiOn) { let si = ((wx - PX0) * SEI_K) | 0; if (si < 0) si = 0; else if (si > SEI_N) si = SEI_N; hx += SEI[si]; }
+    if (whOn) {
+      const ex = wx - DRX, ez = wz - DRZ, e2 = ex * ex + ez * ez;
+      if (e2 < 7.3) {
+        const q = 1 + e2 * 2.8, gg = whA / (q * q);
+        hx += gg * ex; hz += gg * ez;
+        const e = Math.sqrt(e2) + 1e-3;
+        const sp = whS * Math.sin(3 * Math.atan2(ez, ex) + e * 5 - whT) * (1 - e2 / 7.3) / (0.4 + e);
+        hx -= ez / e * sp; hz += ex / e * sp;
+      }
     }
     // ---- refraction (linearised around the flat surface)
     let ax = WAx[k] + WJxx[k] * hx + WJxz[k] * hz;
     let az = WAz[k] + WJzx[k] * hx + WJzz[k] * hz;
     if (ax > 8) ax = 8; else if (ax < -8) ax = -8;
     if (az > 8) az = 8; else if (az < -8) az = -8;
-    // ---- what does the refracted ray hit?
-    let s = D, type = 0;
-    if (ax > 1e-5) { const q = (PX1 - sx) / ax; if (q < s) { s = q; type = 2; } }
-    else if (ax < -1e-5) { const q = (PX0 - sx) / ax; if (q < s) { s = q; type = 3; } }
-    if (az > 1e-5) { const q = (PZ1 - sz) / az; if (q < s) { s = q; type = 1; } }
-    else if (az < -1e-5) { const q = (PZ0 - sz) / az; if (q < s) { s = q; type = 4; } }
+    // ---- what does the refracted ray hit?  (s = depth below the water surface)
+    let fden = 1 - fb * ax; if (fden < 0.3) fden = 0.3;
+    let s = (fa + fb * wx - Ls) / fden, type = 0;
+    if (ax > 1e-5) { const q = (PX1 - wx) / ax; if (q < s) { s = q; type = 2; } }
+    else if (ax < -1e-5) { const q = (PX0 - wx) / ax; if (q < s) { s = q; type = 3; } }
+    if (az > 1e-5) { const q = (PZ1 - wz) / az; if (q < s) { s = q; type = 1; } }
+    else if (az < -1e-5) { const q = (PZ0 - wz) / az; if (q < s) { s = q; type = 4; } }
     if (s < 0) s = 0;
-    const px = sx + s * ax, pz = sz + s * az;
+    const px = wx + s * ax, pz = wz + s * az;
     const pathK = Math.sqrt(1 + ax * ax + az * az);
     const L = s * pathK;
-    let fw = pa * (WT[k] + L) * (type === 0 ? (pathK < 4 ? pathK : 4) : 1.6);
+    let fw = pa * (WT[k] + uW + L) * (type === 0 ? (pathK < 4 ? pathK : 4) : 1.6);
     // ---- albedo
-    let r, g, b, ao = 1, amb, sunCos, cu, cvv, hd;
+    let r, g, b, ao = 1, amb, sunCos, cu, cvv;
+    const hd = s;
     if (type === 0) {
-      hd = D;
-      r = fC0; g = fC1; b = fC2;
-      // tiles (0.25 m) — thin grout, box-filtered
-      if (fw < 0.09) {
-        let u = px * 4; u -= Math.floor(u); u = (u < 0.5 ? u : 1 - u) * 0.25;
-        let v = pz * 4; v -= Math.floor(v); v = (v < 0.5 ? v : 1 - v) * 0.25;
-        const fwm = fw > 0.008 ? fw : 0.008;
-        const du = u < v ? u : v;
-        let gc = 0.008 / fwm * (1 - du / fwm); if (gc < 0) gc = 0; if (gc > 0.8) gc = 0.8;
-        gc *= 0.55;
-        r += (gC0 - r) * gc; g += (gC1 - g) * gc; b += (gC2 - b) * gc;
-      } else { r *= 0.96; g *= 0.965; b *= 0.97; }
-      // movable floor panel seams (every 2.5 m in z between lanes, every 2 m in x)
-      {
-        let u = (px - PX0) * 0.5; u -= Math.floor(u); u = (u < 0.5 ? u : 1 - u) * 2;
-        let v = pz * 0.4; v -= Math.floor(v); v = (v < 0.5 ? v : 1 - v) * 2.5;
-        const du = u < v ? u : v, fwm = fw > 0.012 ? fw : 0.012;
-        let sc = 0.014 / fwm * (1 - du / fwm); if (sc > 0) { if (sc > 0.9) sc = 0.9; r *= 1 - 0.55 * sc; g *= 1 - 0.5 * sc; b *= 1 - 0.45 * sc; }
-      }
-      // lane lines with T ends
-      const li = Math.round((pz - LANE0) / LANE_P);
-      if (li >= 0 && li <= 3) {
-        const dv = Math.abs(pz - (LANE0 + li * LANE_P));
-        const xa = PX0 + 2.0, xb = PX1 - 2.0;
-        let cov = 0;
-        if (px > xa - 0.125 && px < xb + 0.125 && dv < 0.125 + fw) {
-          cov = clamp((LANE_HW - dv) / fw + 0.5, 0, 1);
-          cov *= clamp((px - (xa - 0.125)) / fw + 0.5, 0, 1) * clamp(((xb + 0.125) - px) / fw + 0.5, 0, 1);
-        }
-        const dt1 = Math.min(Math.abs(px - xa), Math.abs(px - xb));
-        if (dv < 0.5 + fw && dt1 < 0.125 + fw) {
-          const ct = clamp((0.125 - dt1) / fw + 0.5, 0, 1) * clamp((0.5 - dv) / fw + 0.5, 0, 1);
-          if (ct > cov) cov = ct;
-        }
-        if (cov > 0) { r += (lC0 - r) * cov; g += (lC1 - g) * cov; b += (lC2 - b) * cov; }
-      }
-      // edge gap & occlusion near the walls
-      let dw = px - PX0; const d2 = PX1 - px, d3 = pz - PZ0, d4 = PZ1 - pz;
-      if (d2 < dw) dw = d2; if (d3 < dw) dw = d3; if (d4 < dw) dw = d4;
-      if (dw < 0.45) {
-        // stainless trim of the movable floor plate, then the dark gap against the wall
-        if (dw < 0.09) { const c = clamp((0.09 - dw) / fw + 0.5, 0, 1) * clamp((dw - 0.03) / fw + 0.5, 0, 1); r += (STEEL_C[0] - r) * c; g += (STEEL_C[1] - g) * c; b += (STEEL_C[2] - b) * c; }
-        const e = 1 - dw / 0.45; ao = 1 - 0.42 * e * e; if (dw < 0.03) ao *= 0.25 + 0.75 * clamp((dw - 0.012) / fw + 0.5, 0, 1);
-      }
-      // floating ball: soft occlusion blob
+      ao = floorAlb(px, pz, fw);
+      r = aR; g = aG; b = aB;
       const bx = px - ballX, bz = pz - ballZ, bd = (bx * bx + bz * bz) * blobK;
-      if (bd < 4) ao *= 1 - (0.22 / (1 + D)) * (1 - bd * 0.25) * (1 - bd * 0.25);
+      if (bd < 4) ao *= 1 - (0.22 / (1 + Dm)) * (1 - bd * 0.25) * (1 - bd * 0.25);
       amb = ambF; sunCos = swCos; cu = px; cvv = pz;
     } else {
-      hd = s;
-      const u = (type === 2 || type === 3) ? pz : px;
-      r = tC0; g = tC1; b = tC2;
-      if (fw < 0.09) {
-        let a = u * 4; a -= Math.floor(a); a = (a < 0.5 ? a : 1 - a) * 0.25;
-        let c = s * 4; c -= Math.floor(c); c = (c < 0.5 ? c : 1 - c) * 0.25;
-        const du = a < c ? a : c, fwm = fw > 0.008 ? fw : 0.008;
-        let gc = 0.009 / fwm * (1 - du / fwm); if (gc < 0) gc = 0; if (gc > 0.8) gc = 0.8;
-        gc *= 0.6;
-        r += (gC0 - r) * gc; g += (gC1 - g) * gc; b += (gC2 - b) * gc;
-      } else { r *= 0.95; g *= 0.96; b *= 0.97; }
-      // dark-blue band at the waterline
-      if (s < 0.2) { const c = clamp((0.15 - s) / fw + 0.5, 0, 1); r += (BAND_C[0] - r) * c; g += (BAND_C[1] - g) * c; b += (BAND_C[2] - b) * c; }
-      if (type === 2 || type === 3) {
-        // end-wall lane targets
-        const li = Math.round((pz - LANE0) / LANE_P);
-        if (li >= 0 && li <= 3) {
-          const dv = Math.abs(pz - (LANE0 + li * LANE_P));
-          let cov = 0;
-          if (s > 0.3) cov = clamp((LANE_HW - dv) / fw + 0.5, 0, 1) * clamp((s - 0.3) / fw + 0.5, 0, 1);
-          const dc = Math.abs(s - 0.42);
-          if (dc < 0.125 + fw && dv < 0.5 + fw) { const c2 = clamp((0.125 - dc) / fw + 0.5, 0, 1) * clamp((0.5 - dv) / fw + 0.5, 0, 1); if (c2 > cov) cov = c2; }
-          if (cov > 0) { r += (lC0 - r) * cov; g += (lC1 - g) * cov; b += (lC2 - b) * cov; }
-        }
-        amb = ambW; sunCos = type === 2 ? swR : 0; cvv = s * 0.8 + 37.1; cu = pz;
-      } else {
-        if (type === 1) {
-          // ladder on the far wall
-          const lx = Math.abs(px - LADDER_X);
-          if (lx < LADDER_HW + 0.03 + fw) {
-            let cov = clamp((0.03 - Math.abs(lx - LADDER_HW)) / fw + 0.5, 0, 1);
-            const sp = s / 0.3; const si = Math.round(sp);
-            if (si >= 1 && si <= 6 && lx < LADDER_HW) { const ds = Math.abs(s - si * 0.3); const c2 = clamp((0.028 - ds) / fw + 0.5, 0, 1); if (c2 > cov) cov = c2; }
-            if (cov > 0) { r += (STEEL_C[0] - r) * cov; g += (STEEL_C[1] - g) * cov; b += (STEEL_C[2] - b) * cov; }
-          }
-          sunCos = 0;
-        } else sunCos = swN;
-        amb = ambW; cu = px; cvv = s * 0.8 + 11.3;
-      }
-      // occlusion near the floor + the dark gap where the movable floor meets the wall
-      const df = D - s;
+      const dd = s + Ls;
+      wallAlb(type, (type === 2 || type === 3) ? pz : px, dd, fw);
+      r = aR; g = aG; b = aB;
+      if (type === 2 || type === 3) { amb = ambW; sunCos = type === 2 ? swR : 0; cvv = s * 0.8 + 37.1; cu = pz; }
+      else { sunCos = type === 1 ? 0 : swN; amb = ambW; cu = px; cvv = s * 0.8 + 11.3; }
+      const df = (fa + fb * px) - dd;
       if (df < 0.45) { const e = 1 - df / 0.45; ao = 1 - 0.45 * e * e; if (df < 0.035) ao *= 0.2 + 0.8 * clamp((df - 0.015) / fw + 0.5, 0, 1); }
     }
+    if (Ls > 0.05) amb *= 1 - 0.35 * smooth(0.2, 3.0, Ls);
     // ---- caustics
     const lvl = fw < 0.03 ? 0 : fw < 0.06 ? 1 : fw < 0.12 ? 2 : 3;
     const n = CN >> lvl, sc = CS / (1 << lvl), mm = n - 1;
     let caus = CAUS[lvlOff[lvl] + ((((cu + 240) * sc) | 0) & mm) + (((((cvv + 240) * sc) | 0) & mm) * n)];
     if (lvl === 3) caus = 1 + (caus - 1) * 0.5;
+    if (hd < 0.25) caus = 1 + (caus - 1) * (0.3 + 2.8 * hd);   // very thin water: weak focus
     if (simOn && type === 0) {
       const gx = (px - PX0) * INV_CELL, gz = (pz - PZ0) * INV_CELL;
       if (gx > 0 && gz > 0 && gx < NX - 1 && gz < NZ - 1) {
@@ -699,21 +866,12 @@ function shadeWater() {
     // ---- sunlight through the windows (with shadow of the pool edge + ball)
     let sun = 0;
     if (sunCos > 0 && sunK > 0.001) {
-      const qx = px - hd * GX, qz = pz - hd * GZ;
-      let e = qx - PX0; const e2 = PX1 - qx, e3 = qz - PZ0, e4 = PZ1 - qz;
-      if (e2 < e) e = e2; if (e3 < e) e = e3; if (e4 < e) e = e4;
-      if (e > -0.04) {
-        const wy = (WALL_Z - qz) * KY, wx = qx - wy * KX;
-        const mi = ((wx - WX0) * MPPM) | 0, mj = (wy * MPPM) | 0;
-        if (mi >= 0 && mi < MW && mj >= 0 && mj < MH) {
-          let m = MSK[mi + mj * MW];
-          if (m > 0.001) {
-            if (e < 0.04) m *= (e + 0.04) * 12.5;
-            const bx = qx - ballX, bz = qz - ballZ, b2 = bx * bx + bz * bz;
-            if (b2 < bR2 * 1.6) m *= smoothB(b2 / bR2);
-            sun = m * sunCos * sunK;
-          }
-        }
+      const qx = px - hd * GX - Ls * GAX, qz = pz - hd * GZ - Ls * GAZ;
+      let m = sunAt(qx, qz);
+      if (m > 0.001) {
+        const bx = qx - ballX, bz = qz - ballZ, b2 = bx * bx + bz * bz;
+        if (b2 < bR2 * 1.6) m *= smoothB(b2 / bR2);
+        sun = m * sunCos * sunK;
       }
     }
     const light = (amb * (1 - ka + ka * caus) + sun * caus) * ao;
@@ -722,42 +880,43 @@ function shadeWater() {
     // ---- absorption + in-scattering
     let li = (L * 100) | 0; if (li >= ABS_N) li = ABS_N - 1;
     const tr = TR[li], tg = TG[li], tb = TB[li];
-    const scat = scatK * (1 + 1.6 * sunI * WSun[k]);
+    const scat = scatK * (1 + 1.6 * sunI * WSun[k]) * (Ls > 0.05 ? 1 - 0.3 * smooth(0.2, 3.0, Ls) : 1);
     r = r * tr + SCR * scat * (1 - tr);
     g = g * tg + SCG * scat * (1 - tg);
     b = b * tb + SCB * scat * (1 - tb);
     // ---- reflection
     const inv = 1 / Math.sqrt(1 + hx * hx + hz * hz);
     const nx = -hx * inv, ny = inv, nz = -hz * inv;
-    const dx = WDx[k], dy = WDy[k], dz = WDz[k];
-    const dn = 2 * (dx * nx + dy * ny + dz * nz);
-    const rx = dx - dn * nx, rz = dz - dn * nz;
-    let ry = dy - dn * ny; if (ry < 0.03) ry = 0.03;
+    const dn = 2 * (vdx * nx + vdy * ny + vdz * nz);
+    const rx = vdx - dn * nx, rz = vdz - dn * nz;
+    let ry = vdy - dn * ny; if (ry < 0.03) ry = 0.03;
     let er, eg, eb;
-    if (rz > 0.02) {
-      const uu = (WALL_Z - sz) / rz;
-      let wy = uu * ry, wx = sx + uu * rx;
-      if (wx > RWALL_X) {
-        const u2 = (RWALL_X - sx) / rx, y2 = u2 * ry;
+    let ox = wx, oz = wz, poolWall = false;
+    if (Ls > 0.004) { const ur = Ls / ry; ox = wx + rx * ur; oz = wz + rz * ur; poolWall = ox < PX0 || ox > PX1 || oz > PZ1 || oz < PZ0; }
+    if (poolWall) { er = 0.42 * ambW; eg = 0.5 * ambW; eb = 0.54 * ambW; }
+    else if (rz > 0.02) {
+      const uu = (WALL_Z - oz) / rz;
+      const wy = uu * ry, wxx = ox + uu * rx;
+      if (wxx > RWALL_X) {
+        const u2 = (RWALL_X - ox) / rx, y2 = u2 * ry;
         if (y2 < CEIL_Y) { const f = 0.30 + 0.02 * y2; er = f * 0.95; eg = f; eb = f * 0.98; }
         else { er = 0.12; eg = 0.13; eb = 0.14; }
       } else if (wy < CEIL_Y) {
-        let ei = ((wx - WX0) * EPPM) | 0; if (ei < 0) ei = 0; else if (ei >= EW) ei = EW - 1;
+        let ei = ((wxx - WX0) * EPPM) | 0; if (ei < 0) ei = 0; else if (ei >= EW) ei = EW - 1;
         const ej = (wy * EPPM) | 0;
         const q = ei + ej * EW; er = ER[q]; eg = EG[q]; eb = EB[q];
         // sun glitter: the reflected ray points at the sun and passes through a window
         const rs = (rx * TSX + ry * TSY + rz * TSZ) * inr(rx, ry, rz);
         if (rs > 0.992 && glK > 0) {
-          const mi = ((wx - WX0) * MPPM) | 0, mj = (wy * MPPM) | 0;
+          const mi = ((wxx - WX0) * MPPM) | 0, mj = (wy * MPPM) | 0;
           if (mi >= 0 && mi < MW && mj < MH) {
             let t = (rs - 0.992) * 125; t *= t; t *= t;
-            const gl = glK * t * MSK[mi + mj * MW];
+            const gl = glK * t * MASK[mi + mj * MW];
             er += gl; eg += gl * 0.96; eb += gl * 0.86;
           }
         }
       } else {
-        const u3 = CEIL_Y / ry, cx = sx + u3 * rx, cz = sz + u3 * rz;
-        // ceiling: soft rows of light (pre-filtered, so reflections do not sparkle)
+        const u3 = CEIL_Y / ry, cz = oz + u3 * rz;
         let a = (cz + 40) / 3.4; a -= Math.floor(a); a = a < 0.5 ? a : 1 - a;
         let l = 1 - a * a * 30; l = l > 0 ? 0.16 + 0.55 * l * l : 0.16;
         er = l * 0.97; eg = l; eb = l * 1.02;
@@ -1062,19 +1221,20 @@ function paintRays() {
 }
 
 // =====================================================================================
-// Floating ball (small per-pixel sphere)
+// Toys: beach ball (small per-pixel sphere), float rings, rubber ducks, the drain's bobber
 // =====================================================================================
 const BALL_COLS = [[226, 46, 40], [250, 250, 246], [36, 104, 214], [250, 206, 40], [250, 250, 246], [40, 170, 96]].map(c => c.map(s2l));
 let bCv = mk(8, 8), bCtx = bCv.getContext('2d'), bImg = null;
 function drawBall(g) {
   const p = proj(ball.x, ball.y, ball.z);
+  if (p[2] < 0.3) return;
   const rS = cam.f * ball.r / p[2];
-  const size = clamp(Math.ceil(rS * 2 * DPR) + 2, 8, 128);
+  const size = clamp(Math.ceil(rS * 2 * DPR) + 2, 8, 160);
   if (bCv.width !== size) { bCv = mk(size, size); bCtx = bCv.getContext('2d'); bImg = bCtx.createImageData(size, size); }
   if (!bImg) bImg = bCtx.createImageData(size, size);
   const d = bImg.data, M = ball.M, sp = cam.sp, cp = cam.cp, sunI = st.sunI;
   const half = (size - 2) / 2, c0 = size / 2;
-  // light toward the windows (view-ish highlight) and the sun
+  const wsy = ball.wy;   // water surface at the ball (-1e9 when dry)
   const lw = [0, 0.45, 0.89];
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     const u = (x + 0.5 - c0) / half, v = (y + 0.5 - c0) / half, rr = u * u + v * v;
@@ -1083,56 +1243,280 @@ function drawBall(g) {
     const nz = Math.sqrt(Math.max(0, 1 - rr));
     const nwx = u, nwy = -v * cp + nz * sp, nwz = -v * sp - nz * cp;
     const wy = ball.y + ball.r * nwy;
-    // local coords (M^T n)
     const lx = M[0] * nwx + M[3] * nwy + M[6] * nwz, ly = M[1] * nwx + M[4] * nwy + M[7] * nwz, lz = M[2] * nwx + M[5] * nwy + M[8] * nwz;
     let col;
     if (Math.abs(ly) > 0.94) col = BALL_COLS[1];
-    else { let a = Math.atan2(lz, lx) / TAU + 0.5; col = BALL_COLS[(a * 6 | 0) % 6]; }
+    else { const a = Math.atan2(lz, lx) / TAU + 0.5; col = BALL_COLS[(a * 6 | 0) % 6]; }
     const ndl = -(nwx * SUN[0] + nwy * SUN[1] + nwz * SUN[2]);
-    let lit = 0.34 + 0.32 * (nwy * 0.5 + 0.5) + (ndl > 0 ? ndl * 1.5 * sunI : 0);
-    // view vector ≈ camera forward
-    const vx = 0, vy = -sp, vz = cp; const vn = vx * nwx + vy * nwy + vz * nwz;
-    const rx = vx - 2 * vn * nwx, ry = vy - 2 * vn * nwy, rz = vz - 2 * vn * nwz;
+    const lit = 0.34 + 0.32 * (nwy * 0.5 + 0.5) + (ndl > 0 ? ndl * 1.5 * sunI : 0);
+    const vy = -sp, vz = cp; const vn = vy * nwy + vz * nwz;
+    const rx = -2 * vn * nwx, ry = vy - 2 * vn * nwy, rz = vz - 2 * vn * nwz;
     const sw = Math.max(0, rx * lw[0] + ry * lw[1] + rz * lw[2]);
     const spec = Math.pow(sw, 24) * 0.9 + Math.pow(Math.max(0, -(rx * SUN[0] + ry * SUN[1] + rz * SUN[2])), 60) * 2.5 * sunI;
     const fr = 0.04 + 0.5 * Math.pow(1 - nz, 4);
     let r = col[0] * lit + spec + fr * 0.5, gg = col[1] * lit + spec + fr * 0.55, b = col[2] * lit + spec + fr * 0.6;
     let a = rr > 1 ? clamp((1.05 - rr) / 0.05, 0, 1) : 1;
-    if (wy < 0) { const dd = clamp(-wy / 0.12, 0, 1); r *= 0.35 - 0.1 * dd; gg *= 0.72 - 0.1 * dd; b *= 0.85; a *= 0.8; }
+    if (wy < wsy) { const dd = clamp((wsy - wy) / 0.12, 0, 1); r *= 0.35 - 0.1 * dd; gg *= 0.72 - 0.1 * dd; b *= 0.85; a *= 0.8; }
     d[o] = TONE[Math.min(4095, (r * 1024) | 0)]; d[o + 1] = TONE[Math.min(4095, (gg * 1024) | 0)]; d[o + 2] = TONE[Math.min(4095, (b * 1024) | 0)]; d[o + 3] = (a * 255) | 0;
   }
   bCtx.putImageData(bImg, 0, 0);
   const sz = size / DPR;
-  // reflection (faint, mirrored)
-  const pr = proj(ball.x, -ball.y, ball.z);
-  g.save(); g.globalAlpha = 0.08; g.translate(pr[0], pr[1] - sz * 0.08); g.scale(1, -0.75);
-  g.drawImage(bCv, -sz / 2, -sz / 2, sz, sz); g.restore();
-  // meniscus ring
-  const e = [];
-  for (let i = 0; i < 24; i++) { const a = i / 24 * TAU; const rr = ball.r * 0.92; e.push(proj(ball.x + Math.cos(a) * rr, 0, ball.z + Math.sin(a) * rr)); }
-  g.beginPath(); e.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); g.closePath();
-  g.fillStyle = 'rgba(10,40,60,0.18)'; g.fill();
+  if (wsy > -50 && ball.state === 'swim' && !ball.beached) {
+    // reflection (faint, mirrored) + meniscus ring
+    const pr = proj(ball.x, 2 * wsy - ball.y, ball.z);
+    g.save(); g.globalAlpha = 0.08; g.translate(pr[0], pr[1] - sz * 0.08); g.scale(1, -0.75);
+    g.drawImage(bCv, -sz / 2, -sz / 2, sz, sz); g.restore();
+    ellipseOn(g, ball.x, wsy, ball.z, ball.r * 0.92, 'rgba(10,40,60,0.18)');
+  } else if (ball.state !== 'air') {
+    ellipseOn(g, ball.x, ball.y - ball.r + 0.01, ball.z, ball.r * 0.8, 'rgba(20,40,50,0.22)');
+  } else {
+    // flying: soft shadow on whatever is below
+    const gy = groundY(ball.x, ball.z);
+    if (gy > -50) ellipseOn(g, ball.x, gy, ball.z, ball.r * clamp(0.9 - (ball.y - gy) * 0.2, 0.3, 0.9), 'rgba(20,40,50,0.16)');
+  }
   g.drawImage(bCv, p[0] - sz / 2, p[1] - sz / 2, sz, sz);
 }
-function updateBall(dt) {
-  // slow drift, gentle bob, keep inside the pool
-  ball.vx += (Math.sin(now * 0.13) * 0.012 - ball.vx * 0.25) * dt;
-  ball.vz += (Math.cos(now * 0.11 + 1) * 0.010 - ball.vz * 0.25) * dt;
-  const m = ball.r + 0.15;
-  if (ball.x < PX0 + m) ball.vx += (PX0 + m - ball.x) * dt * 2; if (ball.x > PX1 - m) ball.vx -= (ball.x - PX1 + m) * dt * 2;
-  if (ball.z < PZ0 + 1.2) ball.vz += (PZ0 + 1.2 - ball.z) * dt * 2; if (ball.z > PZ1 - m) ball.vz -= (ball.z - PZ1 + m) * dt * 2;
-  const sp = Math.hypot(ball.vx, ball.vz); if (sp > 1.2) { ball.vx *= 1.2 / sp; ball.vz *= 1.2 / sp; }
-  ball.x += ball.vx * dt; ball.z += ball.vz * dt;
-  ball.vx *= Math.exp(-dt * 0.35); ball.vz *= Math.exp(-dt * 0.35);
-  const target = 0.165 + simHeight(ball.x, ball.z) * 0.8 + Math.sin(now * 1.7) * 0.006;
-  ball.y += (target - ball.y) * Math.min(1, dt * 6);
-  rotBall([ball.vz, 0.25, -ball.vx], (sp / ball.r) * dt + ball.spin * dt * 0.2);
+// filled horizontal circle (world) — shadows, meniscus rings
+function ellipseOn(g, x, y, z, r, col) {
+  g.beginPath();
+  for (let i = 0; i < 20; i++) { const a = i / 20 * TAU; const q = proj(x + Math.cos(a) * r, y, z + Math.sin(a) * r); i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); }
+  g.closePath(); g.fillStyle = col; g.fill();
+}
+// top surface under a point: water, floor or deck
+function groundY(x, z) {
+  if (x > PX0 && x < PX1 && z > PZ0 && z < PZ1) {
+    const fy = -floorAt(x);
+    if (pool.V > 0.004) return Math.max(fy, surfY(x, z));
+    return fy;
+  }
+  return DECK_Y;
 }
 
+const RING_COLS = ['#ff6f9f', '#ffc21f', '#35c27a'];
+const toys = [ball];
+[[-3.4, 3.0], [0.9, 2.3], [-5.8, 6.2]].forEach((p, i) => toys.push({
+  kind: 'ring', x: p[0], z: p[1], y: 0.02, vx: 0, vz: 0, vy: 0, r: 0.42, draft: 0.12, rest: 0.06, lift: 0.02,
+  col: RING_COLS[i], ang: i * 0.7, state: 'swim', t: 0, wy: 0, ph: i * 2.1 + 1, dunk: 0, beached: false, slideV: 0,
+}));
+const ducks = [];
+const DUCK_MAX = 6;
+let ducksHome = DUCK_MAX;
+function newDuck() {
+  return { kind: 'duck', x: 0, z: 0, y: 0, vx: 0, vz: 0, vy: 0, r: 0.16, draft: 0.05, rest: 0.0, lift: 0.0, face: 1, tilt: 0,
+    state: 'air', t: 0, wy: 0, ph: Math.random() * TAU, dunk: 0, beached: false, slideV: 0, hop: 0 };
+}
+const bob = { x: DRX + 0.35, z: DRZ - 0.15, y: 0, vx: 0, vz: 0, pop: 0 };
+
+function seicheSlope(x) { let i = ((x - PX0) * SEI_K) | 0; if (i < 0) i = 0; else if (i > SEI_N) i = SEI_N; return SEI[i]; }
+
+function stepToy(o, dt) {
+  o.t += dt;
+  if (o.kind === 'duck' && o.hop > 0) o.hop = Math.max(0, o.hop - dt);
+  if (o.state === 'air') {
+    o.vy -= 9.8 * dt; o.x += o.vx * dt; o.y += o.vy * dt; o.z += o.vz * dt;
+    if (o.kind === 'ball') rotBall([o.vz, 0.3, -o.vx], 6 * dt);
+    if (o.kind === 'ring') o.ang += dt * 3;
+    const inPool = o.x > PX0 + 0.05 && o.x < PX1 - 0.05 && o.z > PZ0 + 0.05 && o.z < PZ1 - 0.05;
+    if (inPool) {
+      const fy = -floorAt(o.x), wet = pool.V > 0.004;
+      const wy = wet ? surfY(o.x, o.z) : -1e9;
+      const top = Math.max(fy + o.rest, wy + o.lift);
+      if (o.vy < 0 && o.y <= top) {
+        if (wy > fy + 0.03) {
+          splashAt(o.x, o.z, o.kind === 'duck' ? 0.55 : o.kind === 'ring' ? 0.8 : 1.0);
+          o.vy = 0; o.y = top; o.state = 'swim'; o.vx *= 0.3; o.vz *= 0.3;
+        } else if (o.kind === 'ball' && o.vy < -2.2) {
+          o.y = top; o.vy = -o.vy * 0.6; boing(0.5 + Math.min(0.5, -o.vy * 0.05)); sparkAt(o.x, fy, o.z, 4, '255,250,220');
+        } else {
+          o.y = top; o.vy = 0; o.state = 'swim'; o.vx *= 0.5; o.vz *= 0.5; tok(0.05);
+        }
+      }
+    } else if (o.z < PZ0 - GUT * 0.5 || o.z > PZ1 + GUT * 0.5 || o.x < PX0 - GUT * 0.5 || o.x > PX1 + GUT * 0.5) {
+      if (o.vy < 0 && o.y <= DECK_Y + o.rest) {
+        o.y = DECK_Y + (o.kind === 'ball' ? o.r : 0); o.vx = o.vz = o.vy = 0; o.state = 'deck'; o.t = 0; tok(0.06);
+        if (o.kind === 'duck') o.homeT = 1.6;
+      }
+    } else if (o.vy < 0 && o.y < DECK_Y + 0.05) {
+      // landed on the gutter: hop over it into the pool
+      o.vy = 1.2; o.vz = o.z < PZ0 + 0.5 ? 0.8 : o.z > PZ1 - 0.5 ? -0.8 : o.vz; o.vx = o.x < PX0 + 0.5 ? 0.8 : o.x > PX1 - 0.5 ? -0.8 : o.vx;
+    }
+    return;
+  }
+  if (o.state === 'deck') {
+    if (o.kind === 'duck') { o.homeT -= dt; if (o.homeT <= 0) duckHome(o); }
+    return;
+  }
+  if (o.state !== 'swim') return;
+  const F = floorAt(o.x), fy = -F;
+  const wet = pool.V > 0.004;
+  const wy = wet ? surfY(o.x, o.z) : -1e9;
+  o.wy = wy;
+  if (o.dunk > 0) {
+    // ball pushed under: sink a little, then shoot up out of the water
+    o.dunk += dt;
+    o.y += (wy - 0.42 - o.y) * Math.min(1, dt * 9);
+    if (o.dunk > 0.42) {
+      o.dunk = 0; o.state = 'air'; o.vy = 6.2 + Math.random() * 0.8; o.vx = (Math.random() - 0.5) * 0.6; o.vz = (Math.random() - 0.5) * 0.6;
+      splashAt(o.x, o.z, 1.6); award('dunk', o.x, wy + 0.6, o.z);
+    }
+    return;
+  }
+  const depth = wy - fy;
+  const sp = Math.hypot(o.vx, o.vz);
+  if (depth > o.draft) {
+    if (o.beached) {
+      o.beached = false;
+      if (o.slideV > 0.55) { splashAt(o.x, o.z, 0.9); award('slide', o.x, wy, o.z); whee(); }
+      o.slideV = 0;
+    }
+    o.y += (wy + o.lift - o.y) * Math.min(1, dt * 6);
+    o.vx += (Math.sin(now * 0.13 + o.ph) * 0.012 - o.vx * 0.25) * dt;
+    o.vz += (Math.cos(now * 0.11 + o.ph * 1.3) * 0.010 - o.vz * 0.25) * dt;
+    // floats slide down the sloshing water
+    o.vx += -seicheSlope(o.x) * 9.8 * 0.9 * dt;
+    if (pool.whirl > 0.02) {
+      const ex = o.x - DRX, ez = o.z - DRZ, e = Math.hypot(ex, ez) + 1e-3;
+      if (e < 4.5) {
+        const k = pool.whirl * clamp(1.2 - e / 4.5, 0, 1);
+        const tv = 1.3 * k / (0.5 + e * 0.5);                     // swirl
+        const rv = e > 1.0 ? -0.35 * k : 0.5 * k * (1.0 - e);      // drawn in, but kept circling
+        const wx = -ez / e * tv + ex / e * rv, wz = ex / e * tv + ez / e * rv;
+        o.vx += (wx - o.vx) * Math.min(1, dt * 2.2); o.vz += (wz - o.vz) * Math.min(1, dt * 2.2);
+      }
+    }
+    o.vx *= Math.exp(-dt * 0.35); o.vz *= Math.exp(-dt * 0.35);
+  } else {
+    // resting on the movable floor: slides down a tilted floor
+    o.beached = true;
+    const gy = fy + o.rest;
+    if (o.y > gy + 0.005) { o.vy -= 9.8 * dt; o.y += o.vy * dt; if (o.y < gy) { o.y = gy; o.vy = 0; } }
+    else { o.y = gy; o.vy = 0; }
+    o.vx += 9.8 * pool.fb * 3.2 * dt;
+    o.vx *= Math.exp(-dt * 0.35); o.vz *= Math.exp(-dt * 2.0);
+    o.slideV = Math.max(o.slideV * Math.exp(-dt * 0.5), Math.abs(o.vx));
+    if (Math.abs(o.vx) > 0.5 && Math.random() < dt * 20) sparkAt(o.x, gy - o.rest, o.z, 1, '255,255,240');
+    if (o.kind === 'ball') { const s2 = Math.hypot(o.vx, o.vz); rotBall([o.vz, 0, -o.vx], s2 / o.r * dt); }
+  }
+  // walls
+  const m = o.r + 0.05;
+  if (o.x < PX0 + m) { o.x = PX0 + m; o.vx = Math.abs(o.vx) * 0.5; }
+  if (o.x > PX1 - m) { o.x = PX1 - m; o.vx = -Math.abs(o.vx) * 0.5; }
+  if (o.z < PZ0 + m) { o.z = PZ0 + m; o.vz = Math.abs(o.vz) * 0.5; }
+  if (o.z > PZ1 - m) { o.z = PZ1 - m; o.vz = -Math.abs(o.vz) * 0.5; }
+  if (sp > 3) { o.vx *= 3 / sp; o.vz *= 3 / sp; }
+  o.x += o.vx * dt; o.z += o.vz * dt;
+  if (o.kind === 'ball' && !o.beached) rotBall([o.vz, 0.25, -o.vx], (sp / o.r) * dt + o.spin * dt * 0.2);
+  if (o.kind === 'ring') o.ang += (o.vx * 0.3 + pool.whirl * 0.8) * dt;
+  if (o.kind === 'duck') {
+    if (Math.abs(o.vx) > 0.03) o.face += ((o.vx > 0 ? 1 : -1) - o.face) * Math.min(1, dt * 4);
+    o.tilt = -seicheSlope(o.x) * 4 + Math.sin(now * 2.1 + o.ph) * 0.05 + (o.beached ? pool.fb * 2.5 : 0);
+  }
+}
+// keep floating things apart
+function separateToys() {
+  const list = toys.concat(ducks).filter(o => o.state === 'swim');
+  for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+    const a = list[i], b = list[j], dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz), m = (a.r + b.r) * 0.85;
+    if (d < m && d > 1e-4) { const k = (m - d) * 0.5 / d; a.x -= dx * k; a.z -= dz * k; b.x += dx * k; b.z += dz * k; const rv = (b.vx - a.vx) * dx + (b.vz - a.vz) * dz; if (rv < 0) { const q = rv / (d * d) * 0.5; a.vx += dx * q; a.vz += dz * q; b.vx -= dx * q; b.vz -= dz * q; } }
+  }
+}
+// throw a toy along an arc to (tx, ty, tz) in time T
+function launch(o, tx, ty, tz, T) {
+  o.vx = (tx - o.x) / T; o.vz = (tz - o.z) / T; o.vy = (ty - o.y + 0.5 * 9.8 * T * T) / T; o.state = 'air'; o.t = 0; o.beached = false;
+}
+function duckHome(o) {
+  const i = ducks.indexOf(o); if (i >= 0) ducks.splice(i, 1);
+  ducksHome = Math.min(DUCK_MAX, ducksHome + 1); squeak(0.7);
+  const b = UI.basket; sparks.push({ x: b.x, y: b.y - b.r, vx: 0, vy: -40, life: 0.6, t: 0, col: '255,240,150', s: 3 });
+}
+
+// float ring: a torus drawn as coloured strokes around its centre line
+function drawRing(g, o) {
+  const yTop = o.y + 0.05;
+  const pc = proj(o.x, yTop, o.z); if (pc[2] < 0.3) return;
+  const R = 0.3, N = 32, lw = cam.f * 0.2 / pc[2];
+  const pts = [];
+  for (let i = 0; i <= N; i++) { const a = i / N * TAU + o.ang; pts.push(proj(o.x + Math.cos(a) * R, yTop, o.z + Math.sin(a) * R)); }
+  const path = (i0, i1, dy) => { g.beginPath(); for (let i = i0; i <= i1; i++) { const q = pts[i]; i === i0 ? g.moveTo(q[0], q[1] + dy) : g.lineTo(q[0], q[1] + dy); } };
+  g.save(); g.lineJoin = 'round';
+  // contact shadow / dark ring on the water
+  g.strokeStyle = o.state === 'swim' && !o.beached ? 'rgba(10,45,75,0.25)' : 'rgba(30,40,45,0.25)'; g.lineWidth = lw * 1.05;
+  path(0, N, lw * 0.32); g.stroke();
+  // body
+  g.lineCap = 'butt';
+  for (let s = 0; s < 8; s++) { g.strokeStyle = s % 2 ? '#fff8ee' : o.col; g.lineWidth = lw; path(s * 4, s * 4 + 4, 0); g.stroke(); }
+  // shading: darker lower rim, bright upper highlight
+  g.lineCap = 'round';
+  g.strokeStyle = 'rgba(40,20,40,0.16)'; g.lineWidth = lw * 0.32; path(0, N, lw * 0.3); g.stroke();
+  g.strokeStyle = 'rgba(255,255,255,0.55)'; g.lineWidth = Math.max(1, lw * 0.16); path(0, N, -lw * 0.24); g.stroke();
+  g.restore();
+}
+function drawDuck(g, o) {
+  const p = proj(o.x, o.y, o.z); if (p[2] < 0.3) return;
+  const s = cam.f * 0.3 / p[2];
+  const hop = o.hop > 0 ? Math.sin(o.hop / 0.4 * Math.PI) * s * 0.4 : 0;
+  g.save(); g.translate(p[0], p[1]);
+  g.fillStyle = o.state === 'swim' && !o.beached ? 'rgba(10,45,75,0.22)' : 'rgba(30,40,45,0.2)';
+  g.beginPath(); g.ellipse(0, 0, s * 0.52, s * 0.12, 0, 0, TAU); g.fill();
+  g.translate(0, -hop); g.scale(o.face >= 0 ? 1 : -1, 1); g.rotate(o.tilt || 0);
+  const by = g.createLinearGradient(0, -s * 0.5, 0, 0);
+  by.addColorStop(0, '#ffe866'); by.addColorStop(1, '#f2b400');
+  g.fillStyle = by;
+  g.beginPath(); g.moveTo(-s * 0.38, -s * 0.28); g.lineTo(-s * 0.62, -s * 0.52); g.lineTo(-s * 0.26, -s * 0.44); g.closePath(); g.fill();
+  g.beginPath(); g.ellipse(0, -s * 0.2, s * 0.48, s * 0.25, 0, 0, TAU); g.fill();
+  g.beginPath(); g.arc(s * 0.25, -s * 0.58, s * 0.21, 0, TAU); g.fill();
+  g.strokeStyle = 'rgba(205,140,0,0.7)'; g.lineWidth = Math.max(1, s * 0.035);
+  g.beginPath(); g.arc(-s * 0.02, -s * 0.24, s * 0.2, 0.2, 2.2); g.stroke();
+  g.fillStyle = '#ff8a1f'; g.beginPath(); g.ellipse(s * 0.48, -s * 0.54, s * 0.13, s * 0.06, 0.1, 0, TAU); g.fill();
+  g.fillStyle = '#2b2b33'; g.beginPath(); g.arc(s * 0.3, -s * 0.64, s * 0.038, 0, TAU); g.fill();
+  g.fillStyle = '#fff'; g.beginPath(); g.arc(s * 0.312, -s * 0.652, s * 0.013, 0, TAU); g.fill();
+  g.fillStyle = 'rgba(255,130,120,0.45)'; g.beginPath(); g.ellipse(s * 0.2, -s * 0.5, s * 0.05, s * 0.03, 0, 0, TAU); g.fill();
+  g.restore();
+}
+// drain plug: red/white bobber on the surface + chain down to the stopper
+function updateBob(dt) {
+  const wet = pool.V > 0.004;
+  const fy = -floorAt(bob.x);
+  const wy = wet ? surfY(bob.x, bob.z) : -1e9;
+  const top = Math.max(fy + 0.1, wy + 0.04);
+  bob.y += (top - bob.y) * Math.min(1, dt * 5);
+  const tx = DRX + 0.3 + Math.sin(now * 0.4) * 0.12, tz = DRZ - 0.1 + Math.cos(now * 0.33) * 0.1;
+  bob.vx += ((tx - bob.x) * 0.8 - bob.vx * 0.9) * dt; bob.vz += ((tz - bob.z) * 0.8 - bob.vz * 0.9) * dt;
+  if (pool.whirl > 0.02) { const ex = bob.x - DRX, ez = bob.z - DRZ, e = Math.hypot(ex, ez) + 1e-3; bob.vx += -ez / e * pool.whirl * 0.8 * dt; bob.vz += ex / e * pool.whirl * 0.8 * dt; }
+  bob.x += bob.vx * dt; bob.z += bob.vz * dt;
+  bob.pop = Math.max(0, bob.pop - dt);
+}
+function apparentY(y, wy) { return y < wy ? wy + (y - wy) * 0.75 : y; }
+function drawBob(g) {
+  const wet = pool.V > 0.004, wy = wet ? surfY(bob.x, bob.z) : -1e9;
+  const fy = -floorAt(DRX);
+  // chain: to the drain (closed) or to the lifted stopper hanging below the bobber (open)
+  const endY = pool.plug ? Math.max(fy + 0.03, bob.y - 0.45) : fy;
+  const ex = pool.plug ? bob.x : DRX, ez = pool.plug ? bob.z : DRZ;
+  g.save();
+  g.strokeStyle = 'rgba(200,210,215,0.55)'; g.lineWidth = 1.4; g.setLineDash([3, 3]);
+  g.beginPath();
+  for (let i = 0; i <= 10; i++) {
+    const t = i / 10, x = bob.x + (ex - bob.x) * t + Math.sin(t * Math.PI) * 0.05, y = bob.y + (endY - bob.y) * t, z = bob.z + (ez - bob.z) * t;
+    const q = proj(x, apparentY(y, wy), z); i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]);
+  }
+  g.stroke(); g.setLineDash([]);
+  if (pool.plug) { // the stopper hanging on the chain
+    const q = proj(ex, apparentY(endY, wy), ez), rr = cam.f * 0.12 / q[2];
+    g.fillStyle = endY < wy ? 'rgba(220,235,240,0.75)' : '#e8eef0';
+    g.beginPath(); g.ellipse(q[0], q[1], rr, rr * 0.45, 0, 0, TAU); g.fill();
+  }
+  const p = proj(bob.x, bob.y, bob.z), r = cam.f * 0.1 / p[2] * (1 + bob.pop * 0.8);
+  if (wy > -50 && bob.y < wy + 0.1) { g.fillStyle = 'rgba(10,45,75,0.25)'; g.beginPath(); g.ellipse(p[0], p[1] + r * 0.7, r * 1.25, r * 0.4, 0, 0, TAU); g.fill(); }
+  g.fillStyle = '#f4f4f0'; g.beginPath(); g.arc(p[0], p[1], r, 0, TAU); g.fill();
+  g.fillStyle = '#e8352d'; g.beginPath(); g.arc(p[0], p[1], r, Math.PI, TAU); g.closePath(); g.fill();
+  g.fillStyle = 'rgba(255,255,255,0.7)'; g.beginPath(); g.arc(p[0] - r * 0.35, p[1] - r * 0.4, r * 0.22, 0, TAU); g.fill();
+  g.restore();
+}
 // =====================================================================================
-// Audio (WebAudio synthesis, very quiet)
+// Audio (WebAudio synthesis, very quiet, nothing harsh)
 // =====================================================================================
-let AC = null, master = null, humG = null, rushG = null, noiseBuf = null;
+let AC = null, master = null, humG = null, rushG = null, pourG = null, pourF = null, gurgG = null, noiseBuf = null;
 function initAudio() {
   if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
   try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { AC = null; return; }
@@ -1143,118 +1527,1151 @@ function initAudio() {
   const noise = (gain, type, freq, q) => {
     const s = AC.createBufferSource(); s.buffer = noiseBuf; s.loop = true;
     const f = AC.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
-    const gn = AC.createGain(); gn.gain.value = gain; s.connect(f); f.connect(gn); gn.connect(master); s.start(); return gn;
+    const gn = AC.createGain(); gn.gain.value = gain; s.connect(f); f.connect(gn); gn.connect(master); s.start(); return [gn, f];
   };
-  noise(0.05, 'lowpass', 420, 0.5);              // hall air / filtration
-  rushG = noise(0, 'bandpass', 380, 0.8);         // water pushed by the floor
+  noise(0.05, 'lowpass', 420, 0.5);                 // hall air / filtration
+  rushG = noise(0, 'bandpass', 380, 0.8)[0];         // water pushed by the floor
+  [pourG, pourF] = noise(0, 'bandpass', 1100, 0.7);  // hose
+  gurgG = noise(0, 'lowpass', 260, 2.5)[0];          // drain
   const o1 = AC.createOscillator(), o2 = AC.createOscillator(); o1.type = 'sawtooth'; o2.type = 'sawtooth'; o1.frequency.value = 46; o2.frequency.value = 92.6;
   const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 160;
   humG = AC.createGain(); humG.gain.value = 0;
   o1.connect(lp); o2.connect(lp); lp.connect(humG); humG.connect(master); o1.start(); o2.start();
+  humG.o1 = o1; humG.o2 = o2;
   if (AC.state === 'suspended') AC.resume();
 }
-function plop(vol) {
+function tone(type, f0, f1, t0, dur, vol) {
   if (!AC) return;
-  const t = AC.currentTime;
-  const o = AC.createOscillator(); o.type = 'sine';
-  const f0 = 700 + Math.random() * 500;
-  o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f0 * 0.32, t + 0.12);
-  const g = AC.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
-  o.connect(g); g.connect(master); o.start(t); o.stop(t + 0.25);
-  const s = AC.createBufferSource(); s.buffer = noiseBuf; const f = AC.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1800; f.Q.value = 1.2;
-  const g2 = AC.createGain(); g2.gain.setValueAtTime(vol * 0.5, t); g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
-  s.connect(f); f.connect(g2); g2.connect(master); s.start(t, Math.random()); s.stop(t + 0.2);
+  const t = AC.currentTime + t0;
+  const o = AC.createOscillator(); o.type = type;
+  o.frequency.setValueAtTime(f0, t); if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  const g = AC.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + 0.02);
 }
-function chime() {
+function burst(type, freq, q, vol, dur, t0 = 0) {
   if (!AC) return;
-  const t = AC.currentTime;
-  [523.25, 783.99, 1046.5, 1318.5].forEach((fq, i) => {
-    const o = AC.createOscillator(); o.type = 'sine'; o.frequency.value = fq;
-    const g = AC.createGain(); const t0 = t + i * 0.11;
-    g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.05, t0 + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 2.6);
-    o.connect(g); g.connect(master); o.start(t0); o.stop(t0 + 2.7);
-  });
+  const t = AC.currentTime + t0;
+  const s = AC.createBufferSource(); s.buffer = noiseBuf; const f = AC.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+  const g = AC.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  s.connect(f); f.connect(g); g.connect(master); s.start(t, Math.random()); s.stop(t + dur + 0.02);
+}
+function plop(vol) { const f0 = 700 + Math.random() * 500; tone('sine', f0, f0 * 0.32, 0, 0.22, vol); burst('bandpass', 1800, 1.2, vol * 0.5, 0.16); }
+function splashSnd(k) { burst('bandpass', 1300, 0.6, 0.06 * k, 0.35); burst('lowpass', 500, 0.7, 0.05 * k, 0.4); tone('sine', 520, 190, 0, 0.2, 0.04 * k); }
+function click() { tone('sine', 880, 660, 0, 0.07, 0.06); burst('highpass', 3000, 0.7, 0.015, 0.03); }
+function dud() { tone('triangle', 180, 150, 0, 0.18, 0.06); }
+function squeak(k = 1) { const f = 1100 + Math.random() * 300; tone('sine', f, f * 1.45, 0, 0.09, 0.035 * k); tone('sine', f * 1.4, f * 1.1, 0.09, 0.1, 0.03 * k); }
+function boing(k = 1) { tone('sine', 260, 520, 0, 0.18, 0.06 * k); tone('sine', 520, 300, 0.12, 0.2, 0.03 * k); }
+function tok(v) { tone('sine', 420, 300, 0, 0.06, v); }
+function kyu() { tone('sine', 1300, 1900, 0, 0.12, 0.03); burst('bandpass', 2600, 2, 0.02, 0.1); }
+function pshh() { burst('highpass', 2600, 0.5, 0.05, 0.9); burst('bandpass', 900, 0.6, 0.02, 0.7, 0.05); }
+function kachi() { burst('bandpass', 2400, 3, 0.07, 0.05); tone('square', 1500, 1400, 0, 0.03, 0.015); }
+function whee() { tone('sine', 500, 1100, 0, 0.35, 0.03); }
+function slosh(k) { burst('lowpass', 700, 0.5, 0.07 * k, 0.6); burst('bandpass', 1500, 0.8, 0.03 * k, 0.4, 0.05); }
+function pon() { tone('sine', 520, 500, 0, 0.3, 0.05); tone('sine', 392, 380, 0.22, 0.4, 0.045); }
+function kirin() { tone('sine', 1568, 1568, 0, 0.5, 0.03); tone('sine', 2093, 2093, 0.08, 0.6, 0.025); }
+function chime(n = 4, vol = 0.05) {
+  if (!AC) return;
+  [523.25, 659.25, 783.99, 1046.5, 1318.5].slice(0, n).forEach((fq, i) => tone('sine', fq, fq, i * 0.11, 2.4, vol));
 }
 function updateAudio() {
   if (!AC) return;
-  const t = AC.currentTime, m = clamp(st.v / 0.1, 0, 1);
-  humG.gain.setTargetAtTime(0.035 * m, t, 0.3);
+  const t = AC.currentTime, m = clamp((Math.abs(pool.vl) + Math.abs(pool.vr)) / 0.2, 0, 1);
+  humG.gain.setTargetAtTime(0.035 * m + (mach.stall > 0 ? 0 : mach.strain * 0.012), t, 0.3);
+  humG.o1.frequency.setTargetAtTime(46 * (1 + mach.strain * 0.12), t, 0.2);
   rushG.gain.setTargetAtTime(0.10 * m, t, 0.4);
+  const hose = pool.hose > 0 ? 0.03 + 0.025 * pool.hoseK : 0;
+  pourG.gain.setTargetAtTime(hose, t, 0.15); pourF.frequency.setTargetAtTime(900 + pool.hoseK * 250 + (pool.wild > 0 ? Math.sin(now * 9) * 300 : 0), t, 0.1);
+  gurgG.gain.setTargetAtTime(pool.whirl * (0.09 + 0.05 * Math.sin(now * 13) * Math.sin(now * 5.3)), t, 0.08);
+}
+// =====================================================================================
+// Machine: two jacks under the movable floor.  ▲ / ▼ (tap = one notch, hold = keep going), ■ stop.
+// Going up the right jack leads, going down the left one does → the floor leans while moving.
+// =====================================================================================
+const T_AUTO = 9, T_DEADLINE = 50;
+const mach = {
+  hold: 0, holdT: 0, sp: 0.12, taps: [], stall: 0, fix: 0, strain: 0, lastDir: 0, lastDirT: -10, revs: 0,
+  shake: 0, press: { up: 0, down: 0, stop: 0 }, used: { up: 0, down: 0, stop: 0, hose: 0, basket: 0, bob: 0, toy: 0 },
+  bolt: null, steamT: 0, wrenchAng: 0, lampBlink: 0, waveAcc: 0,
+};
+function levelUp(F) { for (let i = LEVELS.length - 1; i >= 0; i--) if (LEVELS[i] < F - 0.03) return LEVELS[i]; return F_TOP; }
+function levelDown(F) { for (const L of LEVELS) if (L > F + 0.03) return L; return F_BOT; }
+function machMoving() { return Math.abs(pool.vl) + Math.abs(pool.vr) > 0.004 || Math.abs(pool.Tl - pool.Fl) > 0.002 || Math.abs(pool.Tr - pool.Fr) > 0.002; }
+function userCmd() { st.lastInput = now; if (st.firstCmd < 0) st.firstCmd = now; st.autoOn = false; }
+function noteDir(d) {
+  // ▲▼▲▼ in rhythm rocks the water (resonance)
+  if (mach.lastDir && d !== mach.lastDir && now - mach.lastDirT < 2.6 && st.D > 0.1) {
+    const k = clamp(1.4 - Math.abs(now - mach.lastDirT - 1.1) * 0.6, 0.35, 1);
+    pool.A1 += 0.08 * k; pool.A2 += 0.045 * k; mach.revs++;
+    slosh(0.5 + k * 0.5);
+  }
+  mach.lastDir = d; mach.lastDirT = now;
+}
+function tapCount() { mach.taps = mach.taps.filter(t => now - t < 2.4); return mach.taps.length; }
+function cmdMove(dir) {
+  userCmd();
+  if (dir < 0) { mach.press.up = 0.25; mach.used.up++; } else { mach.press.down = 0.25; mach.used.down++; }
+  if (mach.stall) { dud(); mach.shake = 0.35; return; }
+  click();
+  const quick = mach.taps.length && now - mach.taps[mach.taps.length - 1] < 0.5;
+  mach.taps.push(now);
+  if (tapCount() >= 9) { stallMachine(); return; }          // hammering the button: the motor overheats
+  if (dir < 0 ? Math.min(pool.Tl, pool.Tr) <= F_TOP + 0.01 : Math.max(pool.Tl, pool.Tr) >= F_BOT - 0.01) { strain(1.15); return; }
+  mach.sp = quick ? Math.min(0.34, Math.max(mach.sp, 0.14) + 0.06) : 0.12;
+  const t = dir < 0 ? levelUp(Math.min(pool.Tl, pool.Tr)) : levelDown(Math.max(pool.Tl, pool.Tr));
+  pool.Tl = pool.Tr = t; noteDir(dir);
+  approach.cmds++;
+}
+function holdStart(dir) { if (mach.stall) return; mach.hold = dir; mach.holdT = 0; }
+function holdEnd() {
+  if (!mach.hold) return;
+  const dir = mach.hold; mach.hold = 0;
+  if (mach.stall) return;
+  // finish at the next stop in the direction of travel
+  if (dir < 0) pool.Tl = pool.Tr = Math.max(F_TOP, levelUp(pool.Fr + 0.031));
+  else pool.Tl = pool.Tr = Math.min(F_BOT, levelDown(pool.Fl - 0.031));
+}
+function cmdStop() {
+  userCmd(); mach.press.stop = 0.3; mach.used.stop++;
+  if (mach.stall) { dud(); mach.shake = 0.3; return; }
+  click();
+  const moving = machMoving();
+  mach.hold = 0;
+  pool.Tl = pool.Fl; pool.Tr = pool.Fr;
+  if (moving) {
+    const jolt = Math.abs(pool.vl) + Math.abs(pool.vr);
+    pool.vl = pool.vr = 0;
+    pool.A1 += jolt * 0.3;            // the water keeps going for a moment
+    tone('sine', 300, 200, 0, 0.15, 0.05);
+  } else { tone('sine', 1200, 1200, 0, 0.08, 0.03); mach.lampBlink = 0.8; }
+}
+function strain(k) {
+  mach.strain += k; mach.shake = Math.max(mach.shake, 0.25);
+  tone('sawtooth', 70, 60, 0, 0.3, 0.025);
+  for (let i = 0; i < 2; i++) puffs.push(newPuff(0.5));
+  if (mach.strain >= 3) stallMachine();
+}
+function stallMachine() {
+  if (mach.stall) return;
+  mach.stall = 1; mach.fix = 0; mach.hold = 0; mach.strain = 0; mach.steamT = 3.2; mach.shake = 0.6;
+  pool.Tr = pool.Fr; pool.Tl = clamp(pool.Fl + 0.18, F_TOP, F_BOT);   // one jack sags: the floor leans
+  mach.sp = 0.05;
+  approach.stall = true;
+  pshh(); dud();
+  const P = UI.post;   // a nut pops out of the panel and rolls on the deck
+  mach.bolt = { x: P.x - P.w * 0.25, y: P.y - P.h * 0.5, vx: -110 - Math.random() * 70, vy: -240, rot: 0, rest: false, back: 0 };
+  award('stall', null);
+}
+function repairTap() {
+  if (!mach.stall) return;
+  userCmd();
+  mach.fix++; mach.wrenchAng += Math.PI / 2; kachi(); mach.shake = 0.12;
+  const W0 = UI.wrench;
+  for (let i = 0; i < 6; i++) sparks.push({ x: W0.x, y: W0.y, vx: (Math.random() - 0.5) * 160, vy: -Math.random() * 160, life: 0.5, t: 0, col: '255,236,160', s: 2.5 });
+  if (mach.steamT < 0.8) mach.steamT = 0.8;
+  if (mach.fix >= 3) {
+    mach.stall = 0; mach.fix = 0; mach.steamT = 0; mach.sp = 0.1;
+    let best = LEVELS[0]; for (const L of LEVELS) if (Math.abs(L - meanFloor()) < Math.abs(best - meanFloor())) best = L;
+    pool.Tl = pool.Tr = best;
+    if (mach.bolt) mach.bolt.back = 0.001;
+    chime(3, 0.04);
+  }
+}
+function updateMachine(dt) {
+  for (const k in mach.press) mach.press[k] = Math.max(0, mach.press[k] - dt);
+  mach.shake = Math.max(0, mach.shake - dt);
+  mach.lampBlink = Math.max(0, mach.lampBlink - dt);
+  mach.strain = Math.max(0, mach.strain - dt * 0.35);
+  if (mach.steamT > 0) { mach.steamT -= dt; if (Math.random() < dt * 14) puffs.push(newPuff(1)); }
+  else if (mach.stall && Math.random() < dt * 1.5) puffs.push(newPuff(0.6));
+  // opening: if nobody presses anything the machine starts by itself (turning point within 60 s)
+  if (st.auto && st.phase < 2 && st.firstCmd < 0 && now > T_AUTO && !mach.stall) {
+    st.autoOn = true;
+    pool.Tl = pool.Tr = D_KIDS;
+    mach.sp = clamp((meanFloor() - D_KIDS) / Math.max(2, T_DEADLINE - now), 0.06, 0.14);
+  }
+  if (mach.hold && !mach.stall) {
+    mach.holdT += dt;
+    pool.Tl = pool.Tr = mach.hold < 0 ? F_TOP : F_BOT;
+    mach.sp = Math.min(0.3, 0.14 + mach.holdT * 0.06);
+    const atLim = mach.hold < 0 ? Math.max(pool.Fr, pool.Fl) <= F_TOP + 0.005 : Math.min(pool.Fl, pool.Fr) >= F_BOT - 0.005;
+    if (atLim) { mach.strain += dt * 1.6; mach.shake = Math.max(mach.shake, 0.1); if (Math.random() < dt * 4) puffs.push(newPuff(0.4)); if (mach.strain >= 3) stallMachine(); }
+  }
+  const lag = mach.hold ? 1.3 : st.autoOn ? 0.16 : 0.34;
+  const sp = mach.sp;
+  let wantR = 0, wantL = 0;
+  const dR = pool.Tr - pool.Fr, dL = pool.Tl - pool.Fl;
+  if (Math.abs(dR) > 1e-4) wantR = Math.sign(dR) * Math.min(sp, Math.abs(dR) * 2.2 + 0.015);
+  if (Math.abs(dL) > 1e-4) wantL = Math.sign(dL) * Math.min(sp, Math.abs(dL) * 2.2 + 0.015);
+  if (wantL < 0 && wantR < 0 && pool.Fl - pool.Fr < lag) wantL = 0;   // up: right jack first
+  if (wantR > 0 && wantL > 0 && pool.Fl - pool.Fr < lag) wantR = 0;   // down: left jack first
+  const kv = Math.min(1, dt * 4);
+  pool.vr += (wantR - pool.vr) * kv; pool.vl += (wantL - pool.vl) * kv;
+  const mv = (F, T, v) => { let n = F + v * dt; if ((v > 0 && n > T && F <= T) || (v < 0 && n < T && F >= T)) n = T; return clamp(n, F_TOP, F_BOT); };
+  pool.Fr = mv(pool.Fr, pool.Tr, pool.vr); pool.Fl = mv(pool.Fl, pool.Tl, pool.vl);
+  // the nut that popped out
+  const b = mach.bolt;
+  if (b) {
+    if (b.back > 0) {
+      b.back += dt; const P = UI.post, k = smooth(0, 0.6, b.back);
+      b.x += (P.x - P.w * 0.25 - b.x) * k; b.y += (P.y - P.h * 0.5 - b.y) * k; b.rot += dt * 20;
+      if (b.back > 0.6) mach.bolt = null;
+    } else if (!b.rest) {
+      b.vy += 900 * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.rot += b.vx * dt * 0.08;
+      const floorY = H - UI.u * 3;
+      if (b.y > floorY) { b.y = floorY; b.vy *= -0.4; b.vx *= 0.7; tok(0.03); if (Math.abs(b.vy) < 40) { b.rest = true; } }
+    }
+  }
+}
+
+// =====================================================================================
+// Water: volume, level, overflow, hose, drain, sloshing
+// =====================================================================================
+const approach = { maxSp: 0, spill: 0, maxA: 0, stall: false, cmds: 0, auto: false };
+let spillAcc = 0, spillEpisode = 0, mopCount = 0, washT = 0;
+const puddles = [];
+function updateWater(dt) {
+  const prevTilt = pool.Fr - pool.Fl, prevMean = meanFloor();
+  updateMachine(dt);
+  setFloor();
+  const tiltRate = dt > 0 ? (pool.Fr - pool.Fl - prevTilt) / dt : 0, meanRate = dt > 0 ? (meanFloor() - prevMean) / dt : 0;
+  // hose
+  if (pool.hose > 0) {
+    pool.hose -= dt;
+    if (!(pool.wild > 0 && hoseOnDeck)) pool.V += HOSE_RATE * pool.hoseK * dt;
+    if (pool.hoseHeld) pool.hoseK = Math.min(2.2, pool.hoseK + dt * 0.5);
+    if (pool.hose <= 0) { pool.hose = 0; pool.wild = 0; }
+  } else pool.hoseK += (1 - pool.hoseK) * Math.min(1, dt * 0.5);
+  if (pool.wild > 0) { pool.wild -= dt; if (pool.wild <= 0) { pool.wild = 0; pool.hose = Math.min(pool.hose, 0.3); } }
+  // drain
+  if (pool.plug && pool.V > 0) pool.V = Math.max(0, pool.V - DRAIN_RATE * dt);
+  // level: too much water goes into the gutter, and over the deck when the gutter can't keep up
+  let Ls = solveLevel(), spill = 0;
+  if (Ls < 0) {
+    const excess = -Ls; pool.V -= excess; Ls = 0;
+    const cap = GUT_RATE * dt * smooth(0.2, 0.5, meanFloor());
+    spill = Math.max(0, excess - cap);
+  }
+  pool.Ls = Ls;
+  if (spill > 0) addSpill(spill, 'rise');
+  pool.spillRate += ((dt > 0 ? spill / dt : 0) - pool.spillRate) * Math.min(1, dt * 3);
+  pool.spillVis += (clamp(pool.spillRate * 5, 0, 1) - pool.spillVis) * Math.min(1, dt * (pool.spillRate > 0.01 ? 6 : 1.2));
+  if (Ls < pool.wetTop) pool.wetTop = Ls; else pool.wetTop = Math.min(Ls, pool.wetTop + dt * 0.01);
+  st.D = clamp(floorAt(cam.x) - Ls, 0, 4);
+  const Dw = pool.V > 0.004 ? Math.max(0, meanFloor() - Ls) : 0;
+  // whirlpool over the open drain
+  const whT = pool.plug && pool.V > 0.01 ? clamp((floorAt(DRX) - Ls) / 0.35, 0, 1) : 0;
+  pool.whirl += (whT - pool.whirl) * Math.min(1, dt * 1.2);
+  if (pool.whirl > 0.3) { mach.whirlT = (mach.whirlT || 0) + dt; if (mach.whirlT > 1.2) award('whirl', DRX, -Ls, DRZ); } else mach.whirlT = 0;
+  if (pool.whirl > 0.2 && Math.random() < dt * 3) { simImpulse(DRX + (Math.random() - 0.5) * 0.8, DRZ + (Math.random() - 0.5) * 0.8, -0.01 * pool.whirl, 0.12); if (Math.random() < 0.3) plop(0.02); }
+  // sloshing: a moving / tilting floor pushes the water around
+  if (Dw > 0.04) {
+    pool.A1 += (Math.abs(tiltRate) * 0.12 + Math.abs(meanRate) * 0.05) * dt;
+    pool.A2 += Math.abs(meanRate) * 0.06 * dt;
+  }
+  const capA = 0.34 * clamp(Dw / 0.5, 0, 1);
+  pool.A1 = Math.min(pool.A1, capA) * Math.exp(-dt * 0.26); pool.A2 = Math.min(pool.A2, capA * 0.6) * Math.exp(-dt * 0.4);
+  pool.P1 += dt * TAU / 2.6; pool.P2 += dt * TAU / 1.6;
+  buildSeiche();
+  approach.maxA = Math.max(approach.maxA, pool.A1);
+  if (pool.A1 > 0.16) award('wave', ball.x, -Ls, ball.z);
+  // crests at the end walls splash over when the pool is full
+  for (const side of [1, -1]) {
+    const xe = side > 0 ? PX1 - 0.2 : PX0 + 0.2, h = seicheH(xe), key = side > 0 ? 'crR' : 'crL';
+    if (Ls < 0.05 && Dw > 0.1 && h > 0.13 && !pool[key]) {
+      pool[key] = true;
+      if (side > 0) addSpill(0.006 + (h - 0.13) * 0.12, 'right');
+      for (let i = 0; i < 14; i++) drops.push({ x: xe, z: 1 + Math.random() * 8, y: 0.05, vx: side * (0.5 + Math.random()), vz: (Math.random() - 0.5) * 0.5, vy: 1 + Math.random() * 1.6, r: 0.01 + Math.random() * 0.012 });
+      for (let z = 0.6; z < PZ1; z += 1.1) simImpulse(xe - side * 0.2, z, 0.02, 0.3);
+      slosh(0.6);
+    } else if (h < 0.05) pool[key] = false;
+  }
+  // moving floor: swells along the walls + wave fronts from the end walls, bubbles through the seams
+  const mvK = (Math.abs(pool.vl) + Math.abs(pool.vr)) / 2;
+  if (mvK > 0.004 && Dw > 0.05 && Math.random() < dt * 3.0) {
+    const r = Math.random();
+    const x = r < 0.5 ? PX0 + 0.4 + Math.random() * (LX - 0.8) : (r < 0.75 ? PX1 - 0.3 : PX0 + 0.3);
+    const z = r < 0.5 ? PZ1 - 0.3 : PZ0 + 0.5 + Math.random() * (PZ1 - PZ0 - 1);
+    simImpulse(x, z, 0.006 * mvK / 0.1, 0.25);
+  }
+  if (mvK > 0.05 && Dw > 0.08) {
+    mach.waveAcc += dt;
+    if (mach.waveAcc > 0.5) { mach.waveAcc = 0; const a = 0.004 * mvK / 0.1 + Math.abs(tiltRate) * 0.04; for (let z = 0.5; z < PZ1; z += 0.9) { simImpulse(PX1 - 0.4, z, a, 0.3); simImpulse(PX0 + 0.4, z, -a, 0.3); } }
+  }
+  // a strong overflow washes floating toys out onto the deck
+  if (pool.spillRate > 0.06 && Ls < 0.03) {
+    washT += dt;
+    if (washT > 0.8) {
+      washT = 0;
+      const c = toys.concat(ducks).filter(o => o.state === 'swim' && o.z < 2.6 && !o.beached);
+      if (c.length) { const o = c[(Math.random() * c.length) | 0]; const s = deckSlot(o); launch(o, s[0], DECK_Y + 0.02, s[1], 0.75); o.state = 'air'; }
+    }
+  } else washT = 0;
+  // puddles slowly run into the gutter by themselves
+  for (let i = puddles.length - 1; i >= 0; i--) {
+    const p = puddles[i];
+    p.tr -= dt * 0.0025; p.r += (p.tr - p.r) * Math.min(1, dt * 2.5);
+    if (p.tr < 0.04 && p.r < 0.05) { puddles.splice(i, 1); checkClean(); }
+  }
+  // hose stream hitting the water
+  if (pool.hose > 0 && !hoseOnDeck && pool.V > 0.004 && Math.random() < dt * (4 + pool.hoseK * 3)) {
+    simImpulse(hoseHit[0] + (Math.random() - 0.5) * 0.2, hoseHit[1] + (Math.random() - 0.5) * 0.2, -0.012 * pool.hoseK, 0.1);
+  }
+  if (pool.hose > 0 && hoseOnDeck) { pool.deckAcc = (pool.deckAcc || 0) + dt; if (pool.deckAcc > 0.3) { pool.deckAcc = 0; growPuddle('at', hoseHit[0], hoseHit[1]); spillEpisode += 0.012; if (spillEpisode > 0.05) award('over', hoseHit[0], DECK_Y, hoseHit[1]); } }
+}
+function addSpill(a, where) {
+  spillEpisode += a; approach.spill += a; spillAcc += a;
+  let n = 0;
+  while (spillAcc > 0.012 && n < 6) { spillAcc -= 0.012; n++; growPuddle(where); }
+  if (n && Math.random() < 0.5) slosh(0.35);
+  // water sheeting over the lip
+  if (where === 'rise') for (let i = 0; i < 2 + n * 2; i++) {
+    const x = clamp(cam.x - 5 + Math.random() * 10, PX0, PX1), z = Math.random() < 0.7 ? PZ0 - 0.05 : PZ1 + 0.05;
+    drops.push({ x, z, y: 0.04, vx: (Math.random() - 0.5) * 0.4, vz: (z < 1 ? -1 : 1) * (0.3 + Math.random() * 0.6), vy: 0.4 + Math.random() * 0.9, r: 0.008 + Math.random() * 0.012 });
+  }
+  if (spillEpisode > 0.05) award('over', cam.x, DECK_Y, PZ0 - 0.4);
+}
+function deckSpot(side) {
+  for (let tries = 0; tries < 6; tries++) {
+    if (side === 'near' || tries > 3) {
+      const top = screenY(DECK_Y, PZ0 - GUT) + 6;
+      const X = W * (0.04 + 0.92 * Math.random()), Y = top + (H - 4 - top) * Math.pow(Math.random(), 0.8);
+      if (Y >= H - 2) continue;
+      let bad = false;
+      for (const o of [UI.post, UI.tapBox, UI.basket]) if (o && Math.abs(X - o.cx) < o.hw && Math.abs(Y - o.cy) < o.hh) bad = true;
+      if (bad) continue;
+      const q = screenToPlane(X, Y, DECK_Y); if (q && q[1] < PZ0 - GUT - 0.04) return q;
+    } else if (side === 'far') {
+      const z = PZ1 + GUT + 0.15 + Math.random() * 1.3, zc = zcOf(DECK_Y, z);
+      const xa = Math.max(PX0 - 0.5, cam.x + (20 - cam.cx) * zc / cam.f), xb = Math.min(PX1 + 1, cam.x + (W - 20 - cam.cx) * zc / cam.f);
+      if (xb > xa) return [xa + (xb - xa) * Math.random(), z];
+    } else if (side === 'right') {
+      const x = PX1 + GUT + 0.15 + Math.random() * 1.1, z = 0.4 + Math.random() * 9;
+      if (screenX(x, DECK_Y, z) < W - 20) return [x, z];
+      side = 'near';
+    }
+  }
+  return null;
+}
+function growPuddle(where, px, pz) {
+  let side = where;
+  if (where === 'rise') { const r = Math.random(); side = r < 0.62 ? 'near' : r < 0.9 ? 'far' : 'right'; }
+  if (where === 'at') {
+    const near = puddles.find(p => Math.hypot(p.x - px, p.z - pz) < p.r + 0.25);
+    if (near) { near.tr = Math.min(0.85, near.tr + 0.05); return; }
+    if (puddles.length < 26) puddles.push(makePuddle(px, pz, 'near'));
+    return;
+  }
+  const cand = puddles.filter(p => p.side === side && p.tr < 0.8);
+  if (cand.length && (Math.random() < 0.55 || puddles.length >= 24)) { const p = cand[(Math.random() * cand.length) | 0]; p.tr = Math.min(0.85, p.tr + 0.06); return; }
+  if (puddles.length >= 24) return;
+  const q = deckSpot(side); if (!q) return;
+  puddles.push(makePuddle(q[0], q[1], side));
+}
+function makePuddle(x, z, side) {
+  const pts = []; const p1 = Math.random() * TAU, p2 = Math.random() * TAU, k1 = 0.15 + 0.12 * Math.random(), k2 = 0.1 * Math.random();
+  for (let i = 0; i < 16; i++) { const t = i / 16 * TAU; pts.push(1 + k1 * Math.sin(2 * t + p1) + k2 * Math.sin(3 * t + p2)); }
+  return { x, z, r: 0.04, tr: 0.16 + Math.random() * 0.14, side, pts, ph: Math.random() * TAU };
+}
+function checkClean() {
+  if (puddles.length === 0 && spillEpisode > 0.03) {
+    if (mopCount > 0) {
+      award('clean', cam.x, DECK_Y, PZ0 - 0.6); chime(3, 0.045);
+      for (let i = 0; i < 24; i++) { const q = deckSpot('near'); if (q) sparkAt(q[0], DECK_Y + 0.02, q[1], 1, '255,255,235'); }
+      st.mood = Math.max(st.mood, 0.92);
+    }
+    spillEpisode = 0; mopCount = 0;
+  }
+}
+function mopAt(p) {
+  st.lastInput = now; mopCount++;
+  p.tr *= 0.5; p.r *= 0.82;
+  // push the water a bit toward the pool (the squeegee sweeps that way)
+  p.z += 0.08; kyu();
+  squeegees.push({ x: p.x, z: p.z, t: 0, w: Math.max(0.35, p.r * 1.6) });
+  if (p.tr < 0.08) { puddles.splice(puddles.indexOf(p), 1); sparkAt(p.x, DECK_Y + 0.02, p.z, 6, '255,255,240'); checkClean(); }
+}
+
+// =====================================================================================
+// Hose (tap handle), drain plug (red bobber), basket of ducks, hook pole
+// =====================================================================================
+let hoseHit = [0, 0], hoseOnDeck = false;
+pool.hoseTaps = []; pool.lastHoseTap = -10; pool.hoseHeld = false;
+function hoseTap() {
+  st.lastInput = now; mach.used.hose++;
+  const quick = now - pool.lastHoseTap < 0.6; pool.lastHoseTap = now;
+  pool.hoseTaps = pool.hoseTaps.filter(t => now - t < 2.4); pool.hoseTaps.push(now);
+  click(); UI.handleSpin = 0.5;
+  if (pool.wild > 0) { pool.wild = 0; pool.hose = Math.min(pool.hose, 0.4); pool.hoseK = 1; return; }   // catch the hose
+  if (pool.hoseTaps.length >= 5) { pool.wild = 4.5; pool.hose = 4.6; pool.hoseK = 3; pool.hoseTaps = []; award('wild', null); return; }
+  pool.hose = Math.min(14, Math.max(pool.hose, 0) + 3.5);
+  pool.hoseK = quick ? Math.min(3, pool.hoseK + 0.7) : Math.max(1, pool.hoseK);
+}
+function plugTap() {
+  st.lastInput = now; mach.used.bob++;
+  pool.plug = !pool.plug; bob.pop = 0.35;
+  if (pool.plug) { tone('sine', 300, 600, 0, 0.12, 0.06); burst('lowpass', 400, 1, 0.05, 0.3); }
+  else { tone('sine', 500, 260, 0, 0.12, 0.05); }
+  splashAt(bob.x, bob.z, 0.4);
+}
+function basketTap() {
+  st.lastInput = now; mach.used.basket++; UI.basketShake = 0.35;
+  const b = UI.basket, start = screenToPlane(b.x, b.y - b.r * 0.6, 0.3) || [cam.x - 2, PZ0 - 0.6];
+  if (ducksHome <= 0) {
+    // all out: call them back home, one after another
+    let k = 0;
+    for (const d of ducks) if (d.state === 'swim') { const dd = d; setTimeout(() => { if (dd.state === 'swim') { launch(dd, start[0], DECK_Y, start[1], 0.8); dd.homing = true; } }, 120 * k++); }
+    squeak(1); return;
+  }
+  ducksHome--;
+  const d = newDuck(); d.x = start[0]; d.z = start[1]; d.y = 0.35;
+  let tx, tz;
+  const dry = pool.V > 0.004 && Math.min(pool.Fl, pool.Fr) < pool.Ls - 0.04;
+  if (dry) {
+    // a dry high end: drop the duck at the top of the slide
+    const hiRight = pool.Fr < pool.Fl;
+    const xw = PX0 + (pool.Ls - pool.fa - pool.fb * PX0) / (pool.fb * LX) * LX;  // where the floor meets the water
+    tx = hiRight ? clamp(xw + 1.5 + Math.random() * 2.5, xw + 0.6, PX1 - 0.6) : clamp(xw - 1.5 - Math.random() * 2.5, PX0 + 0.6, xw - 0.6);
+    tz = 1.8 + Math.random() * 4;
+  } else {
+    tx = clamp(cam.x - 3 + Math.random() * 7.5, PX0 + 0.8, PX1 - 0.8); tz = 1.4 + Math.random() * 5;
+  }
+  launch(d, tx, groundY(tx, tz) + 0.05, tz, 0.95);
+  ducks.push(d); squeak(0.9);
+}
+function deckSlot(o) {
+  const S = Math.min(W, H);
+  const xs = [0.36, 0.47, 0.58, 0.69, 0.3, 0.75];
+  for (const fx of xs) {
+    const q = screenToPlane(W * fx, H - S * 0.07, DECK_Y); if (!q) continue;
+    if (!toys.some(t => t !== o && (t.state === 'deck' || t.state === 'hook') && Math.hypot(t.x - q[0], t.z - q[1]) < 0.5)) return q;
+  }
+  return screenToPlane(W * 0.5, H - S * 0.06, DECK_Y) || [cam.x, PZ0 - 0.6];
+}
+function tossBack(o) {
+  st.lastInput = now;
+  const tx = clamp(o.x + (Math.random() - 0.5) * 2, PX0 + 1, PX1 - 1), tz = 1.6 + Math.random() * 3;
+  o.y = Math.max(o.y, 0.1);
+  launch(o, tx, groundY(tx, tz) + 0.05, tz, 0.9);
+  if (o.kind === 'duck') squeak(0.8); else whee();
+}
+const hook = { on: false, t: 0, o: null, ok: false, phase: 0, s: [0, 0, 0], g: [0, 0, 0], d: [0, 0, 0], tip: [0, 0, 0] };
+function hookTo(o) {
+  if (hook.on) return;
+  st.lastInput = now; mach.used.toy++;
+  hook.on = true; hook.t = 0; hook.o = o; hook.phase = 0;
+  hook.ok = o.y >= -REACH;
+  hook.s = [o.x * 0.4 + cam.x * 0.6, 0.9, PZ0 - 0.5];
+  hook.g = hook.ok ? [o.x, o.y + 0.08, o.z] : [o.x, -REACH + 0.05, o.z];
+  const q = deckSlot(o); hook.d = [q[0], 0.4, q[1]];
+  hook.tip = hook.s.slice();
+  tone('sine', 400, 700, 0, 0.25, 0.03);
+}
+const lerp3 = (a, b, k, arc) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k + Math.sin(k * Math.PI) * arc, a[2] + (b[2] - a[2]) * k];
+function updateHook(dt) {
+  if (!hook.on) return;
+  hook.t += dt; const o = hook.o;
+  if (hook.phase === 0) {
+    if (hook.ok) hook.g = [o.x, o.y + 0.08, o.z];
+    hook.tip = lerp3(hook.s, hook.g, smooth(0, 0.7, hook.t), 0.4);
+    if (hook.t >= 0.7) {
+      hook.t = 0;
+      if (hook.ok) { hook.phase = 1; o.state = 'hook'; tok(0.06); }
+      else { hook.phase = 3; tone('sine', 330, 300, 0, 0.25, 0.04); tone('sine', 262, 250, 0.25, 0.35, 0.04); award('reach', o.x, o.y, o.z); }
+    }
+  } else if (hook.phase === 1) {
+    const k = smooth(0, 1.0, hook.t);
+    hook.tip = lerp3(hook.g, hook.d, k, 0.5);
+    if (pool.Ls > 0.25) hook.tip[0] += Math.sin(hook.t * 18) * 0.05 * (1 - k);   // just barely: the pole wobbles
+    o.x = hook.tip[0]; o.y = hook.tip[1] - 0.1; o.z = hook.tip[2];
+    if (Math.random() < dt * 25) drops.push({ x: o.x + (Math.random() - 0.5) * 0.5, z: o.z, y: o.y, vx: 0, vz: 0, vy: 0, r: 0.008 + Math.random() * 0.01 });
+    if (hook.t >= 1.0) {
+      o.state = 'deck'; o.y = DECK_Y; o.x = hook.d[0]; o.z = hook.d[2]; o.vx = o.vz = o.vy = 0;
+      hook.on = false; tok(0.07);
+      award('rescue', o.x, DECK_Y, o.z);
+      sparkAt(o.x, DECK_Y + 0.1, o.z, pool.Ls < 0.15 ? 10 : 5, '255,250,220');
+    }
+  } else if (hook.phase === 3) {
+    hook.tip = [hook.g[0] + Math.sin(hook.t * 9) * 0.12 * (1.2 - hook.t), hook.g[1] + Math.abs(Math.sin(hook.t * 6)) * 0.05, hook.g[2]];
+    if (hook.t > 1.1) { hook.phase = 4; hook.t = 0; }
+  } else {
+    hook.tip = lerp3(hook.g, hook.s, smooth(0, 0.5, hook.t), 0.1);
+    if (hook.t >= 0.5) hook.on = false;
+  }
+}
+
+// =====================================================================================
+// Outcomes: what state did the pool settle in?  (graded results, badges, saved)
+// =====================================================================================
+const BADGES = ['kidsA', 'kidsB', 'kidsC', 'splash', 'deep', 'dunk', 'over', 'clean', 'reach', 'rescue', 'empty', 'slide', 'wave', 'whirl', 'stall', 'wild'];
+const SAVE_KEY = 'f79-pool-v2';
+let saved = { found: {}, plays: 0 };
+try { const s = JSON.parse(localStorage.getItem(SAVE_KEY)); if (s && s.found) saved = s; } catch (e) { /* private mode */ }
+if (QS.has('fresh')) saved = { found: {}, plays: 0 };
+saved.plays = (saved.plays || 0) + 1;
+function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(saved)); } catch (e) { /* ignore */ } }
+persist();
+const pops = [], slotFlash = {}, lastAward = {};
+const sessionFound = {};
+function award(id, x, y, z) {
+  if (lastAward[id] !== undefined && now - lastAward[id] < 5) return;
+  lastAward[id] = now;
+  const first = !saved.found[id];
+  saved.found[id] = (saved.found[id] || 0) + 1; saved.last = id; persist();
+  sessionFound[id] = (sessionFound[id] || 0) + 1;
+  let sx = W / 2, sy = H * 0.35;
+  if (x !== null && x !== undefined) { const p = proj(x, y, z); if (p[2] > 0.2) { sx = clamp(p[0], 60, W - 60); sy = clamp(p[1] - 40, 60, H - 60); } }
+  pops.push({ id, t: 0, sx, sy, first });
+  if (first) kirin(); else slotFlash[id] = 1;
+}
+let settleT = 0, evaluated = true, lastState = 'deep';
+st.mood = 0.85; let rainbowT = 0;
+function classify() {
+  const flat = Math.abs(pool.Fr - pool.Fl) < 0.06, Ls = pool.Ls, Dw = meanFloor() - Ls;
+  if (pool.V < 0.02) return 'empty';
+  if (!flat && Math.min(pool.Fl, pool.Fr) < Ls - 0.02) return 'slide';
+  if (Ls > 0.6) return 'pit';
+  if (!flat) return 'tilt';
+  if (Ls < 0.3) return Dw < 0.27 ? 'splash' : Dw <= 0.62 ? 'kids' : Dw < 1.5 ? 'mid' : 'deep';
+  return 'low';
+}
+function updateOutcome(dt) {
+  const busy = machMoving() || pool.hose > 0 || hook.on || mach.stall;
+  if (busy) {
+    settleT = 0; evaluated = false;
+    approach.maxSp = Math.max(approach.maxSp, Math.abs(pool.vl), Math.abs(pool.vr));
+    if (st.autoOn) approach.auto = true;
+  } else settleT += dt;
+  if (!evaluated && settleT > 1.0) {
+    evaluated = true;
+    const s = classify();
+    if (s !== lastState || s === 'kids') enterState(s, lastState);
+    lastState = s;
+    approach.maxSp = 0; approach.spill = 0; approach.maxA = pool.A1; approach.stall = false; approach.cmds = 0; approach.auto = false;
+  }
+}
+function enterState(s, prev) {
+  const c = [cam.x, -pool.Ls, 4];
+  if (s === 'kids') {
+    if (prev === 'kids' && approach.cmds === 0) return;
+    let gr;
+    if (approach.auto) gr = 1;
+    else if (approach.spill < 0.004 && approach.maxSp <= 0.16 && pool.A1 < 0.09 && puddles.length < 3 && !approach.stall) gr = 0;
+    else if (approach.spill > 0.05 || pool.A1 > 0.18 || approach.maxSp > 0.27 || puddles.length > 8 || approach.stall) gr = 2;
+    else gr = 1;
+    st.grade = gr;
+    if (st.phase < 2) { st.phase = 2; st.arriveT = now; }
+    if (gr === 0) { award('kidsA', c[0], c[1], c[2]); chime(5, 0.055); rainbowT = 10; st.mood = 1.08; for (let i = 0; i < 30; i++) sparkAt(cam.x - 5 + Math.random() * 10, -pool.Ls + 0.05, 0.8 + Math.random() * 7, 1, '255,252,225'); setTimeout(() => squeak(0.8), 600); }
+    else if (gr === 1) { award('kidsB', c[0], c[1], c[2]); chime(4, 0.05); st.mood = 0.92; }
+    else { award('kidsC', c[0], c[1], c[2]); pon(); st.mood = 0.6; }
+    simImpulse(-1.0, 5.0, 0.012, 0.6);
+  } else if (s === 'splash') { award('splash', c[0], c[1], c[2]); chime(3, 0.04); st.mood = Math.max(st.mood, 0.9); for (let i = 0; i < 4; i++) setTimeout(() => fountain(cam.x - 3 + Math.random() * 6, 1.5 + Math.random() * 4, 1.2), i * 250); }
+  else if (s === 'deep' && st.phase >= 2) { award('deep', c[0], c[1], c[2]); chime(3, 0.04); }
+  else if (s === 'empty') { award('empty', DRX, -floorAt(DRX), DRZ); tone('sine', 660, 640, 0, 0.3, 0.04); tone('sine', 880, 860, 0.2, 0.4, 0.035); }
+  else if (s === 'slide') { award('slide', PX1 - 3, -pool.Fr, 4); whee(); }
+  else if (s === 'pit') { pon(); }
+}
+// =====================================================================================
+// Props on the near deck (screen-anchored so they stay big for small hands): control post,
+// hose tap, basket of ducks.  Plus the hook pole, puddles, squeegee and little effects.
+// =====================================================================================
+const UI = { u: 8, handleAng: 0, handleSpin: 0, basketShake: 0 };
+function screenToPlane(X, Y, y0) {
+  const d = rayDir(X, Y, [0, 0, 0]);
+  if (Math.abs(d[1]) < 1e-6) return null;
+  const t = (y0 - cam.y) / d[1]; if (t <= 0) return null;
+  return [cam.x + t * d[0], cam.z + t * d[2]];
+}
+function layoutUI() {
+  const S = Math.min(W, H), u = S / 100; UI.u = u;
+  const P = UI.post = { x: W - 11.5 * u, y: H - 1.5 * u, w: 19 * u, h: 35 * u };
+  P.cx = P.x; P.cy = P.y - P.h / 2; P.hw = P.w / 2 + 1.5 * u; P.hh = P.h / 2 + 1.5 * u;
+  UI.screen = { x: P.x - 7.8 * u, y: P.y - P.h + 2.2 * u, w: 15.6 * u, h: 7.6 * u };
+  UI.up = { x: P.x - 3.2 * u, y: P.y - 21.2 * u, r: 4.7 * u };
+  UI.down = { x: P.x - 3.2 * u, y: P.y - 10.4 * u, r: 4.7 * u };
+  UI.stop = { x: P.x + 5.4 * u, y: P.y - 15.8 * u, r: 3.3 * u };
+  UI.lamp = { x: P.x + 5.4 * u, y: P.y - 22.6 * u, r: 1.4 * u };
+  UI.wrench = { x: P.x + 5.4 * u, y: P.y - 6.4 * u, r: 3.4 * u };
+  const T = UI.tap = { x: 8 * u, y: H - 17 * u, r: 4.6 * u, base: H - 1 * u };
+  UI.tapBox = { cx: T.x + 3 * u, cy: H - 10 * u, hw: 9 * u, hh: 11 * u };
+  const B = UI.basket = { x: 24.5 * u, y: H - 6.2 * u, r: 6.2 * u };
+  B.cx = B.x; B.cy = B.y - B.r * 0.2; B.hw = B.r * 1.2; B.hh = B.r * 1.1;
+  const ly = screenY(DECK_Y, PZ0);
+  const q = screenToPlane(T.x + 16 * u, ly, DECK_Y);
+  UI.nozzleW = [q ? clamp(q[0], PX0 + 0.5, PX1 - 0.5) : cam.x - 2.5, DECK_Y + 0.06, PZ0 - 0.03];
+  UI.hole = projPoly([[PX0, 0, PZ0], [PX1, 0, PZ0], [PX1, 0, PZ1], [PX0, 0, PZ1]]);
+}
+function rrect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
+function btn(g, B, cols, pressed, glyph) {
+  const u = UI.u, dn = pressed ? 0.6 * u : 0;
+  g.fillStyle = 'rgba(40,50,58,0.55)'; g.beginPath(); g.arc(B.x, B.y + 0.9 * u, B.r * 1.13, 0, TAU); g.fill();
+  g.fillStyle = '#dfe5e8'; g.beginPath(); g.arc(B.x, B.y + 0.3 * u, B.r * 1.13, 0, TAU); g.fill();
+  g.fillStyle = cols[2]; g.beginPath(); g.arc(B.x, B.y + 0.8 * u, B.r, 0, TAU); g.fill();
+  const cg = g.createRadialGradient(B.x - B.r * 0.3, B.y + dn - B.r * 0.4, B.r * 0.1, B.x, B.y + dn, B.r);
+  cg.addColorStop(0, cols[0]); cg.addColorStop(1, cols[1]);
+  g.globalAlpha = mach.stall ? 0.6 : 1;
+  g.fillStyle = cg; g.beginPath(); g.arc(B.x, B.y + dn, B.r, 0, TAU); g.fill();
+  g.fillStyle = 'rgba(255,255,255,0.95)';
+  const s = B.r * 0.48, y = B.y + dn;
+  g.beginPath();
+  if (glyph < 0) { g.moveTo(B.x, y - s); g.lineTo(B.x + s * 1.05, y + s * 0.62); g.lineTo(B.x - s * 1.05, y + s * 0.62); }
+  else if (glyph > 0) { g.moveTo(B.x, y + s); g.lineTo(B.x + s * 1.05, y - s * 0.62); g.lineTo(B.x - s * 1.05, y - s * 0.62); }
+  else rrect(g, B.x - s * 0.62, y - s * 0.62, s * 1.24, s * 1.24, s * 0.2);
+  g.closePath(); g.fill();
+  g.globalAlpha = 1;
+}
+function drawSection(g) {
+  const S = UI.screen, u = UI.u;
+  g.fillStyle = '#33424b'; rrect(g, S.x - 0.6 * u, S.y - 0.6 * u, S.w + 1.2 * u, S.h + 1.2 * u, 1.4 * u); g.fill();
+  g.fillStyle = mach.stall && Math.sin(now * 6) > 0 ? '#3a2a18' : '#0e2532'; rrect(g, S.x, S.y, S.w, S.h, 0.8 * u); g.fill();
+  const pad = 0.8 * u, x0 = S.x + pad, x1 = S.x + S.w - pad, yTop = S.y + pad * 1.6, yBot = S.y + S.h - pad;
+  const DY = (d) => yTop + d / 2.9 * (yBot - yTop);
+  const XX = (x) => x0 + (x - PX0) / LX * (x1 - x0);
+  if (pool.V > 0.004) {
+    g.fillStyle = '#3aa8f0';
+    g.beginPath();
+    const n = 16;
+    for (let i = 0; i <= n; i++) { const x = PX0 + LX * i / n; g.lineTo(XX(x), DY(Math.min(floorAt(x), pool.Ls - seicheH(x) * 1.5))); }
+    for (let i = n; i >= 0; i--) { const x = PX0 + LX * i / n; g.lineTo(XX(x), DY(floorAt(x))); }
+    g.closePath(); g.fill();
+  }
+  // kids line marks
+  g.fillStyle = '#ffb02e';
+  g.fillRect(x0 - 0.5 * u, DY(D_KIDS) - 0.25 * u, 1.1 * u, 0.5 * u); g.fillRect(x1 - 0.6 * u, DY(D_KIDS) - 0.25 * u, 1.1 * u, 0.5 * u);
+  // walls
+  g.strokeStyle = '#9fb0b8'; g.lineWidth = 0.45 * u; g.lineJoin = 'round';
+  g.beginPath(); g.moveTo(x0 - 1.0 * u, yTop); g.lineTo(x0, yTop); g.lineTo(x0, yBot); g.lineTo(x1, yBot); g.lineTo(x1, yTop); g.lineTo(x1 + 1.0 * u, yTop); g.stroke();
+  // the movable floor
+  g.strokeStyle = '#f4f7f7'; g.lineWidth = 0.9 * u; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(XX(PX0) + 0.4 * u, DY(pool.Fl)); g.lineTo(XX(PX1) - 0.4 * u, DY(pool.Fr)); g.stroke();
+  // little float on the water
+  if (pool.V > 0.004) {
+    const fx = XX(PX0 + LX * 0.62);
+    g.strokeStyle = '#ff6f9f'; g.lineWidth = 0.55 * u;
+    g.beginPath(); g.ellipse(fx, DY(Math.min(floorAt(PX0 + LX * 0.62), pool.Ls)) - 0.3 * u, 1.0 * u, 0.45 * u, 0, 0, TAU); g.stroke();
+  }
+}
+function drawPost(g) {
+  const u = UI.u, P = UI.post;
+  const sh = mach.shake > 0 ? Math.sin(now * 70) * mach.shake * u * 0.9 : 0;
+  g.save(); g.translate(sh, 0);
+  g.fillStyle = 'rgba(30,35,40,0.22)'; g.beginPath(); g.ellipse(P.x + 2 * u, P.y, P.w * 0.62, 2.2 * u, 0, 0, TAU); g.fill();
+  const x0 = P.x - P.w / 2, y0 = P.y - P.h;
+  const gr = g.createLinearGradient(x0, 0, x0 + P.w, 0);
+  gr.addColorStop(0, '#c3ccd1'); gr.addColorStop(0.35, '#f3f6f7'); gr.addColorStop(1, '#aab4ba');
+  g.fillStyle = gr; rrect(g, x0, y0, P.w, P.h, 3 * u); g.fill();
+  g.strokeStyle = 'rgba(60,70,80,0.35)'; g.lineWidth = 1; g.stroke();
+  g.fillStyle = '#2f7fc4'; g.fillRect(x0, P.y - 4.2 * u, P.w, 1.6 * u);
+  drawSection(g);
+  // lamp: green = ready, amber blinking = moving, orange = needs fixing
+  const L = UI.lamp, mv = machMoving();
+  let lc = '#4fd36b';
+  if (mach.stall) lc = Math.sin(now * 8) > 0 ? '#ff8a2a' : '#7a3a10';
+  else if (mv || mach.lampBlink > 0) lc = Math.sin(now * 10) > 0 ? '#ffd04a' : '#8a7020';
+  g.fillStyle = '#3d474d'; g.beginPath(); g.arc(L.x, L.y, L.r * 1.35, 0, TAU); g.fill();
+  g.fillStyle = lc; g.beginPath(); g.arc(L.x, L.y, L.r, 0, TAU); g.fill();
+  g.fillStyle = 'rgba(255,255,255,0.6)'; g.beginPath(); g.arc(L.x - L.r * 0.3, L.y - L.r * 0.3, L.r * 0.3, 0, TAU); g.fill();
+  btn(g, UI.up, ['#ffd36b', '#f59a1b', '#b86a08'], mach.press.up > 0 || mach.hold < 0, -1);
+  btn(g, UI.down, ['#8cc8ff', '#2b84d8', '#185a9c'], mach.press.down > 0 || mach.hold > 0, 1);
+  btn(g, UI.stop, ['#ff9a8f', '#e8433a', '#a3231c'], mach.press.stop > 0, 0);
+  if (mach.stall) drawWrench(g, UI.wrench);
+  // empty socket where the nut came out
+  if (mach.bolt && !mach.bolt.back) { g.fillStyle = '#4a555c'; g.beginPath(); g.arc(P.x - P.w * 0.25, P.y - P.h * 0.5, 1.0 * u, 0, TAU); g.fill(); }
+  g.restore();
+}
+function drawWrench(g, Wr) {
+  const u = UI.u, pulse = 0.5 + 0.5 * Math.sin(now * 5);
+  g.save();
+  g.fillStyle = `rgba(255,220,120,${0.25 + 0.25 * pulse})`; g.beginPath(); g.arc(Wr.x, Wr.y, Wr.r * (1.25 + 0.15 * pulse), 0, TAU); g.fill();
+  g.translate(Wr.x, Wr.y); g.rotate(-0.6 + mach.wrenchAng * 0.5 + Math.sin(now * 3) * 0.08);
+  g.fillStyle = '#8f9aa0'; rrect(g, -0.7 * u, -0.4 * u, 4.2 * u, 1.5 * u, 0.6 * u); g.fill();
+  g.beginPath(); g.arc(-1.4 * u, 0.35 * u, 1.6 * u, 0, TAU); g.fill();
+  g.fillStyle = '#dfe5e8'; g.beginPath(); g.moveTo(-1.4 * u, 0.35 * u); g.lineTo(-3.2 * u, -0.5 * u); g.lineTo(-3.2 * u, 1.2 * u); g.closePath(); g.fill();
+  g.fillStyle = 'rgba(255,255,255,0.5)'; g.fillRect(0, -0.2 * u, 3.2 * u, 0.3 * u);
+  g.restore();
+  // repair progress dots
+  for (let i = 0; i < 3; i++) { g.fillStyle = i < mach.fix ? '#4fd36b' : 'rgba(80,90,95,0.5)'; g.beginPath(); g.arc(Wr.x - 2 * u + i * 2 * u, Wr.y + Wr.r + 1.3 * u, 0.7 * u, 0, TAU); g.fill(); }
+}
+function drawBolt(g) {
+  const b = mach.bolt; if (!b) return;
+  const r = UI.u * 1.1;
+  g.save(); g.translate(b.x, b.y); g.rotate(b.rot);
+  g.fillStyle = '#9aa4aa'; g.beginPath(); for (let i = 0; i < 6; i++) { const a = i / 6 * TAU; g.lineTo(Math.cos(a) * r, Math.sin(a) * r); } g.closePath(); g.fill();
+  g.fillStyle = '#5c666c'; g.beginPath(); g.arc(0, 0, r * 0.45, 0, TAU); g.fill();
+  g.restore();
+}
+function hoseNozzle() {
+  const p = proj(UI.nozzleW[0], UI.nozzleW[1], UI.nozzleW[2]);
+  if (pool.wild > 0) { const u = UI.u; return [p[0] + Math.sin(now * 7.3) * 4 * u, p[1] - 3 * u - Math.abs(Math.sin(now * 5.1)) * 6 * u]; }
+  return [p[0], p[1]];
+}
+function updateHoseAim() {
+  const nw = UI.nozzleW;
+  if (pool.wild > 0) {
+    const a = Math.sin(now * 2.6) * 1.3 + Math.sin(now * 4.1) * 0.4, L = 1.7 + Math.sin(now * 3.3) * 0.9;
+    hoseHit = [nw[0] + Math.sin(a) * L * 1.5, nw[2] + Math.cos(a) * L - 1.0];
+  } else hoseHit = [nw[0] + 0.5 + 0.2 * pool.hoseK, 1.0 + 0.4 * pool.hoseK];
+  hoseOnDeck = !(hoseHit[0] > PX0 && hoseHit[0] < PX1 && hoseHit[1] > PZ0 && hoseHit[1] < PZ1);
+  if (pool.hose > 0 && Math.random() < 0.5) {
+    const gy = groundY(hoseHit[0], hoseHit[1]);
+    drops.push({ x: hoseHit[0], z: hoseHit[1], y: gy + 0.02, vx: (Math.random() - 0.5) * 0.8, vz: (Math.random() - 0.5) * 0.8, vy: 0.5 + Math.random() * 0.8 * pool.hoseK, r: 0.008 + Math.random() * 0.01 });
+  }
+}
+function drawHose(g) {
+  const u = UI.u, T = UI.tap, N = hoseNozzle();
+  // standpipe + tap body
+  g.fillStyle = 'rgba(30,35,40,0.2)'; g.beginPath(); g.ellipse(T.x + 1.2 * u, T.base, 3.2 * u, 1.1 * u, 0, 0, TAU); g.fill();
+  const pg = g.createLinearGradient(T.x - 1.3 * u, 0, T.x + 1.3 * u, 0); pg.addColorStop(0, '#7c878c'); pg.addColorStop(0.4, '#c9d1d4'); pg.addColorStop(1, '#6e797e');
+  g.fillStyle = pg; g.fillRect(T.x - 1.3 * u, T.y, 2.6 * u, T.base - T.y);
+  g.fillStyle = '#aab3b7'; rrect(g, T.x - 2.4 * u, T.y - 1.2 * u, 4.8 * u, 4.2 * u, 1.1 * u); g.fill();
+  g.fillStyle = '#9aa4a9'; rrect(g, T.x + 1.5 * u, T.y + 0.6 * u, 3.6 * u, 1.8 * u, 0.6 * u); g.fill();
+  // hose: from the spout, sagging over the deck, to the nozzle on the lip
+  const sx = T.x + 5 * u, sy = T.y + 1.5 * u;
+  const cx = (sx + N[0]) / 2, cy = Math.max(sy, N[1]) + 7 * u;
+  g.lineCap = 'round';
+  g.strokeStyle = '#2f8a3c'; g.lineWidth = 2.3 * u; g.beginPath(); g.moveTo(sx, sy); g.quadraticCurveTo(cx, cy, N[0], N[1]); g.stroke();
+  g.strokeStyle = 'rgba(190,240,180,0.55)'; g.lineWidth = 0.6 * u; g.beginPath(); g.moveTo(sx, sy - 0.6 * u); g.quadraticCurveTo(cx, cy - 0.7 * u, N[0], N[1] - 0.6 * u); g.stroke();
+  g.fillStyle = '#e0a020'; g.beginPath(); g.arc(N[0], N[1], 1.3 * u, 0, TAU); g.fill();
+  // handle wheel (spins when used)
+  UI.handleAng += (pool.hose > 0 ? 2 + pool.hoseK : 0) * 0.016 + UI.handleSpin * 0.3;
+  g.save(); g.translate(T.x, T.y - 1.6 * u); g.scale(1, 0.55); g.rotate(UI.handleAng);
+  g.strokeStyle = '#1f6fc0'; g.lineWidth = 1.2 * u;
+  for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2; g.beginPath(); g.moveTo(0, 0); g.lineTo(Math.cos(a) * T.r * 0.95, Math.sin(a) * T.r * 0.95); g.stroke(); }
+  g.beginPath(); g.arc(0, 0, T.r, 0, TAU); g.lineWidth = 1.5 * u; g.strokeStyle = '#2a86e0'; g.stroke();
+  g.fillStyle = '#e8433a'; g.beginPath(); g.arc(0, 0, 1.2 * u, 0, TAU); g.fill();
+  g.restore();
+  if (pool.hose > 0) drawStream(g, N);
+}
+function drawStream(g, N) {
+  const u = UI.u, k = pool.hoseK;
+  const gy = groundY(hoseHit[0], hoseHit[1]);
+  const I = proj(hoseHit[0], gy, hoseHit[1]);
+  const mx = (N[0] + I[0]) / 2, my = Math.min(N[1], I[1]) - (2.5 + 2 * k) * u;
+  g.save(); g.lineCap = 'round';
+  g.strokeStyle = 'rgba(200,235,255,0.45)'; g.lineWidth = (0.9 + 0.45 * k) * u;
+  g.beginPath(); g.moveTo(N[0], N[1]); g.quadraticCurveTo(mx, my, I[0], I[1]); g.stroke();
+  g.strokeStyle = 'rgba(255,255,255,0.75)'; g.lineWidth = (0.3 + 0.12 * k) * u;
+  g.beginPath(); g.moveTo(N[0], N[1] - 0.2 * u); g.quadraticCurveTo(mx, my - 0.2 * u, I[0], I[1]); g.stroke();
+  // beads along the stream
+  g.fillStyle = 'rgba(255,255,255,0.8)';
+  for (let i = 0; i < 8; i++) { const t = ((now * 2.5 + i / 8) % 1), a = 1 - t; const x = a * a * N[0] + 2 * a * t * mx + t * t * I[0], y = a * a * N[1] + 2 * a * t * my + t * t * I[1]; g.beginPath(); g.arc(x + Math.sin(i * 7 + now * 9) * u * 0.3, y, 0.35 * u, 0, TAU); g.fill(); }
+  // splash at the impact
+  g.fillStyle = 'rgba(240,250,255,0.5)'; g.beginPath(); g.ellipse(I[0], I[1], (1.5 + k) * u, (0.5 + 0.3 * k) * u, 0, 0, TAU); g.fill();
+  // a little rainbow in the spray when it is sunny and the hose is wild
+  if (pool.wild > 0 && st.sunI > 0.6) {
+    const cols = ['255,90,90', '255,170,70', '255,230,100', '110,220,120', '80,170,250', '150,120,250'];
+    for (let i = 0; i < 6; i++) { g.strokeStyle = `rgba(${cols[i]},0.28)`; g.lineWidth = 0.5 * u; g.beginPath(); g.arc(mx, my + 5 * u, (6 - i * 0.55) * u, Math.PI * 1.1, Math.PI * 1.9); g.stroke(); }
+  }
+  g.restore();
+}
+function drawBasket(g) {
+  const B = UI.basket, u = UI.u, sh = UI.basketShake > 0 ? Math.sin(now * 50) * UI.basketShake * u * 1.5 : 0;
+  g.save(); g.translate(B.x + sh, B.y);
+  g.fillStyle = 'rgba(30,35,40,0.2)'; g.beginPath(); g.ellipse(1 * u, B.r * 0.4, B.r * 1.05, 1.3 * u, 0, 0, TAU); g.fill();
+  // duck heads peeking out
+  const n = Math.min(3, ducksHome);
+  for (let i = 0; i < n; i++) {
+    const hx = (-2.6 + i * 2.6) * u, hy = -B.r * 0.62 - Math.abs(Math.sin(now * 2 + i)) * 0.3 * u, s = 2.1 * u;
+    g.fillStyle = '#ffd52e'; g.beginPath(); g.arc(hx, hy, s, 0, TAU); g.fill();
+    g.fillStyle = '#ff8a1f'; g.beginPath(); g.ellipse(hx + s * 0.95, hy + s * 0.1, s * 0.55, s * 0.28, 0, 0, TAU); g.fill();
+    g.fillStyle = '#2b2b33'; g.beginPath(); g.arc(hx + s * 0.35, hy - s * 0.25, s * 0.16, 0, TAU); g.fill();
+  }
+  const tg = g.createLinearGradient(0, -B.r * 0.6, 0, B.r * 0.4); tg.addColorStop(0, '#6cc0ff'); tg.addColorStop(1, '#2a74bf');
+  g.fillStyle = tg;
+  g.beginPath(); g.moveTo(-B.r, -B.r * 0.55); g.lineTo(B.r, -B.r * 0.55); g.lineTo(B.r * 0.8, B.r * 0.38); g.lineTo(-B.r * 0.8, B.r * 0.38); g.closePath(); g.fill();
+  g.fillStyle = '#8fd0ff'; rrect(g, -B.r * 1.06, -B.r * 0.66, B.r * 2.12, B.r * 0.24, B.r * 0.1); g.fill();
+  g.fillStyle = 'rgba(20,60,110,0.35)';
+  for (let j = 0; j < 2; j++) for (let i = 0; i < 4; i++) { g.beginPath(); g.ellipse((-0.55 + i * 0.37) * B.r * (1 - j * 0.1), (-0.15 + j * 0.3) * B.r, B.r * 0.09, B.r * 0.06, 0, 0, TAU); g.fill(); }
+  g.restore();
+}
+function drawHook(g) {
+  if (!hook.on) return;
+  const u = UI.u, tp = proj(hook.tip[0], hook.tip[1], hook.tip[2]);
+  const bx = W * 0.5 + (tp[0] - W * 0.5) * 0.3, by = H + 6 * u;
+  g.save(); g.lineCap = 'round';
+  g.strokeStyle = '#69757b'; g.lineWidth = 1.5 * u; g.beginPath(); g.moveTo(bx, by); g.lineTo(tp[0], tp[1]); g.stroke();
+  g.strokeStyle = 'rgba(240,245,248,0.8)'; g.lineWidth = 0.45 * u; g.beginPath(); g.moveTo(bx - 0.3 * u, by); g.lineTo(tp[0] - 0.2 * u, tp[1]); g.stroke();
+  const hs = Math.max(1.4 * u, cam.f * 0.14 / Math.max(0.5, tp[2]));
+  g.strokeStyle = '#c3ccd0'; g.lineWidth = Math.max(2, hs * 0.22);
+  g.beginPath(); g.arc(tp[0] + hs * 0.45, tp[1] + hs * 0.2, hs * 0.45, Math.PI, Math.PI * 0.05, true); g.stroke();
+  g.restore();
+}
+function drawPuddles(g) {
+  for (const p of puddles) {
+    if (p.r < 0.015) continue;
+    g.beginPath();
+    for (let i = 0; i < 16; i++) { const t = i / 16 * TAU, k = p.pts[i]; const q = proj(p.x + Math.cos(t) * p.r * k * 1.4, DECK_Y + 0.004, p.z + Math.sin(t) * p.r * k); i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); }
+    g.closePath();
+    g.fillStyle = 'rgba(105,160,190,0.32)'; g.fill();
+    g.strokeStyle = 'rgba(60,100,125,0.22)'; g.lineWidth = 1; g.stroke();
+    g.beginPath();
+    for (let i = 0; i < 16; i++) { const t = i / 16 * TAU, k = p.pts[i] * 0.5; const q = proj(p.x + Math.cos(t) * p.r * k * 1.4 - p.r * 0.2, DECK_Y + 0.005, p.z + Math.sin(t) * p.r * k + p.r * 0.25); i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); }
+    g.closePath(); g.fillStyle = `rgba(235,248,255,${(0.2 + 0.12 * Math.sin(now * 1.7 + p.ph)).toFixed(3)})`; g.fill();
+  }
+}
+const squeegees = [];
+function drawSqueegees(g, dt) {
+  for (let i = squeegees.length - 1; i >= 0; i--) {
+    const s = squeegees[i]; s.t += dt;
+    if (s.t > 0.45) { squeegees.splice(i, 1); continue; }
+    const k = s.t / 0.45, z = s.z - 0.3 + k * 0.55;
+    const a = proj(s.x - s.w / 2, DECK_Y + 0.02, z), b = proj(s.x + s.w / 2, DECK_Y + 0.02, z), h = proj(s.x + 0.15, 0.85, z - 0.7);
+    const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    g.save(); g.globalAlpha = k > 0.8 ? (1 - k) * 5 : 1; g.lineCap = 'round';
+    g.strokeStyle = '#ffb02e'; g.lineWidth = UI.u * 0.9; g.beginPath(); g.moveTo(m[0], m[1]); g.lineTo(h[0], h[1]); g.stroke();
+    g.strokeStyle = '#3c4a52'; g.lineWidth = UI.u * 1.3; g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+    g.restore();
+  }
+}
+// water sheeting over the lip while it overflows; the gutter glinting when it is brim-full
+function drawSpillSheet(g) {
+  const a = pool.spillVis;
+  if (a > 0.02) {
+    g.save();
+    for (const [z0, z1] of [[PZ0 + 0.03, PZ0 - GUT - 0.22], [PZ1 - 0.03, PZ1 + GUT + 0.22]]) {
+      const sp = projPoly([[PX0 - GUT, DECK_Y + 0.01, z0], [PX1 + GUT, DECK_Y + 0.01, z0], [PX1 + GUT, DECK_Y + 0.01, z1], [PX0 - GUT, DECK_Y + 0.01, z1]]);
+      if (sp.length > 2) { pathPoly(g, sp); g.fillStyle = `rgba(150,205,235,${(0.38 * a).toFixed(3)})`; g.fill(); }
+      g.strokeStyle = `rgba(245,252,255,${(0.75 * a).toFixed(3)})`; g.lineCap = 'round';
+      for (let i = 0; i < 34; i++) {
+        const x = cam.x - 8 + i * 0.5 + Math.sin(i * 3.7) * 0.2, ph = (now * 1.4 + i * 0.37) % 1, z = z0 + (z1 - z0) * ph;
+        const p = proj(x, DECK_Y + 0.012, z), q = proj(x, DECK_Y + 0.012, z + (z1 - z0) * 0.12);
+        if (p[2] < 0.3) continue;
+        g.globalAlpha = 1 - ph; g.lineWidth = Math.max(1, cam.f * 0.02 / p[2]);
+        g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]); g.stroke();
+      }
+      g.globalAlpha = 1;
+    }
+    g.restore();
+  } else if (meanFloor() < 0.6 && pool.Ls < 0.01 && pool.V > 0.01) {
+    // brim-full gutter: little glints along the near grating (a gentle "careful" sign)
+    g.save(); g.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 18; i++) {
+      const x = cam.x - 6 + ((i * 0.618) % 1) * 12, tw = Math.sin(now * 3 + i * 1.7);
+      if (tw < 0.6) continue;
+      const p = proj(x, DECK_Y + 0.01, PZ0 - GUT * 0.5); if (p[2] < 0.3) continue;
+      g.fillStyle = `rgba(255,255,255,${((tw - 0.6) * 1.6).toFixed(3)})`; g.beginPath(); g.arc(p[0], p[1], 1.6, 0, TAU); g.fill();
+    }
+    g.restore();
+  }
+}
+// whirlpool: bright spiral streaks over the drain
+function drawWhirl(g) {
+  const w = pool.whirl; if (w < 0.03) return;
+  const wy = -pool.Ls;
+  g.save(); g.globalCompositeOperation = 'lighter'; g.lineCap = 'round';
+  for (let arm = 0; arm < 3; arm++) {
+    g.beginPath();
+    for (let i = 0; i <= 24; i++) {
+      const t = i / 24, r = 0.15 + t * 1.8, a = arm * TAU / 3 + t * 4.2 - now * 3.2;
+      const p = proj(DRX + Math.cos(a) * r, wy + whirlH(DRX + Math.cos(a) * r, DRZ + Math.sin(a) * r), DRZ + Math.sin(a) * r);
+      i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]);
+    }
+    g.strokeStyle = `rgba(235,250,255,${(0.32 * w).toFixed(3)})`; g.lineWidth = 2; g.stroke();
+  }
+  g.restore();
+}
+// sparkles in the world (glints) and on screen (sparks), steam puffs
+const glints = [], sparks = [], puffs = [];
+function sparkAt(x, y, z, n, col) {
+  for (let i = 0; i < n; i++) glints.push({ x: x + (Math.random() - 0.5) * 0.3, y, z: z + (Math.random() - 0.5) * 0.3, vx: (Math.random() - 0.5) * 0.5, vy: 0.3 + Math.random() * 0.6, vz: (Math.random() - 0.5) * 0.5, life: 0.7 + Math.random() * 0.6, t: 0, col });
+}
+function newPuff(k) {
+  const P = UI.post, u = UI.u;
+  return { x: P.x + (Math.random() - 0.5) * P.w * 0.5, y: P.y - P.h * 0.55, vx: (Math.random() - 0.5) * 30, vy: -(30 + Math.random() * 40), r: (1.4 + Math.random()) * u, life: 1.8, t: 0, k };
+}
+function star(g, x, y, s) { g.beginPath(); g.moveTo(x, y - s); g.lineTo(x + s * 0.28, y - s * 0.28); g.lineTo(x + s, y); g.lineTo(x + s * 0.28, y + s * 0.28); g.lineTo(x, y + s); g.lineTo(x - s * 0.28, y + s * 0.28); g.lineTo(x - s, y); g.lineTo(x - s * 0.28, y - s * 0.28); g.closePath(); g.fill(); }
+function drawParticles(g, dt) {
+  g.save(); g.globalCompositeOperation = 'lighter';
+  for (let i = glints.length - 1; i >= 0; i--) {
+    const q = glints[i]; q.t += dt; if (q.t > q.life) { glints.splice(i, 1); continue; }
+    q.x += q.vx * dt; q.y += q.vy * dt; q.z += q.vz * dt; q.vy -= 0.4 * dt;
+    const p = proj(q.x, q.y, q.z); if (p[2] < 0.3) continue;
+    const a = Math.sin(q.t / q.life * Math.PI);
+    g.fillStyle = `rgba(${q.col},${(0.9 * a).toFixed(3)})`; star(g, p[0], p[1], Math.max(2, cam.f * 0.05 / p[2]) * (0.6 + 0.4 * a));
+  }
+  for (let i = sparks.length - 1; i >= 0; i--) {
+    const q = sparks[i]; q.t += dt; if (q.t > q.life) { sparks.splice(i, 1); continue; }
+    q.x += q.vx * dt; q.y += q.vy * dt; q.vy += 200 * dt;
+    g.fillStyle = `rgba(${q.col},${(1 - q.t / q.life).toFixed(3)})`; star(g, q.x, q.y, q.s * 1.6);
+  }
+  g.restore();
+  for (let i = puffs.length - 1; i >= 0; i--) {
+    const q = puffs[i]; q.t += dt; if (q.t > q.life) { puffs.splice(i, 1); continue; }
+    q.x += q.vx * dt; q.y += q.vy * dt; q.vy *= Math.exp(-dt * 0.8); q.r += dt * 9 * UI.u * 0.3;
+    const a = 0.5 * q.k * (1 - q.t / q.life);
+    const gr = g.createRadialGradient(q.x, q.y, 0, q.x, q.y, q.r);
+    gr.addColorStop(0, `rgba(250,252,255,${a.toFixed(3)})`); gr.addColorStop(1, 'rgba(250,252,255,0)');
+    g.fillStyle = gr; g.beginPath(); g.arc(q.x, q.y, q.r, 0, TAU); g.fill();
+  }
+}
+function drawRainbow(g) {
+  if (rainbowT <= 0) return;
+  const a = Math.min(1, rainbowT / 2) * Math.min(1, (10 - rainbowT) * 1.5);
+  const cols = ['255,90,90', '255,170,70', '255,230,100', '110,220,120', '80,170,250', '150,120,250'];
+  const cx = W * 0.55, cy = H * 1.05, R = Math.max(W, H) * 0.78, u = UI.u;
+  g.save();
+  for (let i = 0; i < 6; i++) { g.strokeStyle = `rgba(${cols[i]},${(0.2 * a).toFixed(3)})`; g.lineWidth = 1.3 * u; g.beginPath(); g.arc(cx, cy, R - i * 1.25 * u, Math.PI * 1.08, Math.PI * 1.92); g.stroke(); }
+  g.restore();
+}
+// =====================================================================================
+// Badges (found results, saved) — little picture icons, no words
+// =====================================================================================
+function drawIcon(g, id, x, y, r) {
+  const L = (c, w) => { g.strokeStyle = c; g.lineWidth = Math.max(1, r * w); g.lineCap = 'round'; g.lineJoin = 'round'; };
+  const sun = (sx, sy, sr) => {
+    g.fillStyle = '#ffc928'; g.beginPath(); g.arc(sx, sy, sr, 0, TAU); g.fill();
+    L('#ffb000', 0.09); for (let i = 0; i < 8; i++) { const a = i / 8 * TAU; g.beginPath(); g.moveTo(sx + Math.cos(a) * sr * 1.3, sy + Math.sin(a) * sr * 1.3); g.lineTo(sx + Math.cos(a) * sr * 1.65, sy + Math.sin(a) * sr * 1.65); g.stroke(); }
+  };
+  const U = (h, fill, lvl) => { // pool cross-section
+    if (fill) { g.fillStyle = '#3aa8f0'; g.fillRect(x - r * 0.55, y + r * 0.55 - h * lvl, r * 1.1, h * lvl); }
+    L('#5b6b74', 0.1); g.beginPath(); g.moveTo(x - r * 0.55, y + r * 0.55 - h); g.lineTo(x - r * 0.55, y + r * 0.55); g.lineTo(x + r * 0.55, y + r * 0.55); g.lineTo(x + r * 0.55, y + r * 0.55 - h); g.stroke();
+  };
+  const ring = (rx, ry, rr) => { L('#ff6f9f', 0.16); g.beginPath(); g.ellipse(rx, ry, rr, rr * 0.5, 0, 0, TAU); g.stroke(); };
+  const drop = (dx, dy, s) => { g.fillStyle = '#3aa8f0'; g.beginPath(); g.moveTo(dx, dy - s); g.quadraticCurveTo(dx + s * 0.8, dy + s * 0.2, dx, dy + s * 0.6); g.quadraticCurveTo(dx - s * 0.8, dy + s * 0.2, dx, dy - s); g.fill(); };
+  const duck = (dx, dy, s) => { g.fillStyle = '#ffd52e'; g.beginPath(); g.ellipse(dx, dy, s, s * 0.6, 0, 0, TAU); g.fill(); g.beginPath(); g.arc(dx + s * 0.55, dy - s * 0.6, s * 0.45, 0, TAU); g.fill(); g.fillStyle = '#ff8a1f'; g.beginPath(); g.ellipse(dx + s * 1.05, dy - s * 0.55, s * 0.28, s * 0.14, 0, 0, TAU); g.fill(); };
+  const ballI = (bx, by, br) => { const c = ['#e22e28', '#fafaf6', '#2468d6', '#face28']; for (let i = 0; i < 4; i++) { g.fillStyle = c[i]; g.beginPath(); g.moveTo(bx, by); g.arc(bx, by, br, i * Math.PI / 2, (i + 1) * Math.PI / 2); g.fill(); } };
+  switch (id) {
+    case 'kidsA': sun(x, y, r * 0.36); g.fillStyle = '#fff6b0'; star(g, x + r * 0.55, y - r * 0.5, r * 0.25); star(g, x - r * 0.55, y + r * 0.45, r * 0.18); break;
+    case 'kidsB': sun(x, y, r * 0.36); break;
+    case 'kidsC': sun(x - r * 0.2, y - r * 0.15, r * 0.3); g.fillStyle = '#e8eef2'; g.beginPath(); g.arc(x, y + r * 0.25, r * 0.28, 0, TAU); g.arc(x + r * 0.3, y + r * 0.15, r * 0.3, 0, TAU); g.arc(x + r * 0.5, y + r * 0.35, r * 0.22, 0, TAU); g.fill(); break;
+    case 'splash': L('#3aa8f0', 0.1); g.beginPath(); g.moveTo(x - r * 0.6, y + r * 0.45); g.quadraticCurveTo(x, y + r * 0.25, x + r * 0.6, y + r * 0.45); g.stroke(); drop(x, y - r * 0.25, r * 0.28); drop(x - r * 0.4, y - r * 0.05, r * 0.2); drop(x + r * 0.4, y - r * 0.05, r * 0.2); break;
+    case 'deep': U(r * 1.0, true, 0.95); g.fillStyle = '#1f6fb0'; g.fillRect(x - r * 0.55, y + r * 0.05, r * 1.1, r * 0.5); break;
+    case 'dunk': L('#3aa8f0', 0.12); g.beginPath(); g.moveTo(x - r * 0.6, y + r * 0.5); g.quadraticCurveTo(x, y + r * 0.3, x + r * 0.6, y + r * 0.5); g.stroke(); ballI(x, y - r * 0.15, r * 0.3); L('rgba(90,110,120,0.7)', 0.07); for (const d of [-0.2, 0, 0.2]) { g.beginPath(); g.moveTo(x + d * r, y + r * 0.25); g.lineTo(x + d * r, y + r * 0.42); g.stroke(); } break;
+    case 'over': U(r * 0.7, true, 1); drop(x - r * 0.75, y - r * 0.2, r * 0.18); drop(x + r * 0.75, y - r * 0.2, r * 0.18); drop(x, y - r * 0.4, r * 0.2); break;
+    case 'clean': L('#ffb02e', 0.12); g.beginPath(); g.moveTo(x + r * 0.35, y - r * 0.5); g.lineTo(x, y + r * 0.15); g.stroke(); L('#3c4a52', 0.18); g.beginPath(); g.moveTo(x - r * 0.4, y + r * 0.2); g.lineTo(x + r * 0.3, y + r * 0.35); g.stroke(); g.fillStyle = '#ffe680'; star(g, x - r * 0.4, y - r * 0.3, r * 0.22); star(g, x + r * 0.5, y + r * 0.1, r * 0.15); break;
+    case 'reach': U(r * 1.0, true, 0.25); ring(x, y + r * 0.22, r * 0.22); L('#8f9aa0', 0.1); g.beginPath(); g.moveTo(x + r * 0.3, y - r * 0.75); g.lineTo(x + r * 0.05, y - r * 0.2); g.stroke(); g.beginPath(); g.arc(x + r * 0.13, y - r * 0.15, r * 0.1, Math.PI, 0.2 * Math.PI, true); g.stroke(); break;
+    case 'rescue': ring(x - r * 0.05, y + r * 0.25, r * 0.32); L('#8f9aa0', 0.1); g.beginPath(); g.moveTo(x + r * 0.45, y - r * 0.6); g.lineTo(x, y + r * 0.05); g.stroke(); g.fillStyle = '#ffe680'; star(g, x - r * 0.5, y - r * 0.35, r * 0.18); break;
+    case 'empty': U(r * 0.8, false, 0); g.fillStyle = '#5b6b74'; g.beginPath(); g.arc(x, y + r * 0.45, r * 0.08, 0, TAU); g.fill(); break;
+    case 'slide': g.fillStyle = '#3aa8f0'; g.beginPath(); g.moveTo(x - r * 0.6, y + r * 0.55); g.lineTo(x - r * 0.6, y + r * 0.25); g.lineTo(x, y + r * 0.25); g.lineTo(x - r * 0.15, y + r * 0.55); g.fill(); L('#7d8a92', 0.1); g.beginPath(); g.moveTo(x - r * 0.65, y + r * 0.55); g.lineTo(x + r * 0.65, y - r * 0.3); g.stroke(); duck(x + r * 0.15, y - r * 0.12, r * 0.2); break;
+    case 'wave': g.fillStyle = '#3aa8f0'; g.beginPath(); g.moveTo(x - r * 0.65, y + r * 0.5); g.quadraticCurveTo(x - r * 0.3, y - r * 0.6, x + r * 0.35, y - r * 0.35); g.quadraticCurveTo(x + r * 0.05, y - r * 0.1, x + r * 0.3, y + r * 0.15); g.quadraticCurveTo(x + r * 0.5, y + r * 0.35, x + r * 0.65, y + r * 0.5); g.closePath(); g.fill(); L('#fff', 0.07); g.beginPath(); g.moveTo(x - r * 0.35, y - r * 0.05); g.quadraticCurveTo(x - r * 0.15, y - r * 0.4, x + r * 0.25, y - r * 0.33); g.stroke(); break;
+    case 'whirl': L('#2a86e0', 0.1); g.beginPath(); for (let i = 0; i <= 40; i++) { const t = i / 40, a = t * 3.2 * TAU, rr = r * 0.62 * t; i ? g.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr * 0.75) : g.moveTo(x, y); } g.stroke(); break;
+    case 'stall': g.fillStyle = '#dfe6ea'; g.beginPath(); g.arc(x - r * 0.2, y - r * 0.2, r * 0.3, 0, TAU); g.arc(x + r * 0.15, y - r * 0.35, r * 0.25, 0, TAU); g.arc(x + r * 0.3, y - r * 0.05, r * 0.22, 0, TAU); g.fill(); g.fillStyle = '#8f9aa0'; g.beginPath(); for (let i = 0; i < 6; i++) { const a = i / 6 * TAU; g.lineTo(x - r * 0.25 + Math.cos(a) * r * 0.22, y + r * 0.4 + Math.sin(a) * r * 0.22); } g.fill(); g.fillStyle = '#4a555c'; g.beginPath(); g.arc(x - r * 0.25, y + r * 0.4, r * 0.08, 0, TAU); g.fill(); break;
+    case 'wild': L('#2f8a3c', 0.16); g.beginPath(); g.moveTo(x - r * 0.6, y + r * 0.5); g.bezierCurveTo(x - r * 0.1, y + r * 0.6, x - r * 0.5, y - r * 0.1, x - r * 0.1, y - r * 0.1); g.stroke(); for (let i = 0; i < 5; i++) drop(x + r * (0.1 + i * 0.12), y - r * (0.35 - i * 0.14), r * 0.11); break;
+  }
+}
+function slotPos(i) { const u = UI.u, r = 2.4 * u; return [1.6 * u + r + (i % 8) * 5.4 * u, 1.6 * u + r + Math.floor(i / 8) * 5.4 * u, r]; }
+function drawBadges(g, dt) {
+  for (let i = 0; i < BADGES.length; i++) {
+    const id = BADGES[i], [x, y, r] = slotPos(i), have = saved.found[id];
+    const fl = slotFlash[id] || 0; if (fl > 0) slotFlash[id] = Math.max(0, fl - dt);
+    const rr = r * (1 + 0.25 * Math.sin(fl * Math.PI));
+    if (have) {
+      g.fillStyle = 'rgba(255,255,255,0.85)'; g.beginPath(); g.arc(x, y, rr, 0, TAU); g.fill();
+      g.strokeStyle = sessionFound[id] ? 'rgba(255,190,60,0.9)' : 'rgba(120,150,170,0.5)'; g.lineWidth = 1.5; g.stroke();
+      drawIcon(g, id, x, y, rr * 0.85);
+    } else {
+      g.fillStyle = 'rgba(255,255,255,0.22)'; g.beginPath(); g.arc(x, y, r * 0.8, 0, TAU); g.fill();
+    }
+  }
+  for (let i = pops.length - 1; i >= 0; i--) {
+    const P = pops[i]; P.t += dt;
+    const T = P.first ? 2.2 : 1.3;
+    if (P.t > T) { pops.splice(i, 1); slotFlash[P.id] = 0.5; continue; }
+    const [tx, ty, tr] = slotPos(BADGES.indexOf(P.id)), u = UI.u;
+    const grow = smooth(0, 0.3, P.t), fly = smooth(T - 0.7, T, P.t);
+    const R = (P.first ? 7 : 5) * u * grow * (1 - fly) + tr * fly;
+    const x = P.sx + (tx - P.sx) * fly, y = P.sy + (ty - P.sy) * fly - Math.sin(fly * Math.PI) * 4 * u;
+    if (P.first && P.t < T - 0.7) { g.save(); g.globalCompositeOperation = 'lighter'; g.fillStyle = `rgba(255,240,180,${(0.35 * (1 - P.t / T)).toFixed(3)})`; for (let k = 0; k < 8; k++) { const a = k / 8 * TAU + P.t * 2; star(g, x + Math.cos(a) * R * 1.5, y + Math.sin(a) * R * 1.5, u * 1.3); } g.restore(); }
+    g.fillStyle = 'rgba(255,255,255,0.95)'; g.beginPath(); g.arc(x, y, R, 0, TAU); g.fill();
+    g.strokeStyle = 'rgba(255,190,60,0.95)'; g.lineWidth = Math.max(1.5, R * 0.08); g.stroke();
+    drawIcon(g, P.id, x, y, R * 0.85);
+  }
+}
+
+// =====================================================================================
+// Hints: soft rings on something worth touching (first ▲, then whatever was not tried yet)
+// =====================================================================================
+let hintA = 0, hintPos = null, hintCycle = 0;
+function hintTarget() {
+  if (now < 2.2) return null;
+  if (st.firstCmd < 0 && !st.autoOn && mach.used.up === 0) return [UI.up.x, UI.up.y, UI.up.r];
+  if (now - st.lastInput < 8) return null;
+  if (mach.stall) return [UI.wrench.x, UI.wrench.y, UI.wrench.r];
+  if (puddles.length) { const p = puddles.reduce((a, b) => (b.r > a.r ? b : a)); const q = proj(p.x, DECK_Y, p.z); return [q[0], q[1], UI.u * 4]; }
+  if (pool.Ls > 0.6 || pool.V < 0.02) return [UI.tap.x, UI.tap.y, UI.tap.r];
+  const c = [['up', UI.up], ['basket', UI.basket], ['bob', null], ['hose', UI.tap], ['down', UI.down], ['stop', UI.stop], ['toy', null]];
+  c.sort((a, b) => mach.used[a[0]] - mach.used[b[0]]);
+  const pick = c[Math.floor((now - st.lastInput - 8) / 6) % 3];
+  if (pick[0] === 'bob') { const p = proj(bob.x, bob.y, bob.z); return [p[0], p[1], UI.u * 3.5]; }
+  if (pick[0] === 'toy') { const o = toys[1 + (Math.floor(now / 20) % 3)]; if (o.state !== 'swim') return null; const p = proj(o.x, o.y, o.z); return [p[0], p[1], UI.u * 4]; }
+  return [pick[1].x, pick[1].y, pick[1].r];
+}
+function drawHint(g) {
+  const t = hintTarget();
+  hintA = t ? Math.min(1, hintA + 0.03) : Math.max(0, hintA - 0.05);
+  if (t) hintPos = t;
+  if (hintA <= 0 || !hintPos) return;
+  const [x, y, r] = hintPos, cyc = (now % 1.8) / 1.8;
+  g.save(); g.lineWidth = 3;
+  for (const c of [cyc, (cyc + 0.5) % 1]) { g.strokeStyle = `rgba(255,255,255,${(0.7 * (1 - c) * hintA).toFixed(3)})`; g.beginPath(); g.arc(x, y, r * (1.1 + c * 0.9), 0, TAU); g.stroke(); }
+  g.restore();
 }
 
 // =====================================================================================
 // Input
 // =====================================================================================
-const HINT = { x: -0.8, z: 4.6 };
-let hintT = 0;
-function onTap(X, Y) {
-  initAudio();
-  let w = screenToWater(X, Y);
-  if (!w) w = [HINT.x, HINT.z];
-  const x = clamp(w[0], PX0 + 0.3, PX1 - 0.3), z = clamp(w[1], PZ0 + 0.3, PZ1 - 0.3);
-  simImpulse(x, z, -0.07, 0.14);
-  rings.push({ x, z, t0: now, k: 1 });
-  for (let i = 0; i < 9; i++) {
-    const a = Math.random() * TAU, sp = 0.25 + Math.random() * 0.55;
-    drops.push({ x, z, y: 0.02, vx: Math.cos(a) * sp, vz: Math.sin(a) * sp, vy: 0.9 + Math.random() * 1.3, r: 0.008 + Math.random() * 0.012 });
+const ptrs = new Map();
+const tapHist = [];
+function inBox(B, X, Y) { return B && Math.abs(X - B.cx) < B.hw && Math.abs(Y - B.cy) < B.hh; }
+function hitC(B, X, Y, k) { return B && Math.hypot(X - B.x, Y - B.y) < B.r * k; }
+function pick(X, Y) {
+  if (mach.stall && (hitC(UI.wrench, X, Y, 1.6) || inBox(UI.post, X, Y) && !hitC(UI.up, X, Y, 1.1) && !hitC(UI.down, X, Y, 1.1) && !hitC(UI.stop, X, Y, 1.1))) return { k: 'wrench' };
+  if (hitC(UI.up, X, Y, 1.3)) return { k: 'up' };
+  if (hitC(UI.down, X, Y, 1.3)) return { k: 'down' };
+  if (hitC(UI.stop, X, Y, 1.45)) return { k: 'stop' };
+  if (inBox(UI.post, X, Y)) return { k: 'post' };
+  if (hitC(UI.tap, X, Y, 1.7) || inBox(UI.tapBox, X, Y)) return { k: 'hose' };
+  if (inBox(UI.basket, X, Y)) return { k: 'basket' };
+  let best = null, bd = 1;
+  for (const o of toys.concat(ducks)) {
+    if (o.state === 'hook' || o.state === 'air') continue;
+    const p = proj(o.x, o.y + (o.kind === 'duck' ? 0.08 : 0.02), o.z); if (p[2] < 0.3) continue;
+    const rr = Math.max(cam.f * o.r * 1.3 / p[2], UI.u * 4.2);
+    const d = Math.hypot(X - p[0], Y - p[1]) / rr;
+    if (d < bd) { bd = d; best = o; }
   }
-  plop(0.12);
-  // push the ball
-  const dx = ball.x - x, dz = ball.z - z, d = Math.hypot(dx, dz);
-  if (d < 2.5 && d > 1e-3) { const k = 0.9 * Math.exp(-d * 1.1); ball.vx += dx / d * k; ball.vz += dz / d * k; }
-  st.taps++; st.lastTap = now; if (st.firstTap < 0) st.firstTap = now;
-  if (st.phase < 2) { st.pending = Math.min(st.pending + 0.17, 0.6); st.phase = 1; }
+  if (best) return { k: 'toy', o: best };
+  { const p = proj(bob.x, bob.y, bob.z); if (Math.hypot(X - p[0], Y - p[1]) < Math.max(cam.f * 0.25 / p[2], UI.u * 3.8)) return { k: 'bob' }; }
+  const dp = screenToPlane(X, Y, DECK_Y);
+  if (dp) for (const p of puddles) if (Math.hypot((dp[0] - p.x) / 1.4, dp[1] - p.z) < p.r * 1.2 + 0.15) return { k: 'puddle', p };
+  // the pool (or the nearest bit of water)
+  let w = screenToPlane(X, Y, 0);
+  let inside = w && w[0] > PX0 && w[0] < PX1 && w[1] > PZ0 && w[1] < PZ1;
+  if (inside && pool.Ls > 0.01) { const w2 = screenToPlane(X, Y, -pool.Ls); if (w2) w = w2; }
+  if (!w) w = [cam.x, 4.6];
+  return { k: 'water', x: clamp(w[0], PX0 + 0.3, PX1 - 0.3), z: clamp(w[1], PZ0 + 0.3, PZ1 - 0.3) };
 }
-cv.addEventListener('pointerdown', (e) => { e.preventDefault(); onTap(e.clientX, e.clientY); }, { passive: false });
+function toyTap(o) {
+  mach.used.toy++; st.lastInput = now;
+  if (o.state === 'deck') { if (o.kind === 'duck') duckHome(o); else tossBack(o); return; }
+  if (o.state !== 'swim') return;
+  if (o.kind === 'ring') { hookTo(o); return; }
+  const wet = pool.V > 0.004, wy = wet ? surfY(o.x, o.z) : -1e9, depth = wy + floorAt(o.x);
+  if (o.kind === 'duck') {
+    o.hop = 0.4; squeak(1);
+    if (depth > o.draft) splashAt(o.x, o.z, 0.3);
+    o.vx += (Math.random() - 0.5) * 0.7 + (o.beached ? pool.fb * 6 : 0); o.vz += (Math.random() - 0.5) * 0.4;
+    return;
+  }
+  // the ball: dunk it in deep water, hop in shallow water, bounce on a dry floor
+  if (depth > 1.2) { o.dunk = 0.0001; plop(0.1); simImpulse(o.x, o.z, -0.05, 0.2); }
+  else if (depth > o.draft) { o.state = 'air'; o.vy = 2.8; o.vx += (Math.random() - 0.5) * 0.8; o.vz += (Math.random() - 0.5) * 0.8; splashAt(o.x, o.z, 0.6); }
+  else { o.state = 'air'; o.vy = 4.0; o.y += 0.01; o.vx += (Math.random() - 0.5) * 0.6; boing(1); }
+}
+function waterTap(x, z, power) {
+  st.lastInput = now;
+  tapHist.push({ t: now, x, z });
+  while (tapHist.length && now - tapHist[0].t > 1.4) tapHist.shift();
+  const rapid = tapHist.filter(h => Math.hypot(h.x - x, h.z - z) < 2.5).length;
+  const wet = pool.V > 0.004, depth = wet ? floorAt(x) - pool.Ls : 0;
+  if (!wet || depth < 0.02) {
+    // dry tiles: just a little "tap" and a sparkle; nudge whatever sits there
+    sparkAt(x, -floorAt(x) + 0.02, z, 4, '255,250,230'); tok(0.05);
+    for (const o of toys.concat(ducks)) if (o.state === 'swim') { const dx = o.x - x, dz = o.z - z, d = Math.hypot(dx, dz); if (d < 1.5 && d > 1e-3) { o.vx += dx / d * 0.8; o.vz += dz / d * 0.5; } }
+    return;
+  }
+  const wy = surfY(x, z);
+  let amp = -0.07 * power, n = 9 * power, up = 1;
+  if (depth < 0.3) { n += 8; up = 1.5; }                // shallow: big splashes
+  if (rapid >= 4) { n += 10; amp *= 1.5; up *= 1.4; }    // splashing again and again: a fountain
+  simImpulse(x, z, amp, 0.14 * (power > 1 ? 1.7 : 1));
+  rings.push({ x, z, t0: now, k: Math.min(1.6, power) });
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * TAU, sp = (0.25 + Math.random() * 0.55) * (power > 1 ? 1.4 : 1);
+    drops.push({ x, z, y: wy + 0.02, vx: Math.cos(a) * sp, vz: Math.sin(a) * sp, vy: (0.9 + Math.random() * 1.3) * up * (power > 1 ? 1.3 : 1), r: 0.008 + Math.random() * 0.012 });
+  }
+  if (power > 1 || depth < 0.3 || rapid >= 4) splashSnd(Math.min(1.5, power * (depth < 0.3 ? 1.2 : 0.9))); else plop(0.12);
+  const reach = 2.5 * power;
+  for (const o of toys.concat(ducks)) {
+    if (o.state !== 'swim') continue;
+    const dx = o.x - x, dz = o.z - z, d = Math.hypot(dx, dz);
+    if (d < reach && d > 1e-3) { const k = 0.9 * power * Math.exp(-d * 1.1 / power); o.vx += dx / d * k; o.vz += dz / d * k; }
+  }
+  if (bob) { const dx = bob.x - x, dz = bob.z - z, d = Math.hypot(dx, dz); if (d < 2 && d > 1e-3) { bob.vx += dx / d * 0.4; bob.vz += dz / d * 0.4; } }
+}
+function splashAt(x, z, k) {
+  const wet = pool.V > 0.004, wy = wet ? surfY(x, z) : -floorAt(x);
+  if (wet) { simImpulse(x, z, -0.06 * k, 0.14 + 0.05 * k); rings.push({ x, z, t0: now, k: Math.min(1.5, k) }); }
+  for (let i = 0; i < 6 + 10 * k; i++) {
+    const a = Math.random() * TAU, sp = (0.25 + Math.random() * 0.6) * (0.7 + k * 0.4);
+    drops.push({ x, z, y: wy + 0.02, vx: Math.cos(a) * sp, vz: Math.sin(a) * sp, vy: (0.9 + Math.random() * 1.4) * (0.6 + 0.5 * k), r: 0.008 + Math.random() * 0.014 });
+  }
+  splashSnd(Math.min(1.5, k));
+}
+function fountain(x, z, k) {
+  const wy = pool.V > 0.004 ? surfY(x, z) : -floorAt(x);
+  for (let i = 0; i < 24; i++) drops.push({ x, z, y: wy + 0.02, vx: (Math.random() - 0.5) * 0.5, vz: (Math.random() - 0.5) * 0.5, vy: (2.2 + Math.random() * 2) * k, r: 0.01 + Math.random() * 0.012 });
+  simImpulse(x, z, -0.05, 0.15); rings.push({ x, z, t0: now, k: 1 }); plop(0.08);
+}
+cv.addEventListener('pointerdown', (e) => {
+  e.preventDefault(); initAudio();
+  const X = e.clientX, Y = e.clientY;
+  st.lastInput = now;
+  const h = pick(X, Y); h.t0 = now; h.held = false;
+  ptrs.set(e.pointerId, h);
+  switch (h.k) {
+    case 'up': cmdMove(-1); break;
+    case 'down': cmdMove(1); break;
+    case 'stop': cmdStop(); break;
+    case 'wrench': repairTap(); break;
+    case 'post': mach.shake = 0.12; tok(0.03); break;
+    case 'hose': hoseTap(); pool.hoseHeld = true; break;
+    case 'basket': basketTap(); break;
+    case 'toy': toyTap(h.o); break;
+    case 'bob': plugTap(); break;
+    case 'puddle': mopAt(h.p); break;
+    case 'water': waterTap(h.x, h.z, 1); break;
+  }
+}, { passive: false });
+function release(e) {
+  const h = ptrs.get(e.pointerId); if (!h) return;
+  ptrs.delete(e.pointerId);
+  if ((h.k === 'up' || h.k === 'down') && h.held) holdEnd();
+  if (h.k === 'hose') pool.hoseHeld = false;
+  if (h.k === 'water') { const dur = now - h.t0; if (dur > 0.4) waterTap(h.x, h.z, 1 + Math.min(1.6, dur) * 0.9); }
+}
+cv.addEventListener('pointerup', release);
+cv.addEventListener('pointercancel', release);
 cv.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 document.addEventListener('dblclick', (e) => e.preventDefault());
+function updatePointers() {
+  for (const h of ptrs.values()) {
+    const dur = now - h.t0;
+    if ((h.k === 'up' || h.k === 'down') && !h.held && dur > 0.4) { h.held = true; holdStart(h.k === 'up' ? -1 : 1); }
+    if (h.k === 'hose') pool.hose = Math.max(pool.hose, 0.4);
+  }
+}
+function drawCharge(g) {
+  for (const h of ptrs.values()) {
+    if (h.k !== 'water') continue;
+    const dur = now - h.t0; if (dur < 0.25) continue;
+    const k = Math.min(1, (dur - 0.25) / 1.4), wy = pool.V > 0.004 ? -pool.Ls : -floorAt(h.x);
+    g.save(); g.strokeStyle = `rgba(255,255,255,${(0.35 + 0.4 * k).toFixed(3)})`; g.lineWidth = 2 + 3 * k;
+    g.beginPath();
+    for (let i = 0; i <= 32; i++) { const a = i / 32 * TAU, r = 0.2 + 0.9 * k; const p = proj(h.x + Math.cos(a) * r, wy, h.z + Math.sin(a) * r); i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]); }
+    g.stroke(); g.restore();
+  }
+}
 
 // =====================================================================================
-// Progression
+// Light, drips
 // =====================================================================================
-const V_TAP = 0.10, V_AUTO = 0.042, T_AUTO = 9, T_DEADLINE = 52;
-function updateProgress(dt) {
-  if (st.phase < 2) {
-    let vt = st.pending > 0 ? V_TAP : 0;
-    if (st.auto) {
-      if (now > T_AUTO) vt = Math.max(vt, V_AUTO);
-      const remain = st.D - D_KIDS;
-      if (now > 14) vt = Math.max(vt, remain / Math.max(1.5, T_DEADLINE - now));
-    }
-    const remain = st.D - D_KIDS;
-    vt = Math.min(vt, 0.012 + remain * 0.55);   // ease into the stop
-    st.v += (vt - st.v) * Math.min(1, dt * 1.3);
-    const dz = Math.min(st.v * dt, remain);
-    st.D -= dz; st.pending = Math.max(0, st.pending - dz);
-    if (st.v > 0.004 && Math.random() < dt * 3.0) {
-      // water pushed up through the floor gaps → gentle swells near the walls
-      const side = Math.random();
-      const x = side < 0.5 ? PX0 + 0.4 + Math.random() * (PX1 - PX0 - 0.8) : (side < 0.75 ? PX1 - 0.3 : PX0 + 0.3);
-      const z = side < 0.5 ? PZ1 - 0.3 : PZ0 + 0.5 + Math.random() * (PZ1 - PZ0 - 1);
-      simImpulse(x, z, 0.006 * st.v / 0.1, 0.25);
-    }
-    if (st.D - D_KIDS < 0.0015) {
-      st.D = D_KIDS; st.v = 0; st.phase = 2; st.arriveT = now; chime();
-      simImpulse(-1.0, 5.0, 0.012, 0.6);
-    }
-  } else {
-    st.v *= Math.exp(-dt * 4);
-    // afterglow: an occasional drop of condensation falls into the shallow water
-    if (now > st.nextDrip) {
-      if (st.nextDrip > 0) {
-        const x = clamp(cam.x - 7 + Math.random() * 14, PX0 + 0.5, PX1 - 0.5), z = 1.2 + Math.random() * 7.5;
-        simImpulse(x, z, -0.03, 0.09); rings.push({ x, z, t0: now, k: 0.55 }); plop(0.025);
-      }
-      st.nextDrip = now + 2.5 + Math.random() * 3.5;
-    }
-  }
-  // light: overcast-ish → sun breaks through after arrival
-  const p = progress();
-  let target = 0.28 + 0.22 * p + 0.05 * Math.sin(now * 0.23) * Math.sin(now * 0.071 + 1);
-  if (st.phase === 2) target = 0.5 + 0.55 * smooth(0, 5, now - st.arriveT);
+function updateLight(dt) {
+  const fl = Math.sin(now * 0.23) * Math.sin(now * 0.071 + 1);
+  const target = st.phase < 2 ? 0.28 + 0.22 * progress() + 0.05 * fl : st.mood + 0.04 * fl;
   st.sunI += (target - st.sunI) * Math.min(1, dt * 0.9);
-  waveAmp = 0.85 + 0.15 * p + (st.phase === 2 ? 0.25 * smooth(0, 6, now - st.arriveT) : 0) + st.v * 1.5;
+  if (st.mood > 0.95) st.mood -= dt * 0.004;
+  const thin = clamp(0.35 + st.D * 2, 0.35, 1);
+  waveAmp = (0.85 + 0.15 * progress() + (st.phase === 2 ? 0.25 * smooth(0, 6, now - st.arriveT) : 0)) * thin + (Math.abs(pool.vl) + Math.abs(pool.vr)) * 0.75 + pool.whirl * 0.25 + pool.A1 * 1.2;
+  rainbowT = Math.max(0, rainbowT - dt);
+  UI.handleSpin = Math.max(0, UI.handleSpin - dt); UI.basketShake = Math.max(0, UI.basketShake - dt);
+  if (st.phase === 2 && pool.V > 0.004 && now > st.nextDrip) {
+    if (st.nextDrip > 0) {
+      const x = clamp(cam.x - 7 + Math.random() * 14, PX0 + 0.5, PX1 - 0.5), z = 1.2 + Math.random() * 7.5;
+      if (floorAt(x) - pool.Ls > 0.02) { simImpulse(x, z, -0.03, 0.09); rings.push({ x, z, t0: now, k: 0.55 }); plop(0.025); }
+    }
+    st.nextDrip = now + 2.5 + Math.random() * 3.5;
+  }
 }
 
 // =====================================================================================
@@ -1284,43 +2701,43 @@ function drawMotes(g, a) {
   g.restore();
 }
 
-// bubbles escaping through the movable floor's seams while it rises
+// bubbles escaping through the movable floor's seams while it moves
 const bubbles = [];
 function spawnBubbles(dt) {
-  const rate = clamp(st.v / 0.1, 0, 1) * 70;
+  const rate = clamp((Math.abs(pool.vl) + Math.abs(pool.vr)) / 0.2, 0, 1) * 70;
   let n = rate * dt; while (n > 0) {
     if (Math.random() > n) break; n -= 1;
-    // along a panel seam (x multiple of 2 m, or z multiple of 2.5 m) or the wall gap
     let x, z; const r = Math.random();
     if (r < 0.4) { x = PX0 + 2 * Math.round(Math.random() * 10); z = 0.3 + Math.random() * 9.4; }
     else if (r < 0.8) { z = 2.5 * (1 + Math.floor(Math.random() * 3)); x = cam.x - 9 + Math.random() * 18; }
     else { z = PZ1 - 0.03; x = cam.x - 9 + Math.random() * 18; }
     if (x <= PX0 + 0.1 || x >= PX1 - 0.1) continue;
-    bubbles.push({ x, z, d: st.D - 0.02, vy: 0.18 + Math.random() * 0.2, ph: Math.random() * TAU, r: 0.7 + Math.random() * 1.1 });
+    const d = floorAt(x) - pool.Ls - 0.02; if (d < 0.05) continue;
+    bubbles.push({ x, z, d, vy: 0.18 + Math.random() * 0.2, ph: Math.random() * TAU, r: 0.7 + Math.random() * 1.1 });
   }
 }
 function drawBubbles(g, dt) {
-  if (st.phase < 2) spawnBubbles(dt);
+  if (pool.V > 0.004) spawnBubbles(dt);
   if (!bubbles.length) return;
   g.save(); g.globalCompositeOperation = 'lighter';
   for (let i = bubbles.length - 1; i >= 0; i--) {
     const b = bubbles[i];
     b.d -= b.vy * dt; b.vy = Math.min(0.45, b.vy + 0.15 * dt);
-    if (b.d <= 0) { bubbles.splice(i, 1); if (Math.random() < 0.25) simImpulse(b.x, b.z, 0.003, 0.08); continue; }
+    if (b.d <= 0 || pool.V < 0.004) { bubbles.splice(i, 1); if (Math.random() < 0.25 && pool.V > 0.004) simImpulse(b.x, b.z, 0.003, 0.08); continue; }
     const x = b.x + Math.sin(now * 7 + b.ph) * 0.015;
-    // apparent (refracted) position: roughly 3/4 of the true depth
-    const p = proj(x, -b.d * 0.72, b.z);
-    const a = 0.55 * (1 - b.d / (D_DEEP + 0.2));
-    g.fillStyle = `rgba(215,245,255,${a.toFixed(3)})`;
+    const p = proj(x, -pool.Ls - b.d * 0.72, b.z);
+    const a = 0.55 * (1 - b.d / (D_DEEP + 0.8));
+    g.fillStyle = `rgba(215,245,255,${clamp(a, 0, 1).toFixed(3)})`;
     g.beginPath(); g.arc(p[0], p[1], b.r * clamp(6 / p[2], 0.5, 1.6), 0, TAU); g.fill();
   }
   g.restore();
 }
 
-// tap feedback: light catching on the ripple crests + a little splash
+// tap feedback: light catching on the ripple crests
 const rings = [], drops = [];
-function drawRipples(g, dt) {
+function drawRings(g) {
   g.save(); g.globalCompositeOperation = 'lighter'; g.lineCap = 'round';
+  const wy = -pool.Ls;
   for (let i = rings.length - 1; i >= 0; i--) {
     const R = rings[i], age = now - R.t0;
     if (age > 3.2) { rings.splice(i, 1); continue; }
@@ -1332,46 +2749,28 @@ function drawRipples(g, dt) {
       for (let j = 0; j <= 48; j++) {
         const t = j / 48 * TAU;
         const x = clamp(R.x + Math.cos(t) * rad, PX0, PX1), z = clamp(R.z + Math.sin(t) * rad, PZ0, PZ1);
-        const p = proj(x, 0, z); j ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]);
+        if (floorAt(x) < pool.Ls) { j = 49; break; }
+        const p = proj(x, wy, z); j ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]);
       }
-      const p0 = proj(R.x, 0, R.z);
+      const p0 = proj(R.x, wy, R.z);
       g.lineWidth = clamp(cam.f * 0.022 / p0[2], 0.6, 4);
       g.strokeStyle = `rgba(235,250,255,${a.toFixed(3)})`; g.stroke();
     }
   }
-  g.fillStyle = 'rgba(240,252,255,0.85)';
+  g.restore();
+}
+function drawDrops(g, dt) {
+  g.save(); g.fillStyle = 'rgba(240,252,255,0.85)';
   for (let i = drops.length - 1; i >= 0; i--) {
     const d = drops[i];
     d.vy -= 9.8 * dt; d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
-    if (d.y < 0) { drops.splice(i, 1); continue; }
-    const p = proj(d.x, d.y, d.z), rr = Math.max(0.8, cam.f * d.r / p[2]);
+    if (d.vy < 0 && d.y < groundY(d.x, d.z)) { drops.splice(i, 1); continue; }
+    if (d.y < -4) { drops.splice(i, 1); continue; }
+    const p = proj(d.x, d.y, d.z); if (p[2] < 0.3) { drops.splice(i, 1); continue; }
+    const rr = Math.max(0.8, cam.f * d.r / p[2]);
     g.beginPath(); g.arc(p[0], p[1], rr, 0, TAU); g.fill();
   }
-  g.restore();
-}
-
-// hint: a soft ring + drop, only while waiting for the first taps
-function drawHint(g) {
-  if (st.phase === 2) return;
-  const idle = now - Math.max(st.lastTap, 0);
-  const show = (st.taps === 0 && now > 2.2) || (st.taps > 0 && idle > 7);
-  hintT = show ? Math.min(1, hintT + 0.03) : Math.max(0, hintT - 0.05);
-  if (hintT <= 0) return;
-  const cyc = (now % 2.2) / 2.2;
-  if (show && cyc < 0.02 && !drawHint.fired) { simImpulse(HINT.x, HINT.z, -0.012, 0.12); drawHint.fired = true; }
-  if (cyc > 0.5) drawHint.fired = false;
-  const ring = (rad, a) => {
-    g.beginPath();
-    for (let i = 0; i <= 40; i++) { const t = i / 40 * TAU; const p = proj(HINT.x + Math.cos(t) * rad, 0, HINT.z + Math.sin(t) * rad); i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]); }
-    g.strokeStyle = `rgba(255,255,255,${a})`; g.stroke();
-  };
-  g.save(); g.lineWidth = 3;
-  ring(0.15 + cyc * 1.1, (0.55 * (1 - cyc) * hintT).toFixed(3));
-  ring(0.15 + ((cyc + 0.5) % 1) * 1.1, (0.35 * (1 - (cyc + 0.5) % 1) * hintT).toFixed(3));
-  const p = proj(HINT.x, 0.0, HINT.z), pr = cam.f * 0.13 / p[2] * (1 + 0.15 * Math.sin(now * 5));
-  const gr = g.createRadialGradient(p[0], p[1], 0, p[0], p[1], pr * 2);
-  gr.addColorStop(0, `rgba(255,255,255,${0.7 * hintT})`); gr.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = gr; g.beginPath(); g.ellipse(p[0], p[1], pr * 2, pr * 1.0, 0, 0, TAU); g.fill();
+  if (drops.length > 600) drops.splice(0, drops.length - 600);
   g.restore();
 }
 
@@ -1388,6 +2787,7 @@ function resize() {
   buildWater();
   freeLayers();
   paintBackground(); paintClouds(); paintForeground(); paintSunDeck(); paintRays();
+  layoutUI();
 }
 
 let last = performance.now(), simAcc = 0, frameN = 0, perfAcc = 0, perfN = 0, lastAdj = 0;
@@ -1396,19 +2796,27 @@ function frame(tms) {
   const dt = clamp((tms - last) / 1000, 0, 0.05); last = tms;
   now += dt; frameN++;
   const t0 = performance.now();
-  updateProgress(dt);
+  updatePointers();
+  updateWater(dt);
+  updateHoseAim();
+  updateHook(dt);
+  updateLight(dt);
   // ripple sim at 60 Hz
   if (simActiveUntil > now) {
     simAcc += dt; let n = 0;
     while (simAcc > 1 / 60 && n < 3) { simStep(); simAcc -= 1 / 60; n++; }
     simDerive();
   } else if (!simClean) simClear();
-  updateBall(dt);
-  // caustics (every frame, or every other frame when the device is slow)
+  for (const o of toys) stepToy(o, dt);
+  for (let i = ducks.length - 1; i >= 0; i--) { const d = ducks[i]; if (d.homing && d.state === 'deck') { duckHome(d); continue; } stepToy(d, dt); }
+  separateToys(); updateBob(dt);
+  ball.wy = ball.state === 'swim' && pool.V > 0.004 ? surfY(ball.x, ball.z) : -1e9;
+  updateOutcome(dt);
+  // caustics (every other frame)
   const tc = performance.now();
-  if (frameN % 2 === 0) { genCaustics(now, 0.95 + 0.55 * st.D); lastCausMs = performance.now() - tc; }
+  if (frameN % 2 === 0) { genCaustics(now, 0.95 + 0.55 * clamp(st.D, 0.05, 3)); lastCausMs = performance.now() - tc; }
   shadeWater();
-  // composite
+  // ---- composite
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   ctx.drawImage(bgL, 0, 0);
@@ -1419,8 +2827,20 @@ function frame(tms) {
   ctx.drawImage(wCv, 0, 0, bw, bh, 0, 0, bw * scale * DPR, bh * scale * DPR);
   ctx.drawImage(fgL, 0, 0);
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  drawSpillSheet(ctx);
+  // things inside the pool (clipped to the opening when the water is low)
+  const clip = pool.Ls > 0.1 || Math.min(pool.Fl, pool.Fr) > 0.6 && pool.V < 0.02;
+  ctx.save();
+  if (clip && UI.hole.length > 2) { pathPoly(ctx, UI.hole); ctx.clip(); }
   drawBubbles(ctx, dt);
-  drawBall(ctx);
+  drawWhirl(ctx);
+  drawRings(ctx);
+  drawBob(ctx);
+  const inPool = toys.concat(ducks).filter(o => o.state === 'swim').sort((a, b) => b.z - a.z);
+  for (const o of inPool) { if (o.kind === 'ball') drawBall(ctx); else if (o.kind === 'ring') drawRing(ctx, o); else drawDuck(ctx, o); }
+  ctx.restore();
+  drawPuddles(ctx);
+  // light shafts + motes
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalCompositeOperation = 'lighter';
   ctx.globalAlpha = clamp((st.sunI - 0.2) * 1.2 + Math.sin(now * 0.31) * 0.05, 0, 1);
@@ -1428,8 +2848,24 @@ function frame(tms) {
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   drawMotes(ctx, clamp((st.sunI - 0.25) * 1.3, 0, 1));
-  drawRipples(ctx, dt);
+  drawRainbow(ctx);
+  // the near deck
+  drawSqueegees(ctx, dt);
+  const onDeck = toys.concat(ducks).filter(o => o.state === 'deck').sort((a, b) => b.z - a.z);
+  for (const o of onDeck) { if (o.kind === 'ball') drawBall(ctx); else if (o.kind === 'ring') drawRing(ctx, o); else drawDuck(ctx, o); }
+  drawHose(ctx);
+  drawBasket(ctx);
+  drawPost(ctx);
+  drawBolt(ctx);
+  // things in the air / held up
+  for (const o of toys.concat(ducks)) if (o.state === 'air' || o.state === 'hook') { if (o.kind === 'ball') drawBall(ctx); else if (o.kind === 'ring') drawRing(ctx, o); else drawDuck(ctx, o); }
+  drawHook(ctx);
+  drawDrops(ctx, dt);
+  drawParticles(ctx, dt);
+  drawCharge(ctx);
   drawHint(ctx);
+  drawBadges(ctx, dt);
+  updateAudio();
   const ft = performance.now() - t0;
   perf.shade = perf.shade * 0.9 + lastShadeMs * 0.1; perf.caus = perf.caus * 0.9 + lastCausMs * 0.1; perf.frame = perf.frame * 0.9 + ft * 0.1;
   perf.fps = perf.fps * 0.95 + (dt > 0 ? 1 / dt : 60) * 0.05; perf.scale = scale; perf.il = interlace; perf.shadeRaw = lastShadeMs; perf.causRaw = lastCausMs;
@@ -1447,15 +2883,11 @@ function frame(tms) {
       lastAdj = now;
     }
   }
-  if (DEBUG && QS.get('debug') === 'caus') {
-    const c = mk(CN, CN), g = c.getContext('2d'), im = g.createImageData(CN, CN);
-    for (let i = 0; i < CN * CN; i++) { const v = clamp(CAUS[i] * 90, 0, 255); im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = v; im.data[i * 4 + 3] = 255; }
-    g.putImageData(im, 0, 0); ctx.imageSmoothingEnabled = false; ctx.drawImage(c, 0, 30, 384, 384); ctx.drawImage(c, 384, 30, 384, 384);
-  }
   if (DEBUG) {
-    ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(4, 4, 330, 20);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(4, H * DPR - 24, 560, 20);
     ctx.fillStyle = '#fff'; ctx.font = '12px monospace';
-    ctx.fillText(`fps ${perf.fps.toFixed(0)} frm ${perf.frame.toFixed(1)} shade ${perf.shade.toFixed(1)} caus ${perf.caus.toFixed(1)} sc ${scale}${interlace ? 'i' : ''} D ${st.D.toFixed(2)} t ${now.toFixed(0)}`, 8, 18);
+    ctx.fillText(`fps ${perf.fps.toFixed(0)} frm ${perf.frame.toFixed(1)} shade ${perf.shade.toFixed(1)} sc ${scale}${interlace ? 'i' : ''} Fl ${pool.Fl.toFixed(2)} Fr ${pool.Fr.toFixed(2)} V ${pool.V.toFixed(2)} Ls ${pool.Ls.toFixed(2)} A ${pool.A1.toFixed(2)} ${lastState}`, 8, H * DPR - 10);
   }
   requestAnimationFrame(frame);
 }
@@ -1468,6 +2900,14 @@ document.addEventListener('visibilitychange', () => {
   if (!AC) return;
   if (document.hidden) AC.suspend(); else AC.resume();
 });
-window.__f79 = { st, perf, ball, tap: onTap, get now() { return now; }, set now(v) { now = v; }, progress };
+// test hooks for the headless checks (tools/)
+window.__f79 = {
+  st, pool, perf, ball, toys, ducks, puddles, mach, saved, hook, UI,
+  get now() { return now; }, get state() { return lastState; }, progress,
+  press(k) { const B = UI[k]; return B ? [B.x, B.y] : null; },
+  toyPos(i) { const o = toys[i]; const p = proj(o.x, o.y, o.z); return [p[0], p[1]]; },
+  bobPos() { const p = proj(bob.x, bob.y, bob.z); return [p[0], p[1]]; },
+  puddlePos() { if (!puddles.length) return null; const p = puddles[0]; const q = proj(p.x, DECK_Y, p.z); return [q[0], q[1]]; },
+};
 requestAnimationFrame(frame);
 })();
