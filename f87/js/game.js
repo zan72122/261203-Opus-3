@@ -1185,6 +1185,7 @@
     // シャッターと外光
     F.drawShutter(ctx, C.shutter, G.shutterOpen, G.outside);
 
+    F.drawSunbeam(ctx, 0.35 + 0.65 * G.warm, G.t, 'floor');
     // パレットとベールの山
     const dx = G.stackDX;
     const palIn = G.palletIn === undefined ? 1 : G.palletIn;
@@ -1199,6 +1200,7 @@
         if (s.slot.X0 - p.X0 > PL.W || s.slot.X0 < p.X0) continue;
         const so = dx * F.sc(s.slot.Z0);
         const bounce = s.land > 0 ? Math.sin((s.land / 0.35) * Math.PI) * 4 : 0;
+        drawBoxShadow(BL, s.slot.X0 + dx, s.slot.Y0, s.slot.Z0, 0.3);
         ctx.drawImage(s.spr.c, s.spr.x + so, s.spr.y - bounce, s.spr.w, s.spr.h);
       }
     }
@@ -1335,8 +1337,23 @@
     // 光（夕方の色）とビネット
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (G.warm > 0.01) {
-      ctx.fillStyle = `rgba(255,150,60,${0.1 * G.warm})`;
+      // 夕方：部屋は少し暗く、窓側は暖かく
+      const k = G.warm;
+      ctx.fillStyle = `rgba(34,20,8,${0.26 * k})`;
       ctx.fillRect(0, 0, cv.width, cv.height);
+      worldCtx(ctx, V.ds, V.ox * dpr, V.oy * dpr);
+      const c = F.P(400, 160, 620);
+      const rad = 760;
+      const gr = ctx.createRadialGradient(c[0], c[1], 0, c[0], c[1], rad);
+      gr.addColorStop(0, `rgba(255,170,80,${0.2 * k})`);
+      gr.addColorStop(0.6, `rgba(255,140,60,${0.08 * k})`);
+      gr.addColorStop(1, 'rgba(255,140,60,0)');
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = gr;
+      ctx.fillRect(V.vr.x0, V.vr.y0, V.vr.x1 - V.vr.x0, V.vr.y1 - V.vr.y0);
+      ctx.restore();
+      F.drawSunbeam(ctx, k * 0.9, G.t);
     }
     worldCtx(ctx, V.ds, V.ox * dpr, V.oy * dpr);
 

@@ -154,26 +154,9 @@
         ctx.lineTo(b[0], b[1] + 1.5);
         ctx.stroke();
       }
-      // ひび
-      ctx.strokeStyle = 'rgba(35,32,28,0.4)';
-      ctx.lineWidth = 0.8;
-      for (let k = 0; k < 7; k++) {
-        let X = F.rr(r, -700, 500),
-          Z = F.rr(r, 250, 760);
-        ctx.beginPath();
-        let p = F.P(X, 0, Z);
-        ctx.moveTo(p[0], p[1]);
-        for (let j = 0; j < 8; j++) {
-          X += F.rr(r, -12, 12);
-          Z += F.rr(r, -10, 10);
-          p = F.P(X, 0, Z);
-          ctx.lineTo(p[0], p[1]);
-        }
-        ctx.stroke();
-      }
       // タイヤ跡（台車）
-      ctx.strokeStyle = 'rgba(30,28,24,0.07)';
-      for (let k = 0; k < 6; k++) {
+      ctx.strokeStyle = 'rgba(30,28,24,0.045)';
+      for (let k = 0; k < 4; k++) {
         const X0 = F.rr(r, -500, 350);
         ctx.lineWidth = F.rr(r, 3, 7);
         ctx.beginPath();
@@ -675,7 +658,7 @@
   // ------------------------------------------------------------
   // 窓からの日差し（余韻で強くなる）
   // ------------------------------------------------------------
-  F.drawSunbeam = function (ctx, k, t) {
+  F.drawSunbeam = function (ctx, k, t, part) {
     if (k <= 0.01) return;
     const X = R.rightX;
     const dir = [-0.5, -1, -0.34];
@@ -699,12 +682,20 @@
     const g = ctx.createLinearGradient(top[0][0], top[0][1], bot[3][0], bot[3][1]);
     g.addColorStop(0, `rgba(255,214,150,${0.16 * k})`);
     g.addColorStop(1, `rgba(255,190,120,${0.05 * k})`);
+    if (part === 'floor') {
+      // 床の日だまり（ベールより先に描く）
+      ctx.fillStyle = `rgba(255,200,130,${0.22 * k})`;
+      F.poly(ctx, bot);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
     ctx.fillStyle = g;
     F.poly(ctx, [top[1], top[0], top[3], bot[3], bot[0], bot[1]]);
     ctx.fill();
-    // 床の日だまり
-    ctx.fillStyle = `rgba(255,200,130,${0.22 * k})`;
-    F.poly(ctx, bot);
+    // 窓ガラスの輝き
+    ctx.fillStyle = `rgba(255,190,110,${0.25 * k})`;
+    F.poly(ctx, top);
     ctx.fill();
     ctx.restore();
     // 舞うほこり
