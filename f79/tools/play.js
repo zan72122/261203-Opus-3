@@ -45,7 +45,7 @@ const S = {
   // deep pool: dunk the ball; rescue a float in the kids pool
   async toys(h) { await h.wait(1200); await h.tap(await h.toy(0)); await h.wait(400); await h.shot('toys_dunk'); await h.wait(900); await h.shot('toys_dunk2'); await h.page.goto(h.url + '&p=1'); await h.wait(1200); await h.tap(await h.toy(2)); await h.wait(900); await h.shot('toys_hook'); await h.wait(1500); await h.shot('toys_rescued'); },
   // splash pad: drain some water first, then raise to the top
-  async splash(h) { await h.page.goto(h.url + '&p=1'); await h.wait(1000); await h.tap(await h.page.evaluate(() => window.__f79.bobPos())); await h.wait(3200); await h.tap(await h.page.evaluate(() => window.__f79.bobPos())); await h.wait(500); await h.press('up'); await h.wait(6000); await h.shot('splash_a'); await h.tap([W * 0.45, H * 0.45]); await h.wait(250); await h.shot('splash_tap'); },
+  async splash(h) { await h.page.goto(h.url + '&p=1'); await h.wait(1000); await h.tap(await h.page.evaluate(() => window.__f79.bobPos())); await h.wait(3200); await h.tap(await h.page.evaluate(() => window.__f79.bobPos())); await h.wait(500); await h.press('up'); await h.wait(9000); await h.shot('splash_a'); await h.tap([W * 0.45, H * 0.45]); await h.wait(250); await h.shot('splash_tap'); },
   // portrait layout
   async portrait(h) { await h.wait(2500); await h.shot('portrait_start'); await h.page.goto(h.url + '&p=1'); await h.wait(3000); await h.shot('portrait_kids'); },
 };

@@ -1623,7 +1623,7 @@ function cmdMove(dir) {
   mach.taps.push(now);
   if (tapCount() >= 9) { stallMachine(); return; }          // hammering the button: the motor overheats
   if (dir < 0 ? Math.max(pool.Tl, pool.Tr) <= F_TOP + 0.01 : Math.min(pool.Tl, pool.Tr) >= F_BOT - 0.01) { strain(1.15); return; }
-  mach.sp = quick ? Math.min(0.34, Math.max(mach.sp, 0.14) + 0.06) : 0.12;
+  mach.sp = quick ? Math.min(0.34, Math.max(mach.sp, 0.14) + 0.06) : 0.14;
   // a leaning floor straightens out toward the next stop
   const t = dir < 0 ? levelUp(Math.max(pool.Tl, pool.Tr)) : levelDown(Math.min(pool.Tl, pool.Tr));
   pool.Tl = pool.Tr = t; noteDir(dir);
@@ -1711,8 +1711,11 @@ function updateMachine(dt) {
   const dR = pool.Tr - pool.Fr, dL = pool.Tl - pool.Fl;
   if (Math.abs(dR) > 1e-4) wantR = Math.sign(dR) * Math.min(sp * (mach.hold < 0 ? 1.3 : 1), Math.abs(dR) * 2.2 + 0.015);
   if (Math.abs(dL) > 1e-4) wantL = Math.sign(dL) * Math.min(sp, Math.abs(dL) * 2.2 + 0.015);
-  if (wantL < 0 && wantR < 0 && pool.Fl - pool.Fr < lag) wantL = 0;   // up: right jack first
-  if (wantR > 0 && wantL > 0 && pool.Fl - pool.Fr < lag) wantR = 0;   // down: left jack first
+  // one jack leads, the other follows a little later (the floor tilts while it moves);
+  // for a short trip the follower waits for less so a single notch does not drag on
+  const lagU = mach.hold ? lag : Math.min(lag, 0.45 * Math.abs(dL) + 0.02), lagD = mach.hold ? lag : Math.min(lag, 0.45 * Math.abs(dR) + 0.02);
+  if (wantL < 0 && wantR < 0 && pool.Fl - pool.Fr < lagU) wantL = 0;   // up: right jack first
+  if (wantR > 0 && wantL > 0 && pool.Fl - pool.Fr < lagD) wantR = 0;   // down: left jack first
   const kv = Math.min(1, dt * 4);
   pool.vr += (wantR - pool.vr) * kv; pool.vl += (wantL - pool.vl) * kv;
   const mv = (F, T, v, lo) => { let n = F + v * dt; if ((v > 0 && n > T && F <= T) || (v < 0 && n < T && F >= T)) n = T; return clamp(n, lo, F_BOT); };
@@ -1865,15 +1868,15 @@ function deckSpot(side) {
 }
 function growPuddle(where, px, pz) {
   let side = where;
-  if (where === 'rise') { const r = Math.random(); side = r < 0.62 ? 'near' : r < 0.9 ? 'far' : 'right'; }
+  if (where === 'rise') { const r = Math.random(); side = r < 0.5 ? 'near' : r < 0.85 ? 'far' : 'right'; }
   if (where === 'at') {
     const near = puddles.find(p => Math.hypot(p.x - px, p.z - pz) < p.r + 0.25);
     if (near) { near.tr = Math.min(0.85, near.tr + 0.05); return; }
     if (puddles.length < 26) puddles.push(makePuddle(px, pz, 'near'));
     return;
   }
-  const cand = puddles.filter(p => p.side === side && p.tr < 0.8);
-  if (cand.length && (Math.random() < 0.6 || puddles.length >= 14)) { const p = cand[(Math.random() * cand.length) | 0]; p.tr = Math.min(0.95, p.tr + 0.06); return; }
+  const cand = puddles.filter(p => p.side === side && p.tr < (side === 'near' ? 0.5 : 0.8));
+  if (cand.length && (Math.random() < 0.6 || puddles.length >= 14)) { const p = cand[(Math.random() * cand.length) | 0]; p.tr = Math.min(p.side === 'near' ? 0.55 : 0.95, p.tr + 0.06); return; }
   if (puddles.length >= 14) return;
   const q = deckSpot(side); if (!q) return;
   puddles.push(makePuddle(q[0], q[1], side));
@@ -1953,10 +1956,10 @@ function deckSlot(o) {
   const S = Math.min(W, H);
   const xs = [0.36, 0.47, 0.58, 0.69, 0.3, 0.75];
   for (const fx of xs) {
-    const q = screenToPlane(W * fx, H - S * 0.07, DECK_Y); if (!q) continue;
+    const q = screenToPlane(W * fx, H - S * 0.12, DECK_Y); if (!q) continue;
     if (!toys.some(t => t !== o && (t.state === 'deck' || t.state === 'hook') && Math.hypot(t.x - q[0], t.z - q[1]) < 0.5)) return q;
   }
-  return screenToPlane(W * 0.5, H - S * 0.06, DECK_Y) || [cam.x, PZ0 - 0.6];
+  return screenToPlane(W * 0.5, H - S * 0.11, DECK_Y) || [cam.x, PZ0 - 0.6];
 }
 function tossBack(o) {
   st.lastInput = now;
@@ -2045,8 +2048,10 @@ function classify() {
   if (Ls < 0.3) return Dw < 0.27 ? 'splash' : Dw <= 0.62 ? 'kids' : Dw < 1.5 ? 'mid' : 'deep';
   return 'low';
 }
+lastState = classify();
 function updateOutcome(dt) {
-  const busy = machMoving() || pool.hose > 0 || hook.on || mach.stall;
+  // anything still changing the water counts as "busy": the result is judged once all is calm
+  const busy = machMoving() || pool.hose > 0 || pool.wild > 0 || hook.on || mach.stall || (pool.plug && pool.V > 0.005);
   if (busy) {
     settleT = 0; evaluated = false;
     approach.maxSp = Math.max(approach.maxSp, Math.abs(pool.vl), Math.abs(pool.vr));
@@ -2107,7 +2112,7 @@ function layoutUI() {
   const B = UI.basket = { x: 24.5 * u, y: H - 6.2 * u, r: 6.2 * u };
   B.cx = B.x; B.cy = B.y - B.r * 0.2; B.hw = B.r * 1.2; B.hh = B.r * 1.1;
   const ly = screenY(DECK_Y, PZ0);
-  const q = screenToPlane(T.x + 16 * u, ly, DECK_Y);
+  const q = screenToPlane(T.x + 28 * u, ly, DECK_Y);
   UI.nozzleW = [q ? clamp(q[0], PX0 + 0.5, PX1 - 0.5) : cam.x - 2.5, DECK_Y + 0.06, PZ0 - 0.03];
   UI.hole = projPoly([[PX0, 0, PZ0], [PX1, 0, PZ0], [PX1, 0, PZ1], [PX0, 0, PZ1]]);
 }
@@ -2235,13 +2240,20 @@ function drawHose(g) {
   g.fillStyle = pg; g.fillRect(T.x - 1.3 * u, T.y, 2.6 * u, T.base - T.y);
   g.fillStyle = '#aab3b7'; rrect(g, T.x - 2.4 * u, T.y - 1.2 * u, 4.8 * u, 4.2 * u, 1.1 * u); g.fill();
   g.fillStyle = '#9aa4a9'; rrect(g, T.x + 1.5 * u, T.y + 0.6 * u, 3.6 * u, 1.8 * u, 0.6 * u); g.fill();
-  // hose: from the spout, sagging over the deck, to the nozzle on the lip
+  // hose: from the spout down onto the deck, a lazy loop lying on the tiles, up over the lip
   const sx = T.x + 5 * u, sy = T.y + 1.5 * u;
-  const cx = (sx + N[0]) / 2, cy = Math.max(sy, N[1]) + 7 * u;
+  const c1x = sx + 7 * u, c1y = sy + 3 * u, c2x = N[0] - 11 * u, c2y = N[1] + 8 * u;
+  const hosePath = (dy) => { g.beginPath(); g.moveTo(sx, sy + dy); g.bezierCurveTo(c1x, c1y + dy, c2x, c2y + dy, N[0], N[1] + dy); };
   g.lineCap = 'round';
-  g.strokeStyle = '#2f8a3c'; g.lineWidth = 2.3 * u; g.beginPath(); g.moveTo(sx, sy); g.quadraticCurveTo(cx, cy, N[0], N[1]); g.stroke();
-  g.strokeStyle = 'rgba(190,240,180,0.55)'; g.lineWidth = 0.6 * u; g.beginPath(); g.moveTo(sx, sy - 0.6 * u); g.quadraticCurveTo(cx, cy - 0.7 * u, N[0], N[1] - 0.6 * u); g.stroke();
-  g.fillStyle = '#e0a020'; g.beginPath(); g.arc(N[0], N[1], 1.3 * u, 0, TAU); g.fill();
+  g.strokeStyle = 'rgba(30,40,30,0.18)'; g.lineWidth = 2.6 * u; hosePath(1.1 * u); g.stroke();   // shadow on the deck
+  g.strokeStyle = '#2f8a3c'; g.lineWidth = 2.3 * u; hosePath(0); g.stroke();
+  g.strokeStyle = 'rgba(190,240,180,0.55)'; g.lineWidth = 0.6 * u; hosePath(-0.6 * u); g.stroke();
+  // brass nozzle pointing at the pool
+  const ang = Math.atan2(N[1] - c2y, N[0] - c2x);
+  g.save(); g.translate(N[0], N[1]); g.rotate(ang);
+  g.fillStyle = '#c98a16'; rrect(g, -1.2 * u, -1.25 * u, 3.4 * u, 2.5 * u, 0.7 * u); g.fill();
+  g.fillStyle = '#f1bf45'; rrect(g, -1.0 * u, -1.05 * u, 3.0 * u, 1.0 * u, 0.5 * u); g.fill();
+  g.restore();
   // handle wheel (spins when used)
   UI.handleAng += (pool.hose > 0 ? 2 + pool.hoseK : 0) * 0.016 + UI.handleSpin * 0.3;
   g.save(); g.translate(T.x, T.y - 1.6 * u); g.scale(1, 0.55); g.rotate(UI.handleAng);
@@ -2306,17 +2318,29 @@ function drawHook(g) {
   g.beginPath(); g.arc(tp[0] + hs * 0.45, tp[1] + hs * 0.2, hs * 0.45, Math.PI, Math.PI * 0.05, true); g.stroke();
   g.restore();
 }
+// smooth blob outline through the puddle's 16 wobbly radii (midpoint quadratic curves)
+function puddlePath(g, p, sc, dx, dz, y) {
+  const P = [];
+  for (let i = 0; i < 16; i++) { const t = i / 16 * TAU, k = p.pts[i] * sc; P.push(proj(p.x + dx + Math.cos(t) * p.r * k * 1.4, y, p.z + dz + Math.sin(t) * p.r * k)); }
+  g.beginPath(); g.moveTo((P[15][0] + P[0][0]) / 2, (P[15][1] + P[0][1]) / 2);
+  for (let i = 0; i < 16; i++) { const a = P[i], b = P[(i + 1) & 15]; g.quadraticCurveTo(a[0], a[1], (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); }
+  g.closePath();
+}
 function drawPuddles(g) {
   for (const p of puddles) {
     if (p.r < 0.015) continue;
-    g.beginPath();
-    for (let i = 0; i < 16; i++) { const t = i / 16 * TAU, k = p.pts[i]; const q = proj(p.x + Math.cos(t) * p.r * k * 1.4, DECK_Y + 0.004, p.z + Math.sin(t) * p.r * k); i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); }
-    g.closePath();
-    g.fillStyle = 'rgba(105,160,190,0.32)'; g.fill();
-    g.strokeStyle = 'rgba(60,100,125,0.22)'; g.lineWidth = 1; g.stroke();
-    g.beginPath();
-    for (let i = 0; i < 16; i++) { const t = i / 16 * TAU, k = p.pts[i] * 0.5; const q = proj(p.x + Math.cos(t) * p.r * k * 1.4 - p.r * 0.2, DECK_Y + 0.005, p.z + Math.sin(t) * p.r * k + p.r * 0.25); i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); }
-    g.closePath(); g.fillStyle = `rgba(235,248,255,${(0.2 + 0.12 * Math.sin(now * 1.7 + p.ph)).toFixed(3)})`; g.fill();
+    const c = proj(p.x, DECK_Y, p.z); if (c[2] < 0.3) continue;
+    puddlePath(g, p, 1.13, 0, 0, DECK_Y + 0.003);                 // wet, darker tiles around it
+    g.fillStyle = 'rgba(70,84,92,0.13)'; g.fill();
+    puddlePath(g, p, 1, 0, 0, DECK_Y + 0.004);                    // the water itself
+    g.fillStyle = 'rgba(140,196,226,0.36)'; g.fill();
+    g.strokeStyle = 'rgba(250,254,255,0.45)'; g.lineWidth = Math.max(1, cam.f * 0.012 / c[2]); g.stroke();
+    puddlePath(g, p, 0.52, -p.r * 0.2, p.r * 0.25, DECK_Y + 0.005); // sky reflected in it
+    g.fillStyle = `rgba(238,249,255,${(0.24 + 0.1 * Math.sin(now * 1.7 + p.ph)).toFixed(3)})`; g.fill();
+    const s = proj(p.x - p.r * 0.45, DECK_Y + 0.006, p.z + p.r * 0.45), tw = 0.5 + 0.5 * Math.sin(now * 2.3 + p.ph * 3);
+    const rr = Math.max(1.2, cam.f * 0.03 / s[2]) * (0.6 + 0.5 * tw);
+    g.fillStyle = `rgba(255,255,250,${(0.55 + 0.4 * tw).toFixed(3)})`;
+    g.beginPath(); g.ellipse(s[0], s[1], rr * 1.8, rr * 0.7, 0, 0, TAU); g.fill();
   }
 }
 const squeegees = [];
