@@ -163,7 +163,7 @@
     for (let i = sim.clumps.length - 1; i >= 0; i--) {
       const q = sim.clumps[i];
       q.life -= dt; q.x += q.vx * dt; q.y += q.vy * dt;
-      if (q.life <= 0) { addRipple(q.x, q.y, 8, 0.9, 0.9); sim.clumps.splice(i, 1); }
+      if (q.life <= 0) { addRipple(q.x, q.y, 4, 0.45, 0.6); sim.clumps.splice(i, 1); }
     }
     for (let i = sim.ripples.length - 1; i >= 0; i--) {
       const r = sim.ripples[i];
@@ -223,7 +223,7 @@
     if (tau > T.CLEAR[0] - 4 || tau < 2.5 || idle < 6 && tapCount > 0) return;
     const a = U.smooth(2.5, 3.5, tau) * (tapCount > 0 ? U.smooth(6, 7, idle) : 1) * (1 - U.smooth(T.CLEAR[0] - 5, T.CLEAR[0] - 4, tau));
     if (a <= 0) return;
-    const [hx, hy] = TD.toScreen(800, 230);
+    const [hx, hy] = TD.toScreen(800, 175);
     const ph = (time * 1.1) % 1;
     const press = ph < 0.25 ? Math.sin((ph / 0.25) * Math.PI) : 0;
     const s = Math.min(G.w, G.h) / 700;
@@ -235,33 +235,38 @@
       const rr = (ph - 0.1) * 70 * s;
       ctx.strokeStyle = `rgba(255,255,255,${(0.8 * (1 - ph)).toFixed(3)})`;
       ctx.lineWidth = 4 * s;
-      ctx.beginPath(); ctx.arc(hx, hy, rr + 8 * s, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(hx + 6 * s, hy + 6 * s, rr + 8 * s, 0, Math.PI * 2); ctx.stroke();
     }
     ctx.translate(hx + 6 * s, hy + 6 * s + (1 - press) * 10 * s);
     ctx.scale(s * (1 - press * 0.06), s * (1 - press * 0.06));
-    ctx.fillStyle = 'rgba(0,0,0,0.25)';
-    hand(ctx, 4, 6);
+    ctx.fillStyle = 'rgba(20,30,20,0.28)';
+    ctx.save(); ctx.translate(5, 7); hand(ctx); ctx.fill(); ctx.restore();
+    ctx.fillStyle = '#fff6ea';
+    hand(ctx);
     ctx.fill();
-    ctx.fillStyle = '#fff8ee';
-    hand(ctx, 0, 0);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(120,90,70,0.6)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
     ctx.restore();
   }
   function rr(c, x, y, w, h, r) {
     c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
     c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
   }
-  function hand(c, ox, oy) {
+  // 指さしの手（ひとつの輪郭で）
+  function hand(c) {
     c.beginPath();
-    rr(c, ox - 9, oy - 2, 18, 62, 9);      // 人さし指
-    rr(c, ox + 6, oy + 30, 17, 42, 8.5);   // 中指
-    rr(c, ox + 20, oy + 36, 16, 38, 8);    // 薬指
-    rr(c, ox + 33, oy + 44, 14, 32, 7);    // 小指
-    rr(c, ox - 10, oy + 46, 58, 58, 20);   // 手のひら
-    rr(c, ox - 30, oy + 52, 30, 16, 8);    // 親指
+    c.moveTo(-8, 4);
+    c.arc(0, 4, 8, Math.PI, 0);          // 人さし指の先
+    c.lineTo(8, 40);
+    c.arc(15, 40, 7, Math.PI, 0);         // 中指
+    c.arc(29, 46, 7, Math.PI, 0);         // 薬指
+    c.arc(42, 53, 6.5, Math.PI, 0);       // 小指
+    c.lineTo(48.5, 80);
+    c.quadraticCurveTo(48, 104, 26, 108);
+    c.lineTo(8, 108);
+    c.quadraticCurveTo(-10, 104, -16, 86);
+    c.lineTo(-30, 62);
+    c.quadraticCurveTo(-34, 54, -26, 52);
+    c.quadraticCurveTo(-18, 52, -8, 66);
+    c.closePath();
   }
 
   // ---------- ループ ----------
@@ -284,7 +289,7 @@
     const PV = F85.PV;
     if (PV && tau >= T.DESC) {
       G.descent = U.clamp((tau - T.DESC) / T.DESC_LEN, 0, 1);
-      if (G.mode === 'top') { G.mode = 'descent'; PV.begin(G, st); }
+      if (G.mode === 'top') { PV.init(); G.mode = 'descent'; PV.begin(G, st); }
       if (G.descent >= 1) G.mode = 'persp';
     }
     if (G.mode === 'top') {
@@ -323,7 +328,8 @@
   Rv.initPattern(ctx);
   initParticles();
   resize();
-  if (F85.PV) F85.PV.init();
+  // 遠近用のテクスチャは、始まってから少しあとに作る（最初の画面を早く出す）
+  if (F85.PV) setTimeout(() => F85.PV.init(), SEEK > 0 ? 0 : 1500);
   if (SEEK > 0) { tau = SEEK; lastTap = SEEK; tapCount = 1; nextAuto = SEEK; }
   requestAnimationFrame((n) => { last = n; requestAnimationFrame(frame); });
 })();

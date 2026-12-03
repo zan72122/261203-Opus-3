@@ -21,7 +21,10 @@
   let nearTrees = [];
 
   // ---------- 地面テクスチャを作る（最終の川の形で） ----------
+  PV.ready = false;
   PV.init = function () {
+    if (PV.ready) return;
+    PV.ready = true;
     const t0 = performance.now();
     const T = F85.T;
     const stF = { W: 0, E: 1, b: 1, c: 1, calm: 1, mud: 0, riv: 0, dark: 0,
@@ -105,7 +108,7 @@
   PV.reset = function () { start = null; birds.length = 0; ripples.length = 0; cacheOK = false; };
 
   PV.resize = function (G) {
-    V.ri = Math.min(G.dpr, 860 / G.h);
+    V.ri = Math.min(G.dpr, (860 * G.q) / G.h);
     V.Wi = Math.round(G.w * V.ri); V.Hi = Math.round(G.h * V.ri);
     iv = U.canvas(V.Wi, V.Hi);
     ig = iv.getContext('2d');
@@ -161,6 +164,8 @@
     const g = ig;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.imageSmoothingEnabled = true;
+    g.fillStyle = '#9fb6c4';
+    g.fillRect(0, 0, V.Wi, V.Hi);
     // 地平線の行
     const hr = Hi / 2 - f * Math.tan(th);
     const drift = (time * 5) % P.PW;
@@ -186,8 +191,10 @@
       if (b0 > Math.PI / 2) b0 = Math.PI - b0;
       if (b1 > Math.PI / 2) b1 = Math.PI - b1;
       const y0 = elevY(b0), y1 = elevY(b1);
-      const rip = (Math.sin(r * 0.83 + time * 2.6) + 0.6 * Math.sin(r * 0.31 - time * 1.7)) * calmRip * (0.4 + 2 * (r - hr) / Hi);
-      g.drawImage(panoW, sxw + rip, Math.min(y0, y1), sw, Math.max(0.5, Math.abs(y1 - y0)), 0, r, Wi, 2);
+      const near = U.clamp((r - hr) / Hi, 0, 1);
+      const rip = (Math.sin(r * 0.83 + time * 2.6) + 0.6 * Math.sin(r * 0.31 - time * 1.7)) * calmRip * (0.4 + 2 * near);
+      const sxr = (((sxw + rip) % P.PW) + P.PW) % P.PW;
+      g.drawImage(panoW, sxr, Math.max(0, Math.min(y0, y1)), sw, Math.max(0.5, Math.abs(y1 - y0)), 0, r, Wi, 2);
     }
     // 映る鳥
     drawBirds(g, time, hr, true);
@@ -206,8 +213,8 @@
         const r = rs + ((Hi - rs) * k) / 8;
         let b = th + Math.atan((r - Hi / 2) / f);
         if (b > Math.PI / 2) b = Math.PI - b;
-        const R = 0.38 + 0.62 * Math.pow(1 - Math.sin(Math.max(0.001, b)), 4);
-        gr.addColorStop(k / 8, `rgba(28,52,62,${(1 - R).toFixed(3)})`);
+        const R = 0.45 + 0.55 * Math.pow(1 - Math.sin(Math.max(0.001, b)), 4);
+        gr.addColorStop(k / 8, `rgba(36,66,78,${(1 - R).toFixed(3)})`);
       }
       g.fillStyle = gr;
       g.fillRect(0, rs, Wi, Hi - rs);
@@ -215,8 +222,9 @@
     // 3) 地面（湖の所は透明なので、下の空が見える）
     if (!still || !cacheOK) buildGround(time, hr, rs, f, th, h, ct, sn, Wi, Hi, u);
     g.drawImage(gl, 0, 0);
-    // 4) 波紋・鳥
+    // 4) 波紋・きらめき・鳥
     drawRipples(g, time);
+    if (u > 0.6) drawSparkles(g, time, u);
     drawBirds(g, time, hr, false);
     // 6) 手前の草
     const fgA = U.smooth(0.55, 0.95, u);
@@ -444,6 +452,36 @@
       g.lineWidth = Math.max(1, rx * 0.05);
       g.beginPath(); g.ellipse(pr[0], pr[1], rx, ry, 0, 0, Math.PI * 2); g.stroke();
     }
+    void time;
+  }
+
+  // 湖面のきらめき（手前の湖面にだけ）
+  const sparks = [];
+  function drawSparkles(g, time, u) {
+    const p = W.cur;
+    if (Math.random() < 0.5 && sparks.length < 40) {
+      const i = W.iU + ((Math.random() * (W.iD - W.iU)) | 0);
+      if (W.taper(i, 1) > 0.7) {
+        const o = (Math.random() * 2 - 1) * W.W0 * 0.4;
+        const x = p.x[i] + p.nx[i] * o, y = p.y[i] + p.ny[i] * o;
+        if (y > W.CAM_END.y - 160) sparks.push({ x, y, t: 0, m: 0.4 + Math.random() * 0.6 });
+      }
+    }
+    g.save();
+    g.globalCompositeOperation = 'lighter';
+    for (let k = sparks.length - 1; k >= 0; k--) {
+      const sp = sparks[k];
+      sp.t += 1 / 60;
+      if (sp.t > sp.m) { sparks.splice(k, 1); continue; }
+      proj(sp.x, sp.y, 0, pr);
+      if (pr[2] < 3) continue;
+      const a = Math.sin((sp.t / sp.m) * Math.PI) * U.smooth(0.6, 1, u);
+      const s = Math.max(1, (0.9 * cam.f) / pr[2]);
+      g.fillStyle = `rgba(255,252,235,${(0.75 * a).toFixed(3)})`;
+      g.fillRect(pr[0] - s * 2, pr[1] - 0.6, s * 4, 1.2);
+      g.fillRect(pr[0] - 0.6, pr[1] - s * 0.8, 1.2, s * 1.6);
+    }
+    g.restore();
     void time;
   }
 

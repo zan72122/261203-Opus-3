@@ -9,7 +9,7 @@
 
   TD.resize = function (cssW, cssH, dpr) {
     TD.w = cssW; TD.h = cssH; TD.dpr = dpr;
-    TD.S = Math.min(cssW / 1450, cssH / 900);
+    TD.S = Math.min(cssW / (cssW < cssH ? 1250 : 1450), cssH / 900);
     TD.ox = TD.CX - cssW / 2 / TD.S;
     TD.oy = TD.CY - cssH / 2 / TD.S;
     TD.h0 = (cssH * TD.FOC) / TD.S; // 真上カメラの高さ（世界単位）
@@ -64,7 +64,7 @@
     // 雨雲の影と暗さ
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (st.dark > 0.005) {
-      ctx.fillStyle = `rgba(28,38,52,${(0.3 * st.dark).toFixed(3)})`;
+      ctx.fillStyle = `rgba(40,52,70,${(0.24 * st.dark).toFixed(3)})`;
       ctx.fillRect(0, 0, TD.w, TD.h);
     }
     ctx.setTransform(k, 0, 0, k, -TD.ox * k, -TD.oy * k);
@@ -101,8 +101,8 @@
     }
     x0 -= 60; y0 -= 60; x1 += 60; y1 += 60;
     const drift = (time * 6) % P.PW;
-    const sw = 520, sh = 420;
-    ctx.globalAlpha = 0.6 * st.calm;
+    const sw = 700, sh = 330;
+    ctx.globalAlpha = 0.45 * st.calm;
     const sx = drift;
     if (sx + sw <= P.PW) ctx.drawImage(P.pano, sx, 0, sw, sh, x0, y0, x1 - x0, y1 - y0);
     else {

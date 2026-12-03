@@ -108,6 +108,8 @@
       const dist = 0.5 + Math.pow(r(), 0.9) * 13; // 雲の高さを1とした水平距離
       clouds.push({ dist, u: r() * PW, sz: 0.55 + r() * 0.8, seed: (r() * 1e6) | 0 });
     }
+    // 真上近くの雲（上から見た湖にも映るように）
+    for (let k = 0; k < 7; k++) clouds.push({ dist: 0.12 + r() * 0.4, u: r() * PW, sz: 0.3 + r() * 0.3, seed: (r() * 1e6) | 0 });
     clouds.sort((a, b) => b.dist - a.dist);
     const tmpC = U.canvas(512, 256), tg = tmpC.getContext('2d');
     for (const cl of clouds) {

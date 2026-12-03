@@ -251,7 +251,7 @@
   // 氾濫原の外は畑のパッチワーク
   function buildFields() {
     const r = U.rng(1203);
-    const pal = ['#6f8f45', '#86a056', '#c4b169', '#8a7554', '#557538', '#b5a56e', '#62803d', '#9db063', '#a08a5c'];
+    const pal = ['#6c8448', '#7f9356', '#b0a26e', '#857458', '#58703f', '#a49a70', '#64793f', '#8f9f62', '#968660'];
     const ang = 0.13, ca = Math.cos(ang), sa = Math.sin(ang);
     const fields = [];
     let v = -5600;

@@ -7,10 +7,10 @@
 
   const C = {
     edge: U.hex('#8a8862'), sh: U.hex('#5e7a62'), dp: U.hex('#35564f'),
-    medge: U.hex('#9c8a62'), msh: U.hex('#8a7752'), mdp: U.hex('#6f5f43'),
+    medge: U.hex('#ad9466'), msh: U.hex('#9d7f50'), mdp: U.hex('#86683f'),
     ledge: U.hex('#5e7a64'), lsh: U.hex('#3f6070'), ldp: U.hex('#27445a'),
     sand: U.hex('#c9b68c'), silt: U.hex('#9d9670'), veg: U.hex('#6b8442'), mud: U.hex('#5d5238'), wet: U.hex('#34402a'),
-    flood: U.hex('#8d7c55'),
+    flood: U.hex('#9a8a60'),
   };
   Rv.C = C;
 
@@ -183,7 +183,7 @@
     // 0) 氾濫：野原にあふれた濁り水
     if (st.W > 0.02) {
       g.strokeStyle = U.css(C.flood);
-      for (const [ex, a] of [[22 + 80 * st.W, 0.22], [12 + 44 * st.W, 0.3]]) {
+      for (const [ex, a] of [[20 + 96 * st.W, 0.1], [16 + 72 * st.W, 0.12], [12 + 50 * st.W, 0.14], [8 + 30 * st.W, 0.16]]) {
         g.globalAlpha = a * st.W;
         g.lineWidth = w + ex;
         g.beginPath();
@@ -196,8 +196,9 @@
       g.globalAlpha = 1;
     }
     // 1) 岸（湿った土）
-    fillL(layer('wet', w, bw, c, 1, 10, false), U.css(C.wet), 0.35);
-    fillL(layer('mud', w, bw, c, 1, 3, false), U.css(C.mud), 0.55);
+    const bankA = 1 - 0.85 * st.W;
+    fillL(layer('wet', w, bw, c, 1, 10, false), U.css(C.wet), 0.35 * bankA);
+    fillL(layer('mud', w, bw, c, 1, 3, false), U.css(C.mud), 0.55 * bankA);
     // 2) 砂州
     g.fillStyle = U.css(C.sand);
     g.fill(G.bars);
@@ -226,6 +227,14 @@
     fillL(layer('w3', w, bw, c, 0.26, 0, true), U.css(U.mixc(rs, rd, 0.85)), 1, lk ? U.css(U.mixc(ls, ld, 0.88)) : null);
     const top = layer('w0', w, bw, c, 1, 0, false);
     const lakeRib = lakeMode ? top.L : null;
+    // 空の映り（水面のつや）
+    if (!(opt && opt.tex)) {
+      const sheen = layer('w2', w, bw, c, 0.5, 0, true);
+      g.globalAlpha = 0.1 - 0.04 * st.mud;
+      g.fillStyle = st.mud > 0.5 ? 'rgb(225,212,180)' : 'rgb(200,215,225)';
+      g.fill(lakeMode ? sheen.M : sheen.all);
+      g.globalAlpha = 1;
+    }
     // 水面のさざなみの質感
     if (Rv.wpat && !(opt && opt.tex)) {
       const t = performance.now() / 1000;
@@ -237,7 +246,7 @@
       g.globalAlpha = 1;
     }
     // 岸の影：水面を少しずらして重ならない所を暗く（形がかんたんな時だけ）
-    const sa = (1 - U.smooth(0, 0.1, st.b)) + U.smooth(0.9, 1, c);
+    const sa = ((1 - U.smooth(0, 0.1, st.b)) + U.smooth(0.9, 1, c)) * (1 - st.W);
     if (sa > 0.01) {
       const groups = lakeMode ? [layer('post', w, 0, 0, 1, 0, false).P, top.L] : [layer('full', w, 0, 0, 1, 0, false).F];
       for (const grp of groups) {
