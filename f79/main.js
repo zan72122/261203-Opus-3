@@ -69,11 +69,12 @@ const cam = { x: -1.2, y: 3.2, z: -4.0, pitch: 0.47, f: 700, cx: 0, cy: 0, sp: 0
 
 function setupCamera() {
   const land = W >= H * 1.05;
-  cam.x = land ? -1.0 : 0.4;
+  cam.x = land ? -1.0 : 0.8;
   cam.y = land ? 3.3 : 3.9;
-  cam.z = land ? -2.2 : -2.6;
-  cam.pitch = land ? 0.55 : 0.66;
-  cam.f = Math.min(W / (2 * Math.tan(41 * Math.PI / 180)), H / (2 * Math.tan(36 * Math.PI / 180)));
+  cam.z = land ? -2.2 : -1.6;
+  cam.pitch = land ? 0.55 : 0.62;
+  cam.f = land ? Math.min(W / (2 * Math.tan(41 * Math.PI / 180)), H / (2 * Math.tan(36 * Math.PI / 180)))
+               : W / (2 * Math.tan(36 * Math.PI / 180));
   cam.cx = W / 2; cam.cy = H * (land ? 0.47 : 0.5);
   cam.sp = Math.sin(cam.pitch); cam.cp = Math.cos(cam.pitch);
 }
@@ -85,6 +86,8 @@ function proj(x, y, z, o) {
   o[0] = cam.cx + cam.f * dx / zc; o[1] = cam.cy - cam.f * yc / zc; o[2] = zc;
   return o;
 }
+// nearest z on the plane at height y that is still in front of the camera
+function nearZ(y) { return cam.z - ((cam.y - y) * cam.sp - 0.08) / cam.cp; }
 function zcOf(y, z) { return -(y - cam.y) * cam.sp + (z - cam.z) * cam.cp; }
 function screenY(y, z) { const yc = (y - cam.y) * cam.cp + (z - cam.z) * cam.sp; return cam.cy - cam.f * yc / zcOf(y, z); }
 function screenX(x, y, z) { return cam.cx + cam.f * (x - cam.x) / zcOf(y, z); }
@@ -224,6 +227,18 @@ function buildEnv() {
       const m = MASK[clamp(((i + 0.5) / EPPM * MPPM) | 0, 0, MW - 1) + clamp((wy * MPPM) | 0, 0, MH - 1) * MW];
       const boost = 0.75 + 1.5 * m;
       ER[q] = s2l(d[p]) * boost; EG[q] = s2l(d[p + 1]) * boost; EB[q] = s2l(d[p + 2]) * boost;
+    }
+  }
+  // pre-filter: reflections on moving water smear (mostly vertically) — avoids sparkling mullions
+  const tmp = new Float32Array(EW * EH);
+  for (const A of [ER, EG, EB]) {
+    for (let j = 0; j < EH; j++) for (let i = 0; i < EW; i++) {
+      const r = j * EW; tmp[r + i] = (A[r + Math.max(0, i - 1)] + 2 * A[r + i] + A[r + Math.min(EW - 1, i + 1)]) * 0.25;
+    }
+    for (let j = 0; j < EH; j++) for (let i = 0; i < EW; i++) {
+      let s = 0, w = 0;
+      for (let k = -3; k <= 3; k++) { const jj = j + k; if (jj < 0 || jj >= EH) continue; const ww = 4 - Math.abs(k); s += tmp[i + jj * EW] * ww; w += ww; }
+      A[i + j * EW] = s / w;
     }
   }
 }
@@ -390,7 +405,7 @@ const STEEL_C = [s2l(200), s2l(206), s2l(210)];
 // =====================================================================================
 let scale = 3, minScale = 2, maxScale = 5.5;
 let wCv = mk(1, 1), wCtx = wCv.getContext('2d'), wImg = null, wU32 = null, bw = 1, bh = 1;
-let WN = 0, WN0 = 0, interlace = false, field = 0, WIdx, WSx, WSz, WAx, WAz, WJxx, WJxz, WJzx, WJzz, WDx, WDy, WDz, WF0, WFx, WFz, WT, WSun, WAi, WAj, WAu, WAv, WGq, WGx, WGz, pixAng = 0.004;
+let WN = 0, WN0 = 0, interlace = false, field = 0, WIdx, WSx, WSz, WAx, WAz, WJxx, WJxz, WJzx, WJzz, WDx, WDy, WDz, WF0, WFx, WFz, WT, WSun, WAi, WAj, WAu, WAv, WAm, WGq, WGx, WGz, pixAng = 0.004;
 
 function refr(dx, dy, dz, nx, ny, nz, o) {
   const c1 = -(dx * nx + dy * ny + dz * nz);
@@ -436,7 +451,7 @@ function buildWater() {
   WIdx = new Int32Array(WN); WSx = F32(); WSz = F32(); WAx = F32(); WAz = F32();
   WJxx = F32(); WJxz = F32(); WJzx = F32(); WJzz = F32(); WDx = F32(); WDy = F32(); WDz = F32();
   WF0 = F32(); WFx = F32(); WFz = F32(); WT = F32(); WSun = F32();
-  WAi = new Int32Array(WN); WAj = new Int32Array(WN); WAu = F32(); WAv = F32(); WGq = new Int32Array(WN); WGx = F32(); WGz = F32();
+  WAi = new Int32Array(WN); WAj = new Int32Array(WN); WAu = F32(); WAv = F32(); WAm = F32(); WGq = new Int32Array(WN); WGx = F32(); WGz = F32();
   const eps = 0.02, ne = 1 / Math.sqrt(1 + eps * eps);
   for (let k = 0; k < WN; k++) {
     const o = k * 7;
@@ -466,6 +481,7 @@ function buildWater() {
     WAi[k] = COFF[lv] + a0 + b0 * n;
     WAj[k] = ((a1 - a0 + 1024) | (((b1 - b0) * n + 32768) << 16)) >>> 0;
     WAu[k] = tx - ti; WAv[k] = tz - tj;
+    WAm[k] = clamp(1.2 - fs * 3.2, 0.38, 1);   // distant water: average out the glitter (footprint filtering)
     // ripple grid cell + bilinear weights
     const gx = (sx - PX0) * INV_CELL, gz = (sz - PZ0) * INV_CELL;
     const i0 = Math.min(NX - 2, gx | 0), j0 = Math.min(NZ - 2, gz | 0);
@@ -479,7 +495,7 @@ function buildWater() {
 let now = 0;                       // seconds since start
 const st = {
   D: D_DEEP, v: 0, pending: 0, phase: 0, arriveT: -1, firstTap: -1, lastTap: -1,
-  sunI: 0.3, taps: 0, auto: !QS.has('noauto'),
+  sunI: 0.3, taps: 0, auto: !QS.has('noauto'), nextDrip: 0,
 };
 if (QS.has('p')) { const p = clamp(parseFloat(QS.get('p')) || 0, 0, 1); st.D = D_DEEP + (D_KIDS - D_DEEP) * p; if (p >= 1) { st.phase = 2; st.arriveT = -10; } }
 const progress = () => (D_DEEP - st.D) / (D_DEEP - D_KIDS);
@@ -527,8 +543,8 @@ function shadeWater() {
     const sx = WSx[k], sz = WSz[k];
     // ---- surface slope: ambient waves + ripples
     const ai = WAi[k], pk = WAj[k], oi = (pk & 0xffff) - 1024, oj = (pk >>> 16) - 32768;
-    const au = WAu[k], av = WAv[k];
-    const a00 = (1 - au) * (1 - av) * ampA, a10 = au * (1 - av) * ampA, a01 = (1 - au) * av * ampA, a11 = au * av * ampA;
+    const au = WAu[k], av = WAv[k], am = ampA * WAm[k];
+    const a00 = (1 - au) * (1 - av) * am, a10 = au * (1 - av) * am, a01 = (1 - au) * av * am, a11 = au * av * am;
     let hx = SLX[ai] * a00 + SLX[ai + oi] * a10 + SLX[ai + oj] * a01 + SLX[ai + oi + oj] * a11;
     let hz = SLZ[ai] * a00 + SLZ[ai + oi] * a10 + SLZ[ai + oj] * a01 + SLZ[ai + oi + oj] * a11;
     if (simOn) {
@@ -731,13 +747,24 @@ function smoothB(x) { // 0 inside the ball's shadow → 1 outside (x = d²/r²)
 // =====================================================================================
 // Static layers
 // =====================================================================================
-let bgL, fgL, sunL, rayL;
+let bgL, fgL, sunL, rayL, rayBox = [0, 0, 1, 1], sunBox = [0, 0, 1, 1];
+function boxOf(pts) {
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (const p of pts) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }
+  return [x0, y0, x1, y1];
+}
+function growBox(b, c) { if (c[0] < b[0]) b[0] = c[0]; if (c[1] < b[1]) b[1] = c[1]; if (c[2] > b[2]) b[2] = c[2]; if (c[3] > b[3]) b[3] = c[3]; }
+function drawBox(L, b) {
+  const x0 = clamp(Math.floor((b[0] - 2) * DPR), 0, L.width - 1), y0 = clamp(Math.floor((b[1] - 2) * DPR), 0, L.height - 1);
+  const x1 = clamp(Math.ceil((b[2] + 2) * DPR), x0 + 1, L.width), y1 = clamp(Math.ceil((b[3] + 2) * DPR), y0 + 1, L.height);
+  ctx.drawImage(L, x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0);
+}
 function layer() { const c = mk(W * DPR, H * DPR); const g = c.getContext('2d'); g.setTransform(DPR, 0, 0, DPR, 0, 0); return [c, g]; }
 
 // tiled horizontal plane (yaw 0 ⇒ rows of constant z are horizontal lines)
 function paintPlane(g, x0, x1, z0, z1, y, tile, base, varAmt, grout, seed) {
   const R = rng(seed);
-  const zStart = Math.max(z0, cam.z + 0.3);
+  const zStart = Math.max(z0, nearZ(y));
   if (zStart >= z1) return;
   fillPoly3(g, [[x0, y, zStart], [x1, y, zStart], [x1, y, z1], [x0, y, z1]], `rgb(${base[0]},${base[1]},${base[2]})`);
   const zi0 = Math.floor(zStart / tile), zi1 = Math.ceil(z1 / tile);
@@ -782,7 +809,7 @@ function paintPlane(g, x0, x1, z0, z1, y, tile, base, varAmt, grout, seed) {
 // overflow grating strip.  dir 'x': slats run across z (strip along x); 'z': strip along z
 function paintGrating(g, x0, x1, z0, z1, along) {
   const y = DECK_Y - 0.005;
-  const zS = Math.max(z0, cam.z + 0.3); if (zS >= z1) return;
+  const zS = Math.max(z0, nearZ(y)); if (zS >= z1) return;
   fillPoly3(g, [[x0, y, zS], [x1, y, zS], [x1, y, z1], [x0, y, z1]], '#9ea9ad');
   const pitch = 0.035;
   if (along === 'x') {
@@ -830,7 +857,7 @@ function paintBackground() {
   }
   // right hall wall
   {
-    const z0 = cam.z + 0.4;
+    const z0 = cam.z - 6;
     fillPoly3(g, [[RWALL_X, 0, z0], [RWALL_X, 0, WALL_Z], [RWALL_X, CEIL_Y, WALL_Z], [RWALL_X, CEIL_Y, z0]], '#b4b9b8');
     fillPoly3(g, [[RWALL_X, 0, z0], [RWALL_X, 0, WALL_Z], [RWALL_X, 1.0, WALL_Z], [RWALL_X, 1.0, z0]], '#aac0c7');
     fillPoly3(g, [[RWALL_X, 0, z0], [RWALL_X, 0, WALL_Z], [RWALL_X, 0.12, WALL_Z], [RWALL_X, 0.12, z0]], '#66767d');
@@ -850,13 +877,27 @@ function paintBackground() {
   paintPlane(g, -60, RWALL_X, PZ1 + GUT, WALL_Z, DECK_Y, 0.3, deck, 0.07, grout, 11);
   paintPlane(g, PX1 + GUT, RWALL_X, PZ0 - GUT, PZ1 + GUT, DECK_Y, 0.3, deck, 0.07, grout, 12);
   paintPlane(g, -60, PX0 - GUT, PZ0 - GUT, PZ1 + GUT, DECK_Y, 0.3, deck, 0.07, grout, 14);
-  paintPlane(g, -60, RWALL_X, cam.z, PZ0 - GUT, DECK_Y, 0.3, deck, 0.07, grout, 13);
+  paintPlane(g, -60, RWALL_X, cam.z - 6, PZ0 - GUT, DECK_Y, 0.3, deck, 0.07, grout, 13);
   // wet sheen near the pool on the far deck
   {
     const Ya = screenY(DECK_Y, PZ1 + GUT), Yb = screenY(DECK_Y, PZ1 + GUT + 1.0);
     const wg = g.createLinearGradient(0, Ya, 0, Yb);
     wg.addColorStop(0, 'rgba(70,90,100,0.28)'); wg.addColorStop(1, 'rgba(70,90,100,0)');
     fillPoly3(g, [[-60, DECK_Y, PZ1 + GUT], [PX1 + GUT, DECK_Y, PZ1 + GUT], [PX1 + GUT + 1, DECK_Y, PZ1 + GUT + 1], [-60, DECK_Y, PZ1 + GUT + 1]], wg);
+  }
+  // wet patches (splashed water) on the decks
+  {
+    const R = rng(23);
+    const blob = (x, z, r, a) => {
+      const pts = []; const n = 40, p1 = R() * TAU, p2 = R() * TAU, k1 = 0.18 + 0.12 * R(), k2 = 0.1 * R();
+      for (let i = 0; i < n; i++) { const t = i / n * TAU; const rr = r * (1 + k1 * Math.sin(2 * t + p1) + k2 * Math.sin(3 * t + p2)); pts.push([x + Math.cos(t) * rr * 1.5, DECK_Y, z + Math.sin(t) * rr]); }
+      fillPoly3(g, pts, `rgba(90,96,98,${a})`);
+      // faint sheen inside the puddle
+      fillPoly3(g, pts.map(q => [x + (q[0] - x) * 0.55, DECK_Y, z + (q[2] - z) * 0.55 - r * 0.15]), `rgba(235,240,240,${a * 0.6})`);
+    };
+    for (let i = 0; i < 9; i++) blob(cam.x - 6 + R() * 12, PZ0 - GUT - 0.25 - R() * 1.1, 0.08 + R() * 0.16, 0.06);
+    for (let i = 0; i < 20; i++) blob(PX0 + R() * (PX1 - PX0 + 2), PZ1 + GUT + 0.1 + R() * 1.0, 0.08 + R() * 0.2, 0.08);
+    for (let i = 0; i < 6; i++) blob(PX1 + GUT + 0.1 + R() * 1.0, R() * 10, 0.08 + R() * 0.15, 0.08);
   }
   // wall/deck contact shadow
   {
@@ -929,14 +970,14 @@ function paintSunDeck() {
   g.save();
   const clipA = projPoly([[-60, DECK_Y, PZ1], [PX1 + GUT, DECK_Y, PZ1], [PX1 + GUT, DECK_Y, PZ0 - GUT], [RWALL_X, DECK_Y, PZ0 - GUT], [RWALL_X, DECK_Y, WALL_Z], [-60, DECK_Y, WALL_Z]]);
   pathPoly(g, clipA); g.clip();
-  g.fillStyle = 'rgba(255,236,200,0.55)';
-  g.filter = 'blur(1.2px)';
+  sunBox = boxOf(clipA);
   paneList((xa, xb, ya, yb) => {
     const q = [onPlane(xa, ya, WALL_Z, DECK_Y), onPlane(xb, ya, WALL_Z, DECK_Y), onPlane(xb, yb, WALL_Z, DECK_Y), onPlane(xa, yb, WALL_Z, DECK_Y)];
     if (Math.max(q[0][0], q[1][0], q[2][0], q[3][0]) < cam.x - 40) return;
     fillPoly3(g, q, 'rgba(255,236,200,0.55)');
   });
   g.restore();
+  sunBox[1] = Math.max(sunBox[1], screenY(DECK_Y, WALL_Z) - 2);
   sunL = c;
 }
 function hull(pts) {
@@ -950,6 +991,7 @@ function hull(pts) {
 function paintRays() {
   const [c, g] = layer();
   g.globalCompositeOperation = 'lighter';
+  rayBox = [1e9, 1e9, -1e9, -1e9];
   paneList((xa, xb, ya, yb) => {
     const w = [[xa, ya, WALL_Z], [xb, ya, WALL_Z], [xb, yb, WALL_Z], [xa, yb, WALL_Z]];
     const f = w.map(p => onPlane(p[0], p[1], p[2], 0));
@@ -962,7 +1004,9 @@ function paintRays() {
     const gr = g.createLinearGradient(cw[0], cw[1], cf[0], cf[1]);
     gr.addColorStop(0, 'rgba(255,244,218,0.095)'); gr.addColorStop(0.6, 'rgba(255,244,218,0.05)'); gr.addColorStop(1, 'rgba(255,244,218,0.0)');
     g.fillStyle = gr; pathPoly(g, hs); g.fill();
+    growBox(rayBox, boxOf(hs));
   });
+  rayBox = [Math.max(0, rayBox[0]), Math.max(0, rayBox[1]), Math.min(W, rayBox[2]), Math.min(H, rayBox[3])];
   rayL = c;
 }
 
@@ -1098,7 +1142,7 @@ function onTap(X, Y) {
   if (!w) w = [HINT.x, HINT.z];
   const x = clamp(w[0], PX0 + 0.3, PX1 - 0.3), z = clamp(w[1], PZ0 + 0.3, PZ1 - 0.3);
   simImpulse(x, z, -0.07, 0.14);
-  rings.push({ x, z, t0: now });
+  rings.push({ x, z, t0: now, k: 1 });
   for (let i = 0; i < 9; i++) {
     const a = Math.random() * TAU, sp = 0.25 + Math.random() * 0.55;
     drops.push({ x, z, y: 0.02, vx: Math.cos(a) * sp, vz: Math.sin(a) * sp, vy: 0.9 + Math.random() * 1.3, r: 0.008 + Math.random() * 0.012 });
@@ -1143,7 +1187,17 @@ function updateProgress(dt) {
       st.D = D_KIDS; st.v = 0; st.phase = 2; st.arriveT = now; chime();
       simImpulse(-1.0, 5.0, 0.012, 0.6);
     }
-  } else st.v *= Math.exp(-dt * 4);
+  } else {
+    st.v *= Math.exp(-dt * 4);
+    // afterglow: an occasional drop of condensation falls into the shallow water
+    if (now > st.nextDrip) {
+      if (st.nextDrip > 0) {
+        const x = clamp(cam.x - 7 + Math.random() * 14, PX0 + 0.5, PX1 - 0.5), z = 1.2 + Math.random() * 7.5;
+        simImpulse(x, z, -0.03, 0.09); rings.push({ x, z, t0: now, k: 0.55 }); plop(0.025);
+      }
+      st.nextDrip = now + 2.5 + Math.random() * 3.5;
+    }
+  }
   // light: overcast-ish → sun breaks through after arrival
   const p = progress();
   let target = 0.28 + 0.22 * p;
@@ -1221,7 +1275,7 @@ function drawRipples(g, dt) {
     if (age > 3.2) { rings.splice(i, 1); continue; }
     for (let k = 0; k < 3; k++) {
       const rad = RIPPLE_V * age - k * 0.11; if (rad <= 0.04) continue;
-      const a = 0.42 * Math.exp(-age * 1.15) * (1 - k * 0.3) / Math.sqrt(1 + rad * 2);
+      const a = 0.42 * R.k * Math.exp(-age * 1.15) * (1 - k * 0.3) / Math.sqrt(1 + rad * 2);
       if (a < 0.01) continue;
       g.beginPath();
       for (let j = 0; j <= 48; j++) {
@@ -1306,7 +1360,7 @@ function frame(tms) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   ctx.drawImage(bgL, 0, 0);
-  ctx.globalAlpha = clamp(st.sunI * 0.95, 0, 1); ctx.drawImage(sunL, 0, 0); ctx.globalAlpha = 1;
+  ctx.globalAlpha = clamp(st.sunI * 0.95, 0, 1); drawBox(sunL, sunBox); ctx.globalAlpha = 1;
   ctx.imageSmoothingEnabled = true;
   ctx.drawImage(wCv, 0, 0, bw, bh, 0, 0, bw * scale * DPR, bh * scale * DPR);
   ctx.drawImage(fgL, 0, 0);
@@ -1316,7 +1370,7 @@ function frame(tms) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalCompositeOperation = 'lighter';
   ctx.globalAlpha = clamp(0.25 + st.sunI * 0.75 + Math.sin(now * 0.31) * 0.05, 0, 1);
-  ctx.drawImage(rayL, 0, 0);
+  if (rayBox[2] > rayBox[0]) drawBox(rayL, rayBox);
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   drawMotes(ctx, st.sunI);
@@ -1326,14 +1380,14 @@ function frame(tms) {
   perf.shade = perf.shade * 0.9 + lastShadeMs * 0.1; perf.caus = perf.caus * 0.9 + lastCausMs * 0.1; perf.frame = perf.frame * 0.9 + ft * 0.1;
   perf.fps = perf.fps * 0.95 + (dt > 0 ? 1 / dt : 60) * 0.05; perf.scale = scale; perf.il = interlace; perf.shadeRaw = lastShadeMs; perf.causRaw = lastCausMs;
   // adaptive resolution of the water buffer
-  perfAcc += ft; perfN++;
+  perfAcc += lastShadeMs + lastCausMs * 0.5; perfN++;
   if (!QS.has('scale') && perfN >= 40 && now - lastAdj > 2) {
     const avg = perfAcc / perfN; perfAcc = 0; perfN = 0;
-    if (avg > 12.5) {
+    if (avg > 9.5) {
       if (!interlace) interlace = true;
       else if (scale < maxScale) { scale = Math.min(maxScale, scale + 0.5); buildWater(); }
       lastAdj = now;
-    } else if (avg < 4.5 && now > 6) {
+    } else if (avg < 3.6 && now > 6) {
       if (scale > minScale) { scale = Math.max(minScale, scale - 0.25); buildWater(); }
       else if (interlace) interlace = false;
       lastAdj = now;
