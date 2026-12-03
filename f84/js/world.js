@@ -25,9 +25,9 @@
     // 雲
     W.clouds = [];
     for (let v = 0; v < 3; v++) {
-      const c = G.mkCanvas(300, 120), x = c.getContext('2d'), r = G.rng(11 + v * 7);
+      const c = G.mkCanvas(300, 150), x = c.getContext('2d'), r = G.rng(11 + v * 7);
       for (let i = 0; i < 14; i++) {
-        const cx = 50 + r() * 200, cy = 60 + (r() - 0.5) * 30 - Math.sin((cx - 50) / 200 * Math.PI) * 18, rr = 18 + r() * 26;
+        const cx = 55 + r() * 190, cy = 92 + (r() - 0.5) * 24 - Math.sin((cx - 55) / 190 * Math.PI) * 18, rr = 18 + r() * 24;
         const g = x.createRadialGradient(cx - rr * 0.3, cy - rr * 0.4, 2, cx, cy, rr);
         g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.7, 'rgba(246,250,255,0.95)'); g.addColorStop(1, 'rgba(225,236,248,0)');
         x.fillStyle = g; x.beginPath(); x.arc(cx, cy, rr, 0, Math.PI * 2); x.fill();
@@ -90,7 +90,7 @@
       const cy = 40 + (i * 97 % 160) - 60;
       const s = 0.7 + (i * 37 % 10) / 15;
       ctx.globalAlpha = 0.92;
-      ctx.drawImage(W.clouds[i % 3], cx, cy, 300 * s, 120 * s);
+      ctx.drawImage(W.clouds[i % 3], cx, cy - 30 * s, 300 * s, 150 * s);
     }
     ctx.globalAlpha = 1;
     ctx.restore();

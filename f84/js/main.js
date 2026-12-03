@@ -44,6 +44,7 @@
           const lx = G.rand(-245, 245), tp = C.topAt(lx), bt = C.botAt(lx);
           if (tp < 50) C.addBead(car, lx, G.rand(tp + 5, bt - 12));
         }
+        F.sparkle(car.x - 120, GY - 200, 80); F.sparkle(car.x + 200, GY - 116, 60); // 大きなキラーン
         for (let i = 0; i < (G.lowFx ? 14 : 26); i++) {
           const lx = G.rand(-250, 250), tp = C.topAt(lx), bt = C.botAt(lx);
           if (tp < 50) F.sparkle(car.x + lx, GY + G.rand(tp, bt), G.rand(16, 40));

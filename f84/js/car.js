@@ -11,7 +11,7 @@
   C.COLORS = [
     { name: 'red', hi: '#ff6b6b', base: '#d3192a', mid: '#a80f1d', lo: '#5c0710' },
     { name: 'blue', hi: '#6fb6ff', base: '#1d63d8', mid: '#1447a6', lo: '#0a2459' },
-    { name: 'yellow', hi: '#ffe27a', base: '#f2b10c', mid: '#cf8a05', lo: '#7a4c02' },
+    { name: 'yellow', hi: '#fff09a', base: '#ffc81f', mid: '#f0a800', lo: '#a66d00' },
     { name: 'green', hi: '#7af0c0', base: '#11a873', mid: '#0b7f55', lo: '#04432c' }
   ];
 
@@ -505,7 +505,7 @@
     g1.addColorStop(0.75, 'rgba(170,210,250,0.26)'); g1.addColorStop(0.97, 'rgba(240,248,255,0.62)'); g1.addColorStop(1, 'rgba(255,255,255,0.8)');
     // 地平線より下: 地面と木々の暗い映りこみ
     const g2 = ctx.createLinearGradient(0, -103, 0, -30);
-    g2.addColorStop(0, 'rgba(6,14,22,0.55)'); g2.addColorStop(0.3, 'rgba(6,14,22,0.30)'); g2.addColorStop(0.7, 'rgba(40,50,60,0.10)'); g2.addColorStop(1, 'rgba(255,255,255,0.08)');
+    g2.addColorStop(0, 'rgba(10,20,34,0.44)'); g2.addColorStop(0.3, 'rgba(10,20,34,0.24)'); g2.addColorStop(0.7, 'rgba(40,50,60,0.10)'); g2.addColorStop(1, 'rgba(255,255,255,0.08)');
     const g3 = ctx.createLinearGradient(-60, 0, 60, 0);
     g3.addColorStop(0, 'rgba(255,255,255,0)'); g3.addColorStop(0.5, 'rgba(255,255,255,0.8)'); g3.addColorStop(1, 'rgba(255,255,255,0)');
     const g4 = ctx.createLinearGradient(0, -205, 0, -103);
