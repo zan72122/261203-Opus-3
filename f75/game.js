@@ -3274,6 +3274,7 @@
   cv.addEventListener('pointerdown', onDown, { passive: false });
   cv.addEventListener('pointerup', onUp);
   cv.addEventListener('pointercancel', onUp);
+  cv.addEventListener('contextmenu', e => e.preventDefault()); // 長押しでメニューが出ないように
   document.addEventListener('gesturestart', e => e.preventDefault());
   document.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
 
