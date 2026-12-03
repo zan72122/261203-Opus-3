@@ -839,6 +839,7 @@
     if (st === 'run') by = -Math.abs(Math.sin(o.mt * 14)) * 0.08 * s;
     if (st === 'paint') lean = Math.sin(t * 5) * 0.08;
     if (st === 'nap') lean = 0.25 + Math.sin(t * 1.5) * 0.03;
+    if (st === 'bow') lean = 0.6 * Math.sin(Math.min(1, o.mt / 1.1) * PI);   // おじぎ
     const fd = o.mdir || 1;
     ctx.save(); ctx.translate(x, yb + by); ctx.rotate(lean * fd); ctx.scale(fd, 1);
     const fur = shadeCol(150, 140, 150, 1), dark = shadeCol(110, 100, 112, 1), pink = shadeCol(255, 170, 190, 1);
@@ -900,7 +901,6 @@
       ctx.beginPath(); ctx.arc(ex, ey + s * 0.06, s * 0.035, 0, TAU); ctx.fill();
     }
   }
-  function CT0() { return 1; }
 
   // 書き割りの絵（面ごとに差し替えできる）
   function paintTex(i) {
@@ -1426,7 +1426,7 @@
       S.level = 1; S.rhythm = 0; SND.clap(); S.motorDelay = S.omega < -0.05 ? 0 : 0.42;
     } else if (dtTap < 0.36) {              // 連打：どんどん速く
       S.level = Math.min(6, S.level + 1); S.rhythm = 0; SND.tick(S.level);
-      S.heat += 0.03 * Math.max(0, S.level - 2);
+      S.heat += 0.02 * Math.max(0, S.level - 3);
     } else if (dtTap < 1.35) {              // ゆっくり一定のリズム：客席が手拍子
       S.rhythm++; SND.tick(S.level);
       if (S.rhythm >= 2) { SND.handClap(); S.beatT = S.t; if (S.turn) S.turn.rhythm = Math.max(S.turn.rhythm, S.rhythm); }
@@ -1446,7 +1446,7 @@
     } else planFace();
     const acc = S.level >= 4 ? 1.25 : 0.55;
     S.omega += clamp(v - S.omega, -acc * 1.6 * dt, acc * dt);
-    if (S.level >= 4) S.heat += (S.level - 3) * 0.05 * dt;
+    if (S.level >= 4) S.heat += (S.level - 3) * 0.04 * dt;
     return true;
   }
   function stepDisc(dt) {
@@ -1759,8 +1759,10 @@
     // 雪：ふわふわ降って小道具に積もる
     if (en > 0.3 && flakes.length < 110) { const n = Math.random() < dt * 50 * en ? 1 : 0; for (let i = 0; i < n; i++) flakes.push({ x: (Math.random() - 0.5) * 14, y: 8.5, z: 0 + Math.random() * 8, ph: Math.random() * TAU, r: 0.04 + Math.random() * 0.05 }); }
     for (let i = flakes.length - 1; i >= 0; i--) { const f = flakes[i]; f.y -= 0.65 * dt * rv; f.ph += dt * 1.5; f.x += Math.sin(f.ph) * 0.25 * dt; if (f.y < 0 || f.y > 9) flakes.splice(i, 1); }
-    for (const o of PROPS) o.snow = clamp(o.snow + (en > 0.5 ? 0.05 * en : -0.06) * dt * (rv > 0 ? 1 : -3), 0, 1);
-    S.snowF = clamp((S.snowF || 0) + (en > 0.5 ? 0.04 * en : -0.06) * dt * (rv > 0 ? 1 : -3), 0, 1);
+    // 巻き戻すと積もった雪が空へ帰っていく（雪の無い所には積もらない）
+    const sr = en > 0.5 ? (rv > 0 ? 0.05 * en : -0.18) : -0.06;
+    for (const o of PROPS) o.snow = clamp(o.snow + sr * dt, 0, 1);
+    S.snowF = clamp((S.snowF || 0) + sr * 0.8 * dt, 0, 1);
     // お菓子：カラースプレーが降り、ハートがのぼる
     if (ec > 0.3 && sprk.length < 60 && Math.random() < dt * 30 * ec) sprk.push({ x: (Math.random() - 0.5) * 13, y: 8.5, z: Math.random() * 8, c: SPRK_COL[(Math.random() * 6) | 0], rot: Math.random() * TAU, vr: (Math.random() - 0.5) * 6 });
     for (let i = sprk.length - 1; i >= 0; i--) { const p = sprk[i]; p.y -= 1.1 * dt * rv; p.rot += p.vr * dt; if (p.y < 0 || p.y > 9) sprk.splice(i, 1); }
@@ -2330,10 +2332,15 @@
       ctx.globalCompositeOperation = 'source-over';
     }
     for (const b of e.bumps) {   // 幕の向こうで片付け中：幕がぽこっとふくらむ
-      if (b.t > 0.7) continue;
-      const u = b.t / 0.7, s = Math.sin(u * PI), x = CX + b.x * g.k, y = HY - (b.y - CAM.y) * g.k, r = g.k * (0.5 + 0.3 * s);
-      const gr = ctx.createRadialGradient(x - r * 0.2, y - r * 0.2, 0, x, y, r);
-      gr.addColorStop(0, 'rgba(255,150,150,' + (0.35 * s).toFixed(3) + ')'); gr.addColorStop(0.6, 'rgba(255,120,120,' + (0.12 * s).toFixed(3) + ')'); gr.addColorStop(1, 'rgba(40,0,5,0)');
+      if (b.t > 0.8) continue;
+      const u = b.t / 0.8, s = Math.sin(u * PI) * (1 + 0.25 * Math.sin(u * PI * 3)), x = CX + b.x * g.k, y = HY - (b.y - CAM.y) * g.k, r = g.k * (0.55 + 0.35 * s);
+      // ふくらみの下側の影
+      let gr = ctx.createRadialGradient(x + r * 0.15, y + r * 0.3, r * 0.3, x + r * 0.15, y + r * 0.3, r * 1.25);
+      gr.addColorStop(0, 'rgba(20,0,4,' + (0.45 * s).toFixed(3) + ')'); gr.addColorStop(1, 'rgba(20,0,4,0)');
+      ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x + r * 0.15, y + r * 0.3, r * 1.25, 0, TAU); ctx.fill();
+      // ふくらんだ所に光が当たる
+      gr = ctx.createRadialGradient(x - r * 0.25, y - r * 0.25, 0, x, y, r);
+      gr.addColorStop(0, 'rgba(255,170,160,' + (0.6 * s).toFixed(3) + ')'); gr.addColorStop(0.55, 'rgba(240,90,90,' + (0.25 * s).toFixed(3) + ')'); gr.addColorStop(1, 'rgba(120,10,20,0)');
       ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
     }
     if (e.mouse) {
@@ -2533,7 +2540,9 @@
     if (S.phase !== 'play') { p.mode = 'done'; return; }
     if (t === 'curtain') { p.mode = 'curtain'; return; }
     if (t === 'prop' && p.h.o.st === 'floor') { p.mode = 'carry'; const o = p.h.o; o.st = 'carry'; o.wvx = o.wvz = 0; o.path.length = 0; SND.boing(1); return; }
-    if (t === 'floor' || t === 'petals') { p.mode = 'sweep'; return; }
+    // 近くに花びらがあれば掃く。なければ盆をつかんで回す
+    const fp = floorPt(p.x0, p.y0);
+    if (t === 'petals' || (fp && petalsA.some(q => q.st === 'rest' && Math.hypot(q.x - fp[0], q.z - fp[1]) < 1.3))) { p.mode = 'sweep'; if (fp) collectPetals(fp[0], fp[1], 0.9); return; }
     if (S.grab) { p.mode = 'done'; return; }
     p.mode = 'grab';
     if (Math.abs(S.omega) > 0.35) { SND.brake(); if (Math.abs(S.omega) > 1.0 && S.turn) S.turn.jerk++; }
@@ -2543,8 +2552,7 @@
   function stepPtrs() {
     for (const p of ptrs.values()) {
       if (p.mode !== 'pending' || S.t - p.t0 < 0.32) continue;
-      const t = p.h.t;
-      if (t === 'disc' || t === 'backdrop' || t === 'flat' || (t === 'prop' && p.h.o.st !== 'floor') || t === 'floor' || t === 'petals' || t === 'prop') startDrag(p);
+      startDrag(p);   // 長押し：盆をつかむ（回っていれば止める）
     }
   }
   function onMove(id, x, y) {
