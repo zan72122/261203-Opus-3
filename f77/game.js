@@ -1925,7 +1925,7 @@
       const first = album.runs === 0;
       // the cloud that wants to hide the totality (on the very first play it comes a few seconds
       // after totality starts, so the corona is seen first)
-      if (first || rnd() < 0.8) run.plan.push({ at: tC2 + (first ? 5 : lerp(-7, 9, rnd())), dy: (rnd() - 0.5) * 0.5, seed: 0, threat: true });
+      if (first || rnd() < 0.8) run.plan.push({ at: tC2 + (first ? 10 : lerp(-4, 12, rnd())), dy: (rnd() - 0.5) * 0.5, seed: 0, threat: true });
       // an early cloud passing above the sun
       if (first || rnd() < 0.5) run.plan.push({ at: lerp(20, 30, rnd()), dy: -(2.3 + rnd() * 0.5), seed: 1 });
       const np = rnd() < 0.6 ? 1 : 2;
@@ -2172,6 +2172,7 @@
         run.cloudsCleared++;
         award('cloudAway', b.cx, b.cy);
         sparkle(sunX, sunY, c.pushQ >= 2 ? 20 : 8, [255, 250, 210], c.pushQ >= 2 ? 1.4 : 0.8);
+        if (c.pushQ >= 2) { react.childHopT = clock; Sound.chime('giggle'); }   // a nice, smooth push: the child jumps for joy
       }
     }
     for (let i = clouds2.length - 1; i >= 0; i--) if (clouds2[i].dead) clouds2.splice(i, 1);
@@ -3459,6 +3460,7 @@
         glasses: GL_ICON(), stars: stars.slice(0, 12).map((p) => ({ x: p.x, y: p.y })) };
     },
     setTime: (t) => { started = true; tl = t; prevTl = t; },
+    chime: (k, n) => Sound.chime(k, n),
     press: (on) => { if (on) gest.set(-1, { id: -1, kind: 'empty', t0: clock - 1 }); else gest.delete(-1); },
     cloudAt: (dxR, dyR) => { const c = mkCloud(sunX + (dxR || 0) * Rs, sunY + (dyR || 0) * Rs, 1, 0, false); c.a = 1; clouds2.push(c); return clouds2.length; },
     balloon: (t) => { if (run) { run.balloon = { at: t === undefined ? tl : t, dir: 1, yk: 0.2, x: 0, y: 0, vy: 0, burn: 0, on: false, hue: 0, ph: 0 }; } },
