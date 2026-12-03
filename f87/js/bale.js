@@ -147,8 +147,8 @@
   F.BAND_U = [0.18, 0.5, 0.82];
 
   // src: [{base:[r,g,b], ink:[r,g,b]|null}]
-  F.makeBaleTex = function (seed, src, res, withBands) {
-    const BL = F.BALE;
+  F.makeBaleTex = function (seed, src, res, withBands, dims) {
+    const BL = dims || F.BALE;
     const r = F.rng(seed);
     const mk = (w, h, k, isTop) => {
       const c = F.canvas(w * res, h * res);
@@ -202,26 +202,152 @@
     const front = mk(BL.W, BL.H, 1.0, false);
     const top = mk(BL.W, BL.D, 1.1, true);
     const side = mk(BL.D, BL.H, 0.78, false);
-    const tex = { front: front.c, top: top.c, side: side.c };
-    if (withBands) F.addBaleBands(tex, res);
+    const tex = { front: front.c, top: top.c, side: side.c, dims: BL };
+    if (withBands) F.addBaleBands(tex, res, withBands === true ? 3 : withBands);
     return tex;
   };
 
-  F.addBaleBands = function (tex, res) {
-    const BL = F.BALE;
+  F.bandU = (n) => {
+    const out = [];
+    for (let i = 0; i < n; i++) out.push((i + 1) / (n + 1));
+    return out;
+  };
+
+  F.addBaleBands = function (tex, res, n) {
+    const BL = tex.dims || F.BALE;
+    const us = n === undefined ? F.BAND_U : F.bandU(n);
     let g = tex.front.getContext('2d');
     g.save();
     g.setTransform(res, 0, 0, res, 0, 0);
-    for (const u of F.BAND_U) band(g, BL.W * u - 0.8, 0, 1.6, BL.H, true);
+    for (const u of us) band(g, BL.W * u - 0.8, 0, 1.6, BL.H, true);
     g.restore();
     g = tex.top.getContext('2d');
     g.save();
     g.setTransform(res, 0, 0, res, 0, 0);
-    for (const u of F.BAND_U) band(g, BL.W * u - 0.8, 0, 1.6, BL.D, true);
+    for (const u of us) band(g, BL.W * u - 0.8, 0, 1.6, BL.D, true);
     // 結び目
     g.fillStyle = '#d9b02a';
-    for (const u of F.BAND_U) g.fillRect(BL.W * u - 1.6, BL.D * 0.4, 3.2, 2.2);
+    for (const u of us) g.fillRect(BL.W * u - 1.6, BL.D * 0.4, 3.2, 2.2);
     g.restore();
+  };
+
+  // ベールのスプライト（ふっくら・ゆるゆる・リボンなどの飾りつき）
+  // bale: { dims, tex, flags:{puffy, loose, ribbon} }
+  F.buildBaleSprite = function (bale, X0, Y0, Z0, ds) {
+    const D = bale.dims;
+    const pts = F.boxCorners(D, X0, Y0, Z0);
+    let mnx = 1e9,
+      mny = 1e9,
+      mxx = -1e9,
+      mxy = -1e9;
+    for (const p of pts) {
+      mnx = Math.min(mnx, p[0]);
+      mny = Math.min(mny, p[1]);
+      mxx = Math.max(mxx, p[0]);
+      mxy = Math.max(mxy, p[1]);
+    }
+    const s = F.sc(Z0);
+    const fl = bale.flags || {};
+    const pad = fl.puffy || fl.loose || fl.ribbon ? 16 * s : 2;
+    mnx -= pad;
+    mny -= pad * 1.3;
+    mxx += pad;
+    mxy += 2;
+    const c = F.canvas((mxx - mnx) * ds, (mxy - mny) * ds);
+    const g = c.getContext('2d');
+    g.setTransform(ds, 0, 0, ds, -mnx * ds, -mny * ds);
+    F.drawBox3D(g, D, bale.tex, X0, Y0, Z0, ds);
+    const fx0 = F.px(X0, Z0),
+      fx1 = F.px(X0 + D.W, Z0),
+      fyT = F.py(Y0 + D.H, Z0),
+      fyB = F.py(Y0, Z0);
+    const r = F.rng(bale.seed || 7);
+    if (fl.loose) {
+      // 段ボールの耳があちこちから飛び出す
+      for (let i = 0; i < 11; i++) {
+        const side = i % 3;
+        let x, y, a;
+        if (side === 0) {
+          x = fx0 - 1 * s;
+          y = F.lerp(fyT, fyB, F.rr(r, 0.1, 0.9));
+          a = Math.PI + F.rr(r, -0.5, 0.5);
+        } else if (side === 1) {
+          x = fx1 + 1 * s;
+          y = F.lerp(fyT, fyB, F.rr(r, 0.1, 0.9));
+          a = F.rr(r, -0.5, 0.5);
+        } else {
+          x = F.lerp(fx0, fx1, F.rr(r, 0.1, 0.9));
+          y = fyT + 1 * s;
+          a = -Math.PI / 2 + F.rr(r, -0.7, 0.7);
+        }
+        const len = F.rr(r, 6, 13) * s,
+          th = F.rr(r, 2.5, 4.5) * s;
+        g.save();
+        g.translate(x, y);
+        g.rotate(a);
+        g.fillStyle = F.col(F.pick(r, [[190, 148, 100], [170, 128, 84], [205, 168, 120]]), 1);
+        g.fillRect(-2 * s, -th / 2, len, th);
+        g.fillStyle = 'rgba(60,35,10,0.3)';
+        g.fillRect(-2 * s, th / 2 - 0.6 * s, len, 0.6 * s);
+        g.restore();
+      }
+    }
+    if (fl.puffy) {
+      // クッションの布がふくらんで上と横からのぞく
+      const col = fl.puffyColor || [236, 118, 150];
+      const cx = (fx0 + fx1) / 2;
+      const gr = g.createRadialGradient(cx - 8 * s, fyT - 4 * s, 1, cx, fyT, (fx1 - fx0) * 0.5);
+      gr.addColorStop(0, F.col(col, 1.2));
+      gr.addColorStop(1, F.col(col, 0.8));
+      g.fillStyle = gr;
+      g.beginPath();
+      g.moveTo(fx0 + 4 * s, fyT + 3 * s);
+      g.bezierCurveTo(fx0 + 2 * s, fyT - 14 * s, fx1 - 2 * s, fyT - 14 * s, fx1 - 4 * s, fyT + 3 * s);
+      g.closePath();
+      g.fill();
+      for (const sx of [-1, 1]) {
+        const xx = sx < 0 ? fx0 : fx1;
+        g.beginPath();
+        g.ellipse(xx, F.lerp(fyT, fyB, 0.45), 4.5 * s, (fyB - fyT) * 0.3, 0, 0, Math.PI * 2);
+        g.fill();
+      }
+      g.fillStyle = 'rgba(255,255,255,0.35)';
+      g.beginPath();
+      g.ellipse(cx - 10 * s, fyT - 6 * s, 9 * s, 2.5 * s, -0.1, 0, Math.PI * 2);
+      g.fill();
+    }
+    if (fl.ribbon) {
+      // プレゼントみたいな赤いリボン
+      const cx = (fx0 + fx1) / 2;
+      g.fillStyle = '#d83a4e';
+      g.fillRect(fx0, F.lerp(fyT, fyB, 0.45), fx1 - fx0, 3 * s);
+      g.fillRect(cx - 1.5 * s, fyT, 3 * s, fyB - fyT);
+      const by = fyT - 2 * s;
+      g.beginPath();
+      g.moveTo(cx, by);
+      g.bezierCurveTo(cx - 16 * s, by - 14 * s, cx - 18 * s, by + 4 * s, cx, by);
+      g.moveTo(cx, by);
+      g.bezierCurveTo(cx + 16 * s, by - 14 * s, cx + 18 * s, by + 4 * s, cx, by);
+      g.fill();
+      g.fillStyle = '#b02236';
+      g.beginPath();
+      g.arc(cx, by, 2.6 * s, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = 'rgba(255,255,255,0.35)';
+      g.beginPath();
+      g.ellipse(cx - 8 * s, by - 5 * s, 3 * s, 1.4 * s, -0.5, 0, Math.PI * 2);
+      g.fill();
+    }
+    return {
+      c,
+      x: mnx,
+      y: mny,
+      w: mxx - mnx,
+      h: mxy - mny,
+      ax: F.px(X0 + D.W / 2, Z0),
+      ay: F.py(Y0 + D.H / 2, Z0),
+      Z: Z0,
+    };
   };
 
   // ---------- パレット ----------

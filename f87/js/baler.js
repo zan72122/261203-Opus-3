@@ -390,13 +390,61 @@
       g.fillRect(p0[0] - 1.6, p1[1], 3.2, p0[1] - p1[1]);
     }
 
-    // 操作盤（右前に張り出し）
+    // 非常停止の台座（左の柱の正面に張り出した黄色い箱）
+    {
+      const ez = Z - 6;
+      const ex0 = X0 - 5,
+        ex1 = X0 + 17,
+        ey0 = 126,
+        ey1 = 156;
+      g.fillStyle = '#b8900f';
+      F.poly(g, [F.P(ex0, ey1, ez), F.P(ex0, ey1, Z), F.P(ex0, ey0, Z), F.P(ex0, ey0, ez)]);
+      g.fill();
+      g.fillStyle = '#f2d24a';
+      F.poly(g, [F.P(ex0, ey1, Z), F.P(ex1, ey1, Z), F.P(ex1, ey1, ez), F.P(ex0, ey1, ez)]);
+      g.fill();
+      const a = F.P(ex0, ey1, ez),
+        b = F.P(ex1, ey0, ez);
+      const gr = g.createLinearGradient(0, a[1], 0, b[1]);
+      gr.addColorStop(0, '#f6cf2a');
+      gr.addColorStop(1, '#d9aa12');
+      g.fillStyle = gr;
+      g.fillRect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
+      g.strokeStyle = 'rgba(0,0,0,0.3)';
+      g.lineWidth = 0.8;
+      g.strokeRect(a[0] + 0.4, a[1] + 0.4, b[0] - a[0] - 0.8, b[1] - a[1] - 0.8);
+      B.estop = { x: (ex0 + ex1) / 2, y: (ey0 + ey1) / 2, z: ez, r: 8 };
+    }
+    // 回転灯の台
+    {
+      const bz = Z + 8;
+      const p0 = F.P(B.X0 + 100, 290, bz),
+        p1 = F.P(B.X0 + 116, 293, bz);
+      g.fillStyle = '#2b2f35';
+      g.fillRect(p0[0], p1[1], p1[0] - p0[0], p0[1] - p1[1]);
+      B.beacon = { x: B.X0 + 108, y: 293, z: bz };
+    }
+    // 操作盤（右前に張り出し・大きめ）
     {
       const cx0 = B.X1 - 4,
-        cx1 = B.X1 + 26,
-        cz = Z - 12,
-        cy0 = 118,
-        cy1 = 182;
+        cx1 = B.X1 + 32,
+        cz = Z - 14,
+        cy0 = 90,
+        cy1 = 194;
+      // リールの取付け板と軸受け（操作盤の上）
+      {
+        const rx = (cx0 + cx1) / 2;
+        const a = F.P(rx - 4, 238, cz + 4),
+          b = F.P(rx + 4, cy1, cz + 4);
+        g.fillStyle = '#5a6066';
+        g.fillRect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
+        const c = F.P(rx, 216, cz + 2);
+        g.fillStyle = '#3a3f44';
+        g.beginPath();
+        g.arc(c[0], c[1], 17.5 * F.sc(cz + 2), 0, Math.PI * 2);
+        g.fill();
+        B.reel = { x: rx, y: 216, z: cz - 1, r: 15 };
+      }
       // 左側面
       g.fillStyle = '#8f9396';
       F.poly(g, [F.P(cx0, cy1, cz), F.P(cx0, cy1, Z), F.P(cx0, cy0, Z), F.P(cx0, cy0, cz)]);
@@ -625,13 +673,50 @@
   };
 
   // ゲート描画 open:0..1
-  F.drawGate = function (ctx, tex, open) {
+  F.drawGate = function (ctx, tex, open, tilt, shakeX) {
     const Zg = B.Z0 - 3;
     const s = F.sc(Zg);
     const y0 = 78 + open * B.gateTravel;
-    const x = F.px(B.X0 + 14, Zg),
+    const x = F.px(B.X0 + 14, Zg) + (shakeX || 0),
       y = F.py(y0 + tex.H, Zg);
+    if (tilt) {
+      // 片側だけ引っかかって少し傾く
+      ctx.save();
+      ctx.translate(x + tex.W * s, y + tex.H * s);
+      ctx.rotate(tilt);
+      ctx.drawImage(tex.c, -tex.W * s, -tex.H * s, tex.W * s, tex.H * s);
+      ctx.restore();
+      return;
+    }
     ctx.drawImage(tex.c, x, y, tex.W * s, tex.H * s);
+  };
+
+  // 閉じた扉の上に見える結束バンド（本数ぶん）
+  F.drawDoorBands = function (ctx, n, prog) {
+    if (n <= 0) return;
+    const Zh = B.Z0 - 2.2;
+    const s = F.sc(Zh);
+    const x0 = B.X0 + 14,
+      W = 92;
+    for (let i = 0; i < n; i++) {
+      const u = (i + 1) / (n + 1);
+      const X = x0 + W * u;
+      const k = i === n - 1 ? F.clamp(prog === undefined ? 1 : prog, 0, 1) : 1;
+      const top = F.P(X - 1, 74, Zh),
+        bot = F.P(X + 1, 74 - 68 * k, Zh);
+      const gr = ctx.createLinearGradient(top[0], 0, bot[0], 0);
+      gr.addColorStop(0, '#b8901a');
+      gr.addColorStop(0.45, '#f6d64a');
+      gr.addColorStop(1, '#c49a1e');
+      ctx.fillStyle = gr;
+      ctx.fillRect(top[0], top[1], bot[0] - top[0], bot[1] - top[1]);
+      // 留め具
+      if (k >= 1) {
+        const m = F.P(X, 40, Zh);
+        ctx.fillStyle = '#d9b02a';
+        ctx.fillRect(m[0] - 1.6 * s, m[1] - 1.2 * s, 3.2 * s, 2.4 * s);
+      }
+    }
   };
 
   // ------------------------------------------------------------
@@ -748,131 +833,330 @@
   };
 
   // ------------------------------------------------------------
-  // 操作盤の動く部分（ランプ・ボタン・圧力計）
+  // 操作盤の動く部分（圧力計・ランプ・ボタン・リール）
+  // st: pressure, power, busy, full, btnGlow, greenDown, redDown, redGlow, reelRot, reelLeft, reelGlow
   // ------------------------------------------------------------
+  F.PRESS_MAX = 1.3;
   F.drawPanel = function (ctx, st, t) {
     const p = B.panel;
     if (!p) return;
     const z = p.z;
     const s = F.sc(z);
     const at = (x, y) => F.P(x, y, z);
-    // 圧力計
+    const cxm = (p.x0 + p.x1) / 2;
+    const ang = (v) => Math.PI * 0.75 + F.clamp(v / F.PRESS_MAX, 0, 1.04) * Math.PI * 1.5;
+    // 圧力計（緑＝ちょうどいい、赤＝押しすぎ）
     {
-      const c = at((p.x0 + p.x1) / 2, 170);
-      const R = 7.5 * s;
+      const c = at(cxm, 176);
+      const R = 10 * s;
       ctx.fillStyle = '#2b2b2b';
       ctx.beginPath();
-      ctx.arc(c[0], c[1], R + 1.2 * s, 0, Math.PI * 2);
+      ctx.arc(c[0], c[1], R + 1.4 * s, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#f5f3ec';
+      ctx.fillStyle = st.power === false ? '#cfcdc6' : '#f5f3ec';
       ctx.beginPath();
       ctx.arc(c[0], c[1], R, 0, Math.PI * 2);
       ctx.fill();
-      // 赤ゾーン
-      ctx.strokeStyle = '#d4332a';
-      ctx.lineWidth = 1.6 * s;
+      ctx.lineWidth = 2.4 * s;
+      ctx.strokeStyle = '#3cae52';
       ctx.beginPath();
-      ctx.arc(c[0], c[1], R * 0.78, Math.PI * 0.05, Math.PI * 0.25);
+      ctx.arc(c[0], c[1], R * 0.74, ang(0.8), ang(1.06));
+      ctx.stroke();
+      ctx.strokeStyle = '#d4332a';
+      ctx.beginPath();
+      ctx.arc(c[0], c[1], R * 0.74, ang(1.14), ang(1.3));
       ctx.stroke();
       ctx.strokeStyle = '#222';
       ctx.lineWidth = Math.max(0.6, 0.3 * s);
       for (let i = 0; i <= 10; i++) {
         const a = Math.PI * 0.75 + (i / 10) * Math.PI * 1.5;
         ctx.beginPath();
-        ctx.moveTo(c[0] + Math.cos(a) * R * 0.62, c[1] + Math.sin(a) * R * 0.62);
-        ctx.lineTo(c[0] + Math.cos(a) * R * 0.85, c[1] + Math.sin(a) * R * 0.85);
+        ctx.moveTo(c[0] + Math.cos(a) * R * 0.6, c[1] + Math.sin(a) * R * 0.6);
+        ctx.lineTo(c[0] + Math.cos(a) * R * 0.86, c[1] + Math.sin(a) * R * 0.86);
         ctx.stroke();
       }
-      const a = Math.PI * 0.75 + F.clamp(st.pressure, 0, 1.05) * Math.PI * 1.5 + Math.sin(t * 40) * 0.02 * st.pressure;
+      const a = st.needle !== undefined ? st.needle : ang(st.pressure) + Math.sin(t * 40) * 0.02 * st.pressure;
       ctx.strokeStyle = '#c0281f';
-      ctx.lineWidth = Math.max(1, 0.5 * s);
+      ctx.lineWidth = Math.max(1, 0.6 * s);
       ctx.beginPath();
       ctx.moveTo(c[0], c[1]);
-      ctx.lineTo(c[0] + Math.cos(a) * R * 0.8, c[1] + Math.sin(a) * R * 0.8);
+      ctx.lineTo(c[0] + Math.cos(a) * R * 0.82, c[1] + Math.sin(a) * R * 0.82);
       ctx.stroke();
       ctx.fillStyle = '#222';
       ctx.beginPath();
-      ctx.arc(c[0], c[1], 1.1 * s, 0, Math.PI * 2);
+      ctx.arc(c[0], c[1], 1.3 * s, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = 'rgba(255,255,255,0.25)';
       ctx.beginPath();
       ctx.arc(c[0] - R * 0.2, c[1] - R * 0.25, R * 0.55, Math.PI, Math.PI * 1.7);
       ctx.fill();
     }
-    // ランプ（緑：電源、黄：運転中/満杯）
+    const glowAt = (c, R, a, img) => {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = a;
+      ctx.drawImage(img || F.glowW, c[0] - R, c[1] - R, R * 2, R * 2);
+      ctx.restore();
+    };
+    // ランプ（緑：電源、黄：運転中、赤：満杯）
     const lamp = (x, y, rgb, on) => {
       const c = at(x, y);
-      const R = 2.3 * s;
+      const R = 2.4 * s;
       ctx.fillStyle = '#333';
       ctx.beginPath();
       ctx.arc(c[0], c[1], R * 1.3, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = on ? `rgb(${rgb})` : `rgba(${rgb},0.35)`;
+      ctx.fillStyle = on ? `rgb(${rgb})` : `rgba(${rgb},0.3)`;
       ctx.beginPath();
       ctx.arc(c[0], c[1], R, 0, Math.PI * 2);
       ctx.fill();
       if (on) {
-        ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = 0.35;
-        ctx.drawImage(F.glowW, c[0] - R * 3, c[1] - R * 3, R * 6, R * 6);
-        ctx.globalAlpha = 1;
-        ctx.restore();
+        glowAt(c, R * 3, 0.35);
         ctx.fillStyle = 'rgba(255,255,255,0.7)';
         ctx.beginPath();
         ctx.arc(c[0] - R * 0.3, c[1] - R * 0.3, R * 0.35, 0, Math.PI * 2);
         ctx.fill();
       }
     };
-    lamp(p.x0 + 7, 155, '90,230,110', true);
-    lamp(p.x0 + 15, 155, '255,180,40', st.busy && Math.sin(t * 8) > 0);
-    lamp(p.x0 + 23, 155, '255,70,50', st.full && Math.sin(t * 6) > -0.2);
-    // ボタン：緑（開始）・赤（停止）・非常停止
-    const btn = (x, y, R, rgb, glow) => {
+    const pw = st.power !== false;
+    lamp(p.x0 + 9, 160, '90,230,110', pw);
+    lamp(p.x0 + 18, 160, '255,180,40', pw && st.busy && Math.sin(t * 8) > 0);
+    lamp(p.x0 + 27, 160, '255,70,50', pw && st.full && Math.sin(t * 6) > -0.2);
+    // ボタン
+    const btn = (x, y, R, rgb, glow, down, img) => {
       const c = at(x, y);
       const rr = R * s;
       ctx.fillStyle = '#2a2a2a';
       ctx.beginPath();
-      ctx.arc(c[0], c[1], rr * 1.3, 0, Math.PI * 2);
+      ctx.arc(c[0], c[1], rr * 1.32, 0, Math.PI * 2);
       ctx.fill();
+      const k = down ? 0.78 : 1;
       const gr = ctx.createRadialGradient(c[0] - rr * 0.3, c[1] - rr * 0.4, 0, c[0], c[1], rr);
-      gr.addColorStop(0, `rgb(${rgb.map((v) => Math.min(255, v + 80)).join(',')})`);
-      gr.addColorStop(1, `rgb(${rgb.join(',')})`);
+      gr.addColorStop(0, `rgb(${rgb.map((v) => Math.min(255, v * k + 80 * k)).join(',')})`);
+      gr.addColorStop(1, `rgb(${rgb.map((v) => v * k).join(',')})`);
       ctx.fillStyle = gr;
       ctx.beginPath();
-      ctx.arc(c[0], c[1] + (glow > 1 ? rr * 0.15 : 0), rr, 0, Math.PI * 2);
+      ctx.arc(c[0], c[1] + (down ? rr * 0.12 : 0), rr * (down ? 0.92 : 1), 0, Math.PI * 2);
       ctx.fill();
+      if (!down) {
+        ctx.fillStyle = 'rgba(255,255,255,0.35)';
+        ctx.beginPath();
+        ctx.ellipse(c[0] - rr * 0.25, c[1] - rr * 0.35, rr * 0.4, rr * 0.22, -0.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
       if (glow > 0) {
-        ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
-        const gs = rr * (6 + 2 * Math.sin(t * 6));
-        ctx.globalAlpha = Math.min(1, glow);
-        ctx.drawImage(F.glowG, c[0] - gs, c[1] - gs, gs * 2, gs * 2);
-        ctx.restore();
+        const gs = rr * (5.5 + 1.5 * Math.sin(t * 6));
+        glowAt(c, gs, Math.min(1, glow), img);
       }
     };
-    btn(p.x0 + 9, 139, 3.4, [40, 160, 60], st.btnGlow);
-    btn(p.x0 + 21, 139, 3.4, [190, 40, 35], 0);
-    // 非常停止（黄色台座に赤キノコ）
+    btn(cxm, 142, 6, [40, 165, 60], pw ? st.btnGlow : 0, st.greenDown, F.glowG);
+    btn(cxm, 113, 5.5, [195, 45, 38], pw ? st.redGlow || 0 : 0, st.redDown);
+    // 下向き・上向きの印（文字なし）
     {
-      const c = at(p.x0 + 15, 126);
-      const R = 4.2 * s;
-      ctx.fillStyle = '#e8b818';
-      ctx.beginPath();
-      ctx.arc(c[0], c[1], R * 1.45, 0, Math.PI * 2);
-      ctx.fill();
-      const gr = ctx.createRadialGradient(c[0] - R * 0.3, c[1] - R * 0.4, 0, c[0], c[1], R);
-      gr.addColorStop(0, '#ff7a6a');
-      gr.addColorStop(1, '#a3150f');
-      ctx.fillStyle = gr;
+      const c1 = at(cxm + 11.5, 142),
+        c2 = at(cxm + 11.5, 113);
+      ctx.fillStyle = 'rgba(30,30,30,0.7)';
+      const tri = (c, dir) => {
+        const u = 2.6 * s;
+        ctx.beginPath();
+        ctx.moveTo(c[0] - u, c[1] - dir * u * 0.6);
+        ctx.lineTo(c[0] + u, c[1] - dir * u * 0.6);
+        ctx.lineTo(c[0], c[1] + dir * u * 0.9);
+        ctx.closePath();
+        ctx.fill();
+      };
+      tri(c1, 1);
+      tri(c2, -1);
+    }
+    // 結束バンドのリール（黄色い帯が巻いてある）
+    {
+      const R0 = B.reel;
+      const c = F.P(R0.x, R0.y, R0.z);
+      const rs = F.sc(R0.z);
+      const R = R0.r * rs;
+      const coil = R * (0.45 + 0.45 * F.clamp(st.reelLeft === undefined ? 1 : st.reelLeft, 0, 1));
+      // 側板
+      ctx.fillStyle = '#c9ccd0';
       ctx.beginPath();
       ctx.arc(c[0], c[1], R, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = '#7d8288';
+      ctx.lineWidth = Math.max(0.8, 0.6 * rs);
+      ctx.stroke();
+      // 巻いた帯
+      const gr = ctx.createRadialGradient(c[0], c[1], coil * 0.4, c[0], c[1], coil);
+      gr.addColorStop(0, '#c99a14');
+      gr.addColorStop(0.5, '#f4d03c');
+      gr.addColorStop(1, '#d8a91a');
+      ctx.fillStyle = gr;
+      ctx.beginPath();
+      ctx.arc(c[0], c[1], coil, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(120,90,10,0.35)';
+      ctx.lineWidth = 0.6;
+      for (let k = 0.55; k < 1; k += 0.12) {
+        ctx.beginPath();
+        ctx.arc(c[0], c[1], coil * k, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // 回る穴（スポーク）
+      const rot = st.reelRot || 0;
+      ctx.fillStyle = '#6b7177';
+      for (let i = 0; i < 4; i++) {
+        const a = rot + (i * Math.PI) / 2;
+        ctx.beginPath();
+        ctx.arc(c[0] + Math.cos(a) * R * 0.3, c[1] + Math.sin(a) * R * 0.3, R * 0.09, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#3a3f44';
+      ctx.beginPath();
+      ctx.arc(c[0], c[1], R * 0.16, 0, Math.PI * 2);
+      ctx.fill();
+      // 垂れた帯の先
+      ctx.fillStyle = '#e8c234';
+      const tip = F.P(R0.x - R0.r * 0.9, R0.y - 12, R0.z);
+      ctx.fillRect(c[0] - coil, c[1], 1.6 * rs, tip[1] - c[1]);
+      if (st.reelGlow > 0 && pw) glowAt(c, R * 2.6, Math.min(0.8, st.reelGlow), F.glowW);
     }
   };
 
-  F.panelButtonPos = function () {
-    const p = B.panel;
-    return F.P(p.x0 + 9, 139, p.z);
+  // 非常停止（左の柱）。pressed: 押し込まれた状態
+  F.drawEStop = function (ctx, pressed, glow, t) {
+    const E = B.estop;
+    if (!E) return;
+    const c = F.P(E.x, E.y, E.z - 1);
+    const s = F.sc(E.z);
+    const R = E.r * s;
+    ctx.fillStyle = '#1e1e1e';
+    ctx.beginPath();
+    ctx.arc(c[0], c[1], R * 1.05, 0, Math.PI * 2);
+    ctx.fill();
+    const k = pressed ? 0.82 : 1;
+    const gr = ctx.createRadialGradient(c[0] - R * 0.3, c[1] - R * 0.45, 0, c[0], c[1], R * k);
+    gr.addColorStop(0, pressed ? '#d8584a' : '#ff7a6a');
+    gr.addColorStop(1, pressed ? '#7a100c' : '#a3150f');
+    ctx.fillStyle = gr;
+    ctx.beginPath();
+    ctx.arc(c[0], c[1] + (pressed ? R * 0.1 : -R * 0.08), R * k, 0, Math.PI * 2);
+    ctx.fill();
+    if (!pressed) {
+      ctx.fillStyle = 'rgba(255,255,255,0.4)';
+      ctx.beginPath();
+      ctx.ellipse(c[0] - R * 0.28, c[1] - R * 0.42, R * 0.38, R * 0.2, -0.4, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // ひねって戻す印（回る矢印）
+      ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+      ctx.lineWidth = Math.max(1, 0.12 * R);
+      const a0 = t * 2;
+      ctx.beginPath();
+      ctx.arc(c[0], c[1] + R * 0.1, R * 0.5, a0, a0 + Math.PI * 1.2);
+      ctx.stroke();
+    }
+    if (glow > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = Math.min(1, glow) * 0.6;
+      ctx.drawImage(F.glowW, c[0] - R * 3, c[1] - R * 3, R * 6, R * 6);
+      ctx.restore();
+    }
   };
+
+  // 回転灯（やさしい黄色の光がくるくる）
+  F.drawBeacon = function (ctx, on, t) {
+    const E = B.beacon;
+    if (!E) return;
+    const s = F.sc(E.z);
+    const c = F.P(E.x, E.y + 5, E.z);
+    const R = 6 * s;
+    ctx.fillStyle = on ? '#ffb02a' : '#a8742a';
+    ctx.beginPath();
+    ctx.arc(c[0], c[1], R, Math.PI, 0);
+    ctx.lineTo(c[0] + R, c[1] + 0.5 * s);
+    ctx.lineTo(c[0] - R, c[1] + 0.5 * s);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    ctx.beginPath();
+    ctx.ellipse(c[0] - R * 0.35, c[1] - R * 0.45, R * 0.25, R * 0.35, 0, 0, Math.PI * 2);
+    ctx.fill();
+    if (on) {
+      const a = Math.sin(t * 7);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.45 + 0.25 * a;
+      ctx.drawImage(F.glowY || F.glowW, c[0] - R * 7, c[1] - R * 6, R * 14, R * 12);
+      // 回る光の帯
+      ctx.globalAlpha = 0.22;
+      ctx.fillStyle = 'rgb(255,190,80)';
+      const dir = Math.cos(t * 7);
+      ctx.beginPath();
+      ctx.moveTo(c[0], c[1] - R * 0.4);
+      ctx.lineTo(c[0] + dir * R * 14, c[1] - R * 4);
+      ctx.lineTo(c[0] + dir * R * 14, c[1] + R * 3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  };
+
+  // 外れたボルトの穴（天井の梁）
+  F.BOLT_HOME = { X: B.X0 + 102, Y: 279, Z: B.Z0 - 1 };
+  F.drawBoltHole = function (ctx) {
+    const c = F.P(F.BOLT_HOME.X, F.BOLT_HOME.Y, F.BOLT_HOME.Z);
+    const s = F.sc(F.BOLT_HOME.Z);
+    ctx.fillStyle = '#15181c';
+    ctx.beginPath();
+    ctx.arc(c[0], c[1], 1.5 * s, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  // ボルト（転がる部品）
+  F.drawBolt = function (ctx, x, y, s, rot) {
+    const r = 2.4 * s;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot || 0);
+    ctx.fillStyle = '#9aa1a8';
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3;
+      ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#4a5056';
+    ctx.lineWidth = Math.max(0.6, 0.25 * s);
+    ctx.stroke();
+    ctx.fillStyle = '#d7dade';
+    ctx.beginPath();
+    ctx.arc(-r * 0.25, -r * 0.25, r * 0.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  };
+
+  // 当たり判定・ヒント用の位置（ワールドpx）
+  F.panelPos = function (name) {
+    const p = B.panel;
+    const cxm = (p.x0 + p.x1) / 2;
+    switch (name) {
+      case 'green':
+        return F.P(cxm, 142, p.z);
+      case 'red':
+        return F.P(cxm, 113, p.z);
+      case 'gauge':
+        return F.P(cxm, 176, p.z);
+      case 'reel':
+        return F.P(B.reel.x, B.reel.y, B.reel.z);
+      case 'estop':
+        return F.P(B.estop.x, B.estop.y, B.estop.z);
+      case 'hyd':
+        return F.P(B.X0 - 16, 40, B.Z0 + 18);
+      case 'door':
+        return F.P(B.X0 + 60, 40, B.Z0 - 2);
+      case 'gate':
+        return F.P(B.X0 + 60, 120, B.Z0 - 3);
+    }
+    return F.P(B.X0 + 60, 140, B.Z0);
+  };
+  F.panelButtonPos = () => F.panelPos('green');
 })();

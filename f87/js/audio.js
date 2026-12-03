@@ -351,5 +351,210 @@
       const n = noise(t, dur, 'lowpass', 160, 0.7, 0.18, 0.2, dur);
       return n;
     },
+    // ---- ここから分岐用の音（どれもやさしい音量・音色） ----
+    // 「ぶっぶー」（低くやわらかい二音）
+    buzz() {
+      if (!A.ok()) return;
+      const t = now();
+      for (const [dt, f] of [
+        [0, 262],
+        [0.22, 220],
+      ]) {
+        const o = tone(t + dt, 'triangle', f, f, 0.07, 0.02, 0.18);
+        void o;
+      }
+    },
+    // 「ぽよーん」
+    boing(v) {
+      if (!A.ok()) return;
+      v = v || 1;
+      const t = now();
+      const o = ac.createOscillator();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(160, t);
+      o.frequency.exponentialRampToValueAtTime(520, t + 0.12);
+      o.frequency.exponentialRampToValueAtTime(240, t + 0.45);
+      const lfo = ac.createOscillator();
+      lfo.frequency.value = 14;
+      const lg = ac.createGain();
+      lg.gain.value = 18;
+      lfo.connect(lg);
+      lg.connect(o.frequency);
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.16 * v, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+      o.connect(g);
+      g.connect(master);
+      o.start(t);
+      lfo.start(t);
+      o.stop(t + 0.55);
+      lfo.stop(t + 0.55);
+    },
+    // おもちゃの「きゅっ」
+    squeak() {
+      if (!A.ok()) return;
+      const t = now();
+      const o = tone(t, 'sine', 900, 900, 0.06, 0.01, 0.12);
+      o.frequency.linearRampToValueAtTime(1500, t + 0.06);
+      o.frequency.linearRampToValueAtTime(1100, t + 0.13);
+    },
+    // 「ぽん」
+    pon(f) {
+      if (!A.ok()) return;
+      const t = now();
+      f = f || 620;
+      tone(t, 'sine', f, f * 0.55, 0.12, 0.004, 0.12);
+      noise(t, 0.05, 'bandpass', 2400, 2, 0.03, 0.002, 0.03);
+    },
+    // 湯気「しゅー」
+    steam(dur) {
+      if (!A.ok()) return;
+      const t = now();
+      noise(t, dur, 'highpass', 2600, 0.6, 0.05, 0.08, dur);
+    },
+    // あおいで「ふーっ」
+    fan() {
+      if (!A.ok()) return;
+      const t = now();
+      const n = noise(t, 0.4, 'bandpass', 900, 0.8, 0.08, 0.05, 0.32);
+      n.f.frequency.setValueAtTime(1200, t);
+      n.f.frequency.exponentialRampToValueAtTime(400, t + 0.35);
+    },
+    // 電源が落ちる「ひゅーん」
+    powerDown() {
+      if (!A.ok()) return;
+      const t = now();
+      tone(t, 'sine', 640, 110, 0.07, 0.02, 0.8);
+    },
+    // 電源が入る「ぴろりん」
+    powerUp() {
+      if (!A.ok()) return;
+      const t = now();
+      [523.25, 659.25, 783.99].forEach((f, i) => tone(t + i * 0.08, 'sine', f, f, 0.07, 0.01, 0.3));
+    },
+    // 金属をたたく「コンコン」
+    knock() {
+      if (!A.ok()) return;
+      const t = now();
+      for (const dt of [0, 0.13]) {
+        tone(t + dt, 'sine', 420, 380, 0.1, 0.002, 0.12);
+        tone(t + dt, 'sine', 1130, 1100, 0.03, 0.002, 0.08);
+        noise(t + dt, 0.04, 'bandpass', 2000, 2, 0.04, 0.001, 0.03);
+      }
+    },
+    // バンドがすべる「ぴよーん」
+    spring() {
+      if (!A.ok()) return;
+      const t = now();
+      const o = ac.createOscillator();
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(380, t);
+      o.frequency.exponentialRampToValueAtTime(950, t + 0.15);
+      o.frequency.exponentialRampToValueAtTime(500, t + 0.4);
+      const lfo = ac.createOscillator();
+      lfo.frequency.value = 22;
+      const lg = ac.createGain();
+      lg.gain.value = 40;
+      lfo.connect(lg);
+      lg.connect(o.frequency);
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.07, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
+      o.connect(g);
+      g.connect(master);
+      o.start(t);
+      lfo.start(t);
+      o.stop(t + 0.45);
+      lfo.stop(t + 0.45);
+    },
+    // ボルトがはまる「カチッ」
+    click() {
+      if (!A.ok()) return;
+      const t = now();
+      noise(t, 0.04, 'highpass', 3000, 1, 0.12, 0.001, 0.025);
+      tone(t, 'sine', 2600, 2500, 0.04, 0.001, 0.06);
+    },
+    // 大成功「きらりん」
+    sparkle() {
+      if (!A.ok()) return;
+      const t = now();
+      [1318.5, 1568, 2093, 2637].forEach((f, i) => {
+        tone(t + i * 0.07, 'sine', f, f, 0.05, 0.005, 0.5);
+      });
+    },
+    // 「ぽふっ」
+    poof() {
+      if (!A.ok()) return;
+      const t = now();
+      noise(t, 0.3, 'lowpass', 420, 0.7, 0.25, 0.01, 0.22);
+      tone(t, 'sine', 160, 90, 0.12, 0.005, 0.18);
+    },
+    // 空振り「スカッ」
+    whiff() {
+      if (!A.ok()) return;
+      const t = now();
+      const n = noise(t, 0.25, 'bandpass', 500, 1.5, 0.12, 0.01, 0.18);
+      n.f.frequency.setValueAtTime(400, t);
+      n.f.frequency.exponentialRampToValueAtTime(2400, t + 0.18);
+    },
+    // 「ばさばさ」
+    rustle(k) {
+      if (!A.ok()) return;
+      const t = now();
+      const n = Math.round(4 + (k || 1) * 4);
+      for (let i = 0; i < n; i++) noise(t + i * 0.07 + Math.random() * 0.04, 0.1, 'bandpass', 1200 + Math.random() * 1400, 1.2, 0.09, 0.005, 0.07);
+    },
+    // シールを貼る「ぺたっ」
+    stamp() {
+      if (!A.ok()) return;
+      const t = now();
+      noise(t, 0.08, 'lowpass', 900, 0.8, 0.18, 0.003, 0.06);
+      tone(t + 0.02, 'sine', 1046.5, 1046.5, 0.06, 0.005, 0.35);
+      tone(t + 0.1, 'sine', 1568, 1568, 0.05, 0.005, 0.4);
+    },
+    // 風船が「きゅきゅっ」
+    stretch() {
+      if (!A.ok()) return;
+      const t = now();
+      for (let i = 0; i < 3; i++) {
+        const tt = t + i * 0.12;
+        const o = tone(tt, 'square', 700 + i * 140, 900 + i * 160, 0.018, 0.01, 0.09);
+        void o;
+      }
+    },
+    // 圧力計がくるくる「ぴゅるる」
+    needle() {
+      if (!A.ok()) return;
+      const t = now();
+      const o = tone(t, 'sine', 500, 1600, 0.05, 0.01, 0.5);
+      void o;
+    },
+    // ゴムのようにぷるぷる
+    jelly() {
+      if (!A.ok()) return;
+      const t = now();
+      const o = ac.createOscillator();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(220, t);
+      const lfo = ac.createOscillator();
+      lfo.frequency.setValueAtTime(9, t);
+      lfo.frequency.linearRampToValueAtTime(4, t + 0.8);
+      const lg = ac.createGain();
+      lg.gain.value = 60;
+      lfo.connect(lg);
+      lg.connect(o.frequency);
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.09, t + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.9);
+      o.connect(g);
+      g.connect(master);
+      o.start(t);
+      lfo.start(t);
+      o.stop(t + 0.95);
+      lfo.stop(t + 0.95);
+    },
   });
 })();
