@@ -1110,26 +1110,38 @@
     if (tL > 0.5 && tL < 3.6) sw = (tL - 0.5) / 3.1;
     else if (f.sweepT >= 0) sw = f.sweepT / 3.2;
     if (sw >= 0) {
-      const c = fx.tmp.getContext('2d');
-      c.globalCompositeOperation = 'source-over';
-      c.clearRect(0, 0, fx.w, fx.h);
-      c.globalAlpha = 1 - w; c.drawImage(fx.specA, 0, 0);
-      c.globalAlpha = w; c.drawImage(fx.specB, 0, 0);
-      c.globalAlpha = 1;
-      c.globalCompositeOperation = 'destination-in';
       const p = -0.3 + sw * 1.6;
-      const g = c.createLinearGradient(0, 0, fx.w, fx.h);
       const a = clamp(p - 0.14, 0, 1), b = clamp(p, 0, 1), e = clamp(p + 0.14, 0, 1);
-      g.addColorStop(0, 'rgba(0,0,0,0)');
-      if (a > 0) g.addColorStop(a, 'rgba(0,0,0,0)');
-      g.addColorStop(b, 'rgba(0,0,0,1)');
-      if (e < 1) g.addColorStop(e, 'rgba(0,0,0,0)');
-      g.addColorStop(1, 'rgba(0,0,0,0)');
-      c.fillStyle = g; c.fillRect(0, 0, fx.w, fx.h);
-      c.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = (baked ? 0.6 : 0.95) * Math.sin(Math.PI * clamp(sw, 0, 1));
-      ctx.drawImage(fx.tmp, fx.x, fx.y);
-      ctx.globalAlpha = 1;
+      const bandA = Math.sin(Math.PI * clamp(sw, 0, 1));
+      if (e > a && bandA > 0.002) {
+        // 帯の部分だけを処理する（全面を毎フレーム合成すると重いので、帯の平行四辺形でクリップ）
+        const W = fx.w, H = fx.h;
+        const band = (c, ox, oy) => {
+          c.beginPath();
+          c.moveTo(ox + a * W + H, oy + a * H - W); c.lineTo(ox + e * W + H, oy + e * H - W);
+          c.lineTo(ox + e * W - H, oy + e * H + W); c.lineTo(ox + a * W - H, oy + a * H + W);
+          c.closePath();
+        };
+        const c = fx.tmp.getContext('2d');
+        c.save(); band(c, 0, 0); c.clip();
+        c.globalCompositeOperation = 'source-over';
+        c.clearRect(0, 0, W, H);
+        c.globalAlpha = 1 - w; c.drawImage(fx.specA, 0, 0);
+        c.globalAlpha = w; c.drawImage(fx.specB, 0, 0);
+        c.globalAlpha = 1;
+        c.globalCompositeOperation = 'destination-in';
+        const g = c.createLinearGradient(0, 0, W, H);
+        g.addColorStop(a, 'rgba(0,0,0,0)');
+        g.addColorStop(b, 'rgba(0,0,0,1)');
+        g.addColorStop(e, 'rgba(0,0,0,0)');
+        c.fillStyle = g; c.fillRect(0, 0, W, H);
+        c.restore();
+        ctx.save(); band(ctx, fx.x, fx.y); ctx.clip();
+        ctx.globalAlpha = (baked ? 0.6 : 0.95) * bandA;
+        ctx.drawImage(fx.tmp, fx.x, fx.y);
+        ctx.restore();
+        ctx.globalCompositeOperation = 'lighter';
+      }
     }
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
