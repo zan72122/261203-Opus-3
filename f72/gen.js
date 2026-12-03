@@ -732,7 +732,7 @@ var F72GEN = (function () {
     throw new Error('unknown job ' + type);
   }
 
-  return { run, genCover, genBase, LA, LB };
+  return { run, genCover, genBase, fossilParams, LA, LB };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = F72GEN;
