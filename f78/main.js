@@ -488,7 +488,10 @@ function renderEdge(T, variant, R) {
 
 let SPR = [];
 let SHADOW = null;
+function freeCanvas(c) { if (c) { c.width = 0; c.height = 0; } }
 function buildSprites() {
+  SPR.forEach((sp) => { sp.face.forEach((arr) => arr.forEach(freeCanvas)); sp.edge.forEach(freeCanvas); });
+  freeCanvas(SHADOW);
   SPR = TYPES.map((T) => {
     const R = Math.max(8, T.r * sd);
     const S = Math.ceil(R * 2 + 2);
@@ -657,7 +660,7 @@ const G = {
   exiting: null, firstBowlT: -1, lastUser: -1, lastGhost: -99, ghostOn: false,
   finishT: 0, glowT: 0, lit: TYPES.map(() => -1), sorted: 0, startT: -1,
   fx: [], ripples: [], fade: 0, fadeDir: 0, pileDirty: true, sweep: -1, btnT: -1, rattleT: 0,
-  tubeFirst: TYPES.map(() => false), pops: [],
+  tubeFirst: TYPES.map(() => false), pops: [], hintCycle: -1,
 };
 
 const OVL = 0.8;  // fraction of (r1+r2) under which two pile coins touch
@@ -756,6 +759,7 @@ function blit(Ly) {
 }
 
 function buildLayers() {
+  Object.keys(L).forEach((k) => { if (L[k]) freeCanvas(L[k].c); L[k] = null; });
   // background: its own DOM canvas, composited by the browser (no per-frame blit)
   const g = ctxBg;
   g.setTransform(1, 0, 0, 1, 0, 0);
@@ -902,8 +906,11 @@ function drawMachineBack(g) {
   for (const fx of [Pl.x0 + 24, Pl.x1 - 64]) rrect(g, fx, Pl.bottom - 2, 40, 7, 3), g.fill();
   // tube labels on plinth front
   TYPES.forEach((T, i) => {
-    g.fillStyle = 'rgba(255,255,255,0.06)'; rrect(g, HX[i] - 24, Pl.front + 9, 48, 32, 6); g.fill();
-    drawCoin(g, { t: i, side: 0, v: 0, spin: 0 }, HX[i], Pl.front + 25, 1, 0, 0, 0);
+    const ly = (Pl.front + Pl.bottom) / 2;
+    g.fillStyle = 'rgba(0,0,0,0.35)'; g.beginPath(); g.arc(HX[i] + 1, ly + 1.5, T.r * 0.64 + 1.5, 0, TAU); g.fill();
+    g.save(); g.translate(HX[i], ly); g.scale(0.64, 0.64);
+    drawCoin(g, { t: i, side: 0, v: 0, spin: 0 }, 0, 0, 1, 0, 0, 0);
+    g.restore();
   });
 
   // ---- left housing
@@ -1719,12 +1726,17 @@ function render() {
     const show = (G.lastUser < 0 && G.t > 0.8) || idle > 6;
     if (show) {
       const hp = hintPoint();
+      const start = G.lastUser < 0 ? 0.8 : G.lastUser + 6;
       let ph;
-      if (G.ghostOn) ph = clamp((G.t - G.lastGhost) / 1.5, 0, 1); else ph = ((G.t * 0.75) % 1);
-      const press = ph < 0.12 ? 1 - ph / 0.12 * 0 : ph < 0.4 ? 1 - (ph - 0.12) / 0.28 : ph < 0.88 ? 0 : (ph - 0.88) / 0.12;
-      const al = smooth((Math.min(G.t - 0.8, idle - 6 > 0 ? idle - 6 : G.t) ) / 0.5);
-      ctx.save(); ctx.globalAlpha = clamp(al, 0, 1);
-      if (!G.ghostOn && ph < 0.05) G.ripples.push({ x: hp.x, y: hp.y, t: 0, soft: true });
+      if (G.ghostOn) ph = clamp((G.t - G.lastGhost) / 1.5, 0, 1);
+      else {
+        const cyc = (G.t - start) * 0.75;
+        ph = cyc - Math.floor(cyc);
+        const ci = Math.floor(cyc);
+        if (ci !== G.hintCycle) { G.hintCycle = ci; G.ripples.push({ x: hp.x, y: hp.y, t: 0, soft: true }); }
+      }
+      const press = ph < 0.12 ? 1 : ph < 0.4 ? 1 - (ph - 0.12) / 0.28 : ph < 0.88 ? 0 : (ph - 0.88) / 0.12;
+      ctx.save(); ctx.globalAlpha = smooth((G.t - start) / 0.5);
       drawHand(ctx, hp.x, hp.y, press);
       ctx.restore();
     }
@@ -1756,10 +1768,11 @@ window.addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(re
 window.addEventListener('orientationchange', () => { clearTimeout(rzT); rzT = setTimeout(resize, 250); });
 cv.addEventListener('pointerdown', onDown, { passive: false });
 cv.addEventListener('pointermove', onMove);
-window.addEventListener('pointerup', onUp);
+window.addEventListener('pointerup', (e) => { AU.unlock(); onUp(e); });
 window.addEventListener('pointercancel', onUp);
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 document.addEventListener('dblclick', (e) => e.preventDefault());
+document.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('touchend', () => AU.unlock(), { passive: true });
 document.addEventListener('visibilitychange', () => {
   if (!AU.ac) return;
