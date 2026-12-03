@@ -415,14 +415,20 @@ function renderBall(c, b, v) {
       const wcell = 2 * dth * R * clm + 0.004 * R;
       const dmax = (wcell * vmin) / Math.sqrt(1 - vmin * vmin + 1e-4);
       for (let bd = 0; bd < K; bd++) {
-        if (R * (1 - SCALES[bd]) > dmax) break;
+        const d0 = R * (1 - SCALES[bd]);
+        if (d0 >= dmax) break;
+        // セルの口から見える深さまでで帯を切る（それより奥は手前の壁に隠れる）
+        let tt = (dmax - d0) / (R * (1 - SCALES[bd + 1]) - d0);
+        if (tt > 1) tt = 1;
+        const s0x = sxs[bd], s0y = sys[bd], s1x = sxs[bd + 1], s1y = sys[bd + 1];
+        const p0x = s0x[a], p0y = s0y[a], p1x = s0x[e], p1y = s0y[e];
+        const p2x = p1x + (s1x[e] - p1x) * tt, p2y = p1y + (s1y[e] - p1y) * tt;
+        const p3x = p0x + (s1x[a] - p0x) * tt, p3y = p0y + (s1y[a] - p0y) * tt;
+        const area = (p1x - p0x) * (p3y - p0y) - (p3x - p0x) * (p1y - p0y);
+        if (area < minArea && area > -minArea) continue;
         const bk = BK_BAND[bd].get(ci + lumLevel(lum * DEPTHF[bd]));
         bk.ensure(8);
         const buf = bk.buf; let n = bk.n;
-        const s0x = sxs[bd], s0y = sys[bd], s1x = sxs[bd + 1], s1y = sys[bd + 1];
-        const p0x = s0x[a], p0y = s0y[a], p1x = s0x[e], p1y = s0y[e], p2x = s1x[e], p2y = s1y[e], p3x = s1x[a], p3y = s1y[a];
-        const area = (p1x - p0x) * (p3y - p0y) - (p3x - p0x) * (p1y - p0y);
-        if (area < minArea && area > -minArea) continue;
         if (area >= 0) { buf[n++] = p0x; buf[n++] = p0y; buf[n++] = p1x; buf[n++] = p1y; buf[n++] = p2x; buf[n++] = p2y; buf[n++] = p3x; buf[n++] = p3y; }
         else { buf[n++] = p3x; buf[n++] = p3y; buf[n++] = p2x; buf[n++] = p2y; buf[n++] = p1x; buf[n++] = p1y; buf[n++] = p0x; buf[n++] = p0y; }
         bk.n = n;
@@ -566,10 +572,12 @@ function initAudio() {
   } catch (e) { AC = null; }
 }
 function setRustle(level) {
-  if (!AC || !rustle) return;
-  const now = AC.currentTime;
-  rustle.g.gain.setTargetAtTime(clamp(level, 0, 0.5), now, 0.05);
-  rustle.bp.frequency.setTargetAtTime(2200 + Math.random() * 2400, now, 0.04);
+  if (!AC || !rustle || !Number.isFinite(level)) return;
+  try {
+    const now = AC.currentTime;
+    rustle.g.gain.setTargetAtTime(clamp(level, 0, 0.5), now, 0.05);
+    rustle.bp.frequency.setTargetAtTime(2200 + Math.random() * 2400, now, 0.04);
+  } catch (e) { /* 音が出なくても進行は止めない */ }
 }
 function crinkle(vol) {
   if (!AC) return;
@@ -764,10 +772,11 @@ document.addEventListener('contextmenu', (e) => e.preventDefault());
 // ---------------------------------------------------------------- update
 const AUTO_START = 3.0;      // 何もしなくても少しずつ開く（60秒以内に必ず転機）
 const AUTO_RATE = 1 / 36;
-const MAX_RATE = 1 / 6.5;    // どんなに速く動かしても、ゆっくり開く
+const MAX_RATE = 1 / 8;      // どんなに速く動かしても、ゆっくり開く（最短 約8秒）
 const REVEAL_DUR = 7.5, TO_AFTER_DUR = 3.6, REPLAY_DELAY = 16;
 
 function update(dt) {
+  if (!(dt > 0)) return;
   S.t += dt; S.pt += dt;
   const ph = S.phase;
   if (ph === 'open') {
@@ -776,7 +785,8 @@ function update(dt) {
     const diff = S.target - S.open;
     let step = clamp(diff * 2.2 * dt, 0, MAX_RATE * dt);
     S.open = Math.min(1, S.open + step);
-    S.rate = lerp(S.rate, step / dt, 0.2);
+    S.rate = lerp(S.rate || 0, step / dt, 0.2);
+    if (!Number.isFinite(S.rate)) S.rate = 0;
     setRustle(Math.min(0.32, S.rate * 2.4));
     if (S.rate > 0.02 && Math.random() < S.rate * 0.9) crinkle(0.04 + Math.random() * 0.06);
     if (S.open >= 0.985) { S.phase = 'snap'; S.pt = 0; S.openAtSnap = S.open; pop(); setRustle(0); }
@@ -910,25 +920,33 @@ function drawHint(v) {
     const w = F / (F - Z);
     tips.push({ x: v.cx + X * w, y: v.cy - Y * w });
   }
-  const cyc = (S.t % 1.8) / 1.8;
-  const dist = MIN * 0.11 * easeInOut(cyc);
-  const a = show * Math.sin(Math.PI * clamp(cyc * 1.15, 0, 1));
-  const r0 = MIN * 0.034;
+  const cyc = (S.t % 2.0) / 2.0;
+  const mv = easeInOut(clamp((cyc - 0.15) / 0.6, 0, 1));
+  const dist = MIN * 0.13 * mv;
+  const a = show * smooth(cyc / 0.12) * (1 - smooth((cyc - 0.8) / 0.2));
+  const r0 = MIN * 0.036;
   for (let s = 0; s < 2; s++) {
     const tip = tips[s];
     const dir = s === 0 ? -1 : 1;
-    const x = tip.x + dir * (dist + MIN * 0.02), y = tip.y;
-    ctx.strokeStyle = 'rgba(90,64,40,' + (0.22 * a).toFixed(3) + ')';
-    ctx.lineWidth = 4;
-    ctx.beginPath(); ctx.arc(x + 1.5, y + 2, r0 * (1 + 0.25 * cyc), 0, TAU); ctx.stroke();
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r0 * 1.8);
-    g.addColorStop(0, 'rgba(255,255,255,' + (0.85 * a).toFixed(3) + ')');
-    g.addColorStop(0.5, 'rgba(255,255,255,' + (0.45 * a).toFixed(3) + ')');
-    g.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r0 * 1.8, 0, TAU); ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,' + (0.7 * a).toFixed(3) + ')';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath(); ctx.arc(x, y, r0 * (1 + 0.25 * cyc), 0, TAU); ctx.stroke();
+    const x = tip.x + dir * (dist + MIN * 0.015), y = tip.y;
+    // 指先のようなやわらかい丸（押している間は少し小さく）
+    const rr = r0 * (1 - 0.12 * (cyc > 0.12 && cyc < 0.8 ? 1 : 0));
+    // うしろの影
+    const sg = ctx.createRadialGradient(x + 3, y + 5, 0, x + 3, y + 5, rr * 1.7);
+    sg.addColorStop(0, 'rgba(80,56,36,' + (0.28 * a).toFixed(3) + ')');
+    sg.addColorStop(1, 'rgba(80,56,36,0)');
+    ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(x + 3, y + 5, rr * 1.7, 0, TAU); ctx.fill();
+    const g = ctx.createRadialGradient(x - rr * 0.25, y - rr * 0.3, 0, x, y, rr);
+    g.addColorStop(0, 'rgba(255,255,255,' + (0.97 * a).toFixed(3) + ')');
+    g.addColorStop(0.8, 'rgba(255,250,244,' + (0.9 * a).toFixed(3) + ')');
+    g.addColorStop(1, 'rgba(240,226,212,' + (0.85 * a).toFixed(3) + ')');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, rr, 0, TAU); ctx.fill();
+    // 引っぱる向きの小さな軌跡
+    if (mv > 0.05) {
+      ctx.strokeStyle = 'rgba(255,255,255,' + (0.55 * a).toFixed(3) + ')';
+      ctx.lineWidth = rr * 0.5; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(x - dir * dist * 0.9, y); ctx.lineTo(x - dir * rr * 0.6, y); ctx.stroke();
+    }
   }
 }
 
@@ -1020,7 +1038,7 @@ function render() {
 
 function drawReplayIcon() {
   const R = 0.06 * MIN;
-  const x = W - R * 1.9, y = H - R * 1.55;
+  const x = W / 2, y = H - R * 1.45;
   const a = smooth((S.afterT - REPLAY_DELAY) / 1.2);
   if (!replayIcon || replayIcon.R !== R) {
     const size = Math.ceil(R * 2.6 * DPR);
@@ -1097,17 +1115,22 @@ function frame(now) {
 }
 // 重いときは解像度と奥行き層を下げる
 // 直近 1 秒の平均フレーム間隔が 22ms を超えたら一段下げる（上げ直しはしない）
-const adapt = { acc: 0, n: 0, since: 0 };
+// （一時的な引っかかりで下げないよう、1秒ごとの中央値が 2 回続けて遅いときだけ）
+const adapt = { list: [], acc: 0, strikes: 0 };
 function adaptQuality(interval) {
   if (document.hidden || perf.frames < 30) return;
   // パチンと鳴る瞬間〜見せ場の頭では解像度を切り替えない
-  if (S.phase === 'snap' || (S.phase === 'reveal' && S.pt < 2.5)) { adapt.acc = adapt.n = 0; return; }
-  adapt.acc += Math.min(interval, 100); adapt.n++;
+  if (S.phase === 'snap' || (S.phase === 'reveal' && S.pt < 2.5)) { adapt.list.length = 0; adapt.acc = 0; return; }
+  adapt.list.push(interval); adapt.acc += Math.min(interval, 100);
   if (adapt.acc < 1000) return;
-  const avg = adapt.acc / adapt.n;
-  adapt.acc = adapt.n = 0;
-  perf.lastAvg = avg;
-  if (avg <= 22) return;
+  const sorted = adapt.list.slice().sort((x, y) => x - y);
+  const med = sorted[sorted.length >> 1];
+  adapt.list.length = 0; adapt.acc = 0;
+  perf.lastMedian = med;
+  if (med <= 22) { adapt.strikes = 0; return; }
+  if (++adapt.strikes < 2) return;
+  adapt.strikes = 0;
+  if (qualityDpr <= 1 && BANDS_K <= 2) return;
   perf.downgrades = (perf.downgrades || 0) + 1;
   if (qualityDpr > 1.5) { qualityDpr = Math.max(1.5, qualityDpr - 0.25); resize(); }
   else if (qualityDpr > 1.25) { qualityDpr = 1.25; resize(); }
@@ -1129,6 +1152,16 @@ window.__f86 = {
   S, perf, stats, DBG,
   get quality() { return { dpr: DPR, bands: BANDS_K, tier: tierName, N: main.N, benchCost: perf.benchCost }; },
   setOpen(v) { S.open = v; S.target = v; },
+  // 描画せずに時間だけ進める（タイムライン確認用）。転機に入った時刻を返す
+  simulate(sec, dragPerSec) {
+    let tSnap = null; const n = Math.round(sec * 60);
+    for (let i = 0; i < n; i++) {
+      if (dragPerSec) onDrag(dragPerSec / 60, 0, W / 2, H / 2);
+      update(1 / 60);
+      if (tSnap == null && S.phase !== 'open') tSnap = S.t;
+    }
+    return { tSnap, phase: S.phase, open: S.open };
+  },
   // 強制ラスタライズ込みで n フレーム描画して平均 ms を返す（性能確認用）
   bench(n) {
     const t0 = performance.now();
