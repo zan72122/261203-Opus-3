@@ -205,7 +205,9 @@
         const hue = RAIN[(Math.floor(row / 3) + hueShift) % RAIN.length];
         for (let k = 0; k < S.N; k++) {
           const th = phase + k * Math.PI * 2 / S.N + (row % 2) * (Math.PI / S.N);
-          items.push({ s: Math.sin(th), c: Math.cos(th), y: row * rowH + rowH / 2, hue: hue, alt: k & 1 });
+          // ひもの長さとたれ具合は段ごとに少しずつ違う (輪郭をふさふさに)
+          const hsh = ((row * 2654435761 + (k & 1) * 40503) >>> 0) % 1000 / 1000;
+          items.push({ s: Math.sin(th), c: Math.cos(th), y: row * rowH + rowH / 2, hue: hue, alt: k & 1, len: 0.84 + 0.2 * hsh, droop: 2 + hsh * 5 });
         }
       }
       items.sort((a, b) => a.c - b.c);
@@ -219,11 +221,17 @@
         const l = 40 + it.c * 18 + (it.alt ? 6 : 0);
         const sat = it.alt ? 78 : 92;
         // 布のひも (根元は細く、先は太くふわっと)
-        const x0 = it.s * 12, x1 = it.s * S.R * (0.94 + 0.06 * it.alt);
-        const yy = it.y + Math.abs(it.s) * 3;
+        const x0 = it.s * 12, x1 = it.s * S.R * Math.min(1, it.len);
+        const yy = it.y + Math.abs(it.s) * it.droop;
         x.strokeStyle = G.hsl(it.hue, sat, l);
-        x.lineWidth = rowH * 0.95;
-        x.beginPath(); x.moveTo(x0, it.y); x.lineTo(x1, yy); x.stroke();
+        x.lineWidth = rowH * 1.1;
+        x.beginPath(); x.moveTo(x0, it.y); x.quadraticCurveTo((x0 + x1) / 2, it.y, x1, yy); x.stroke();
+        // ひもの筋 (布の質感)
+        if (it.c > 0) {
+          x.strokeStyle = G.hsl(it.hue, sat, Math.max(10, l - 14), 0.5);
+          x.lineWidth = 0.8;
+          x.beginPath(); x.moveTo(x0 + it.s * 6, it.y + 1); x.quadraticCurveTo((x0 + x1) / 2, it.y + 1, x1, yy + 1); x.stroke();
+        }
         // 毛先のほつれ
         if (it.c > -0.5 && Math.abs(it.s) > 0.25) {
           x.strokeStyle = G.hsl(it.hue, 100, Math.min(90, l + 20), 0.75);

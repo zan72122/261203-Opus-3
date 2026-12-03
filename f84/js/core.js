@@ -77,17 +77,19 @@
   };
 
   // ---- 簡易パフォーマンス監視 (重ければ解像度を段階的に下げる) ----
-  G.perf = { acc: 0, n: 0, avg: 16.7, worst: 0, hist: [], adaptive: true, downgrades: 0 };
+  G.perf = { acc: 0, n: 0, avg: 16.7, worst: 0, hist: [], adaptive: true, downgrades: 0, cap30: 0 };
   G.perfSample = function (ms) {
     const p = G.perf;
     p.acc += ms; p.n++;
     if (ms > p.worst) p.worst = ms;
+    if (ms > 31 && ms < 36) p.cap30++; // 低電力モードなどで 30fps に固定されているときの間隔
     if (p.n >= 90) {
       p.avg = p.acc / p.n;
       p.hist.push(+p.avg.toFixed(2));
       if (p.hist.length > 40) p.hist.shift();
-      p.acc = 0; p.n = 0;
-      if (p.adaptive && p.avg > 21 && G.qualityScale > 0.62) {
+      const capped = p.cap30 > p.n * 0.8; // ほぼ全部が 33ms なら端末側の上限なので画質は下げない
+      p.acc = 0; p.n = 0; p.cap30 = 0;
+      if (p.adaptive && !capped && p.avg > 21 && G.qualityScale > 0.62) {
         G.qualityScale *= 0.85;
         p.downgrades++;
         if (G.qualityScale < 0.8) G.lowFx = true;

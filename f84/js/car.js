@@ -366,6 +366,8 @@
     x.fillStyle = lg(x, 0, -205, 0, -180, [[0, 'rgba(255,240,215,0.22)'], [1, 'rgba(255,240,215,0)']]);
     x.fillRect(-250, -205, 330, 25);
     x.restore();
+    // 輪郭のふちも泥で (ランプ類の色がはみ出さないように)
+    x.strokeStyle = 'rgba(84,58,32,0.9)'; x.lineWidth = 2.2; x.stroke(C.mudClip);
     // 窓は少しだけ薄く (ガラスの気配)
     x.save(); x.globalCompositeOperation = 'destination-out';
     x.globalAlpha = 0.1; x.fill(C.glass);
