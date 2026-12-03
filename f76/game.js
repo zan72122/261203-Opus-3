@@ -138,7 +138,7 @@ let BG = {};
 
 function computeLayout() {
   const jw = Math.min(W / 5.0, H * 0.25);
-  const jh = Math.min(H * 0.42, jw * 1.9);
+  const jh = Math.min(H * 0.42, jw * (W < H ? 2.4 : 1.9));
   const jarBottom = H - Math.max(12, H * 0.05);
   const jarTop = jarBottom - jh;
   const gap = (W - 4 * jw) / 5;
@@ -184,6 +184,10 @@ function computeLayout() {
       mg.addColorStop(k / 10, rgbs(...j.d.A.map(a => 255 * Math.exp(-a * kk))));
     }
     j.mulGrad = mg;
+    const scg = ctx.createLinearGradient(0, j.ly, 0, j.bottom);
+    const mm = j.d.mid, dd = j.d.deep;
+    scg.addColorStop(0, rgbs(mm[0], mm[1], mm[2], 0.5)); scg.addColorStop(1, rgbs(dd[0], dd[1], dd[2], 0.55));
+    j.scatGrad = scg;
     const sg = ctx.createLinearGradient(0, j.ly - j.lry, 0, j.ly + j.lry);
     const back = j.d.deep.map((c, i) => lerp(c, [236, 228, 214][i], 0.55));
     const front = j.d.deep.map(c => c * 0.8);
@@ -404,10 +408,12 @@ function buildSky() {
 }
 
 function buildPoleLayer() {
-  const c = mkCanvas(W * DPR, H * DPR), g = c.getContext('2d'); g.scale(DPR, DPR);
   const Cw = L.Cw, py = L.poleY, groundY = H * 0.9;
   const px0 = W / 2 - Cw / 2 - Math.max(40, W * 0.08), px1 = W / 2 + Cw / 2 + Math.max(40, W * 0.08);
   const pw = Math.max(10, Math.min(W, H) * 0.022);
+  const bx = Math.max(0, px0 - pw * 3), by = Math.max(0, py - pw * 3), bw = Math.min(W, px1 + pw * 8) - bx, bh = Math.min(H, groundY + pw * 2) - by;
+  const c = mkCanvas(bw * DPR, bh * DPR), g = c.getContext('2d'); g.scale(DPR, DPR); g.translate(-bx, -by);
+  c.box = [bx, by, bw, bh];
   // post shadows on grass
   for (const x of [px0, px1]) {
     const rg = g.createRadialGradient(x + pw * 2, groundY + 3, 0, x + pw * 2, groundY + 3, pw * 4);
@@ -481,11 +487,11 @@ function makeRodGeom(rng) {
   const creases = [];
   for (let i = 0; i < 13; i++) creases.push({ v: (rng() * 2 - 1) * 0.86, a: 0.06 + rng() * 0.12, f: 3 + rng() * 7, p: rng() * TAU, s0: 0.03 + rng() * 0.12, s1: 0.72 + rng() * 0.28 });
   const tails = [
-    { u: 0.74 + rng() * 0.06, len: 1.31 + rng() * 0.05 },
-    { u: 0.02 + rng() * 0.12, len: 1.39 + rng() * 0.04 },
-    { u: -0.66 - rng() * 0.06, len: 1.28 + rng() * 0.06 },
+    { u: 0.64 + rng() * 0.06, len: 1.31 + rng() * 0.04 },
+    { u: 0.0 + rng() * 0.1, len: 1.39 + rng() * 0.04 },
+    { u: -0.62 - rng() * 0.06, len: 1.28 + rng() * 0.05 },
   ];
-  const notches = [{ u: 0.42, s: 1.07 + rng() * 0.04 }, { u: -0.3, s: 1.09 + rng() * 0.04 }];
+  const notches = [{ u: 0.34, s: 1.2 + rng() * 0.04 }, { u: -0.3, s: 1.19 + rng() * 0.04 }];
   return { creases, tails, notches, sideN: [pnoise(9, rng), pnoise(9, rng)] };
 }
 
@@ -560,15 +566,14 @@ function rodPath() {
     [T[0].u * hw1, y0 + T[0].len * Lu], [Nn[0].u * hw1, y0 + Nn[0].s * Lu],
     [T[1].u * hw1, y0 + T[1].len * Lu], [Nn[1].u * hw1, y0 + Nn[1].s * Lu],
     [T[2].u * hw1, y0 + T[2].len * Lu], [-hwL, yb]];
-  // right side down to first corner (slightly convex drape)
-  p.quadraticCurveTo(hwR * 1.04, lerp(yb, pts[0][1], 0.55), pts[0][0], pts[0][1]);
-  for (let k = 1; k < pts.length; k++) {
-    const a = pts[k - 1], b = pts[k];
-    const up = b[1] < a[1];
-    // hem rising from a corner: concave towards the cloth; falling to a corner: slight drape
-    const cx = lerp(a[0], b[0], up ? 0.35 : 0.65), cy = up ? lerp(a[1], b[1], 0.85) : lerp(a[1], b[1], 0.15);
-    p.quadraticCurveTo(cx, cy, b[0], b[1]);
+  // soft hem: smooth curve through the corner/notch points (rounded corners like real cloth)
+  const all = [[hwR, yb]].concat(pts);
+  for (let k = 1; k < all.length - 1; k++) {
+    const c = all[k], n = all[k + 1];
+    const mx = (c[0] + n[0]) / 2, my = (c[1] + n[1]) / 2;
+    p.quadraticCurveTo(c[0], c[1], mx, my);
   }
+  p.lineTo(-hwL, yb);
   for (let i = N; i >= 1; i--) { const s = i / N; p.lineTo(-rodHalfW(s, -1), y0 + s * Lu); }
   p.closePath();
   return p;
@@ -699,8 +704,7 @@ function drawJarBack(j) {
 }
 function drawJarLiquid(j) {
   ctx.save(); ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = j.mulGrad; ctx.fill(j.liq); ctx.restore();
-  const m = j.d.mid;
-  ctx.fillStyle = rgbs(m[0], m[1], m[2], 0.22); ctx.fill(j.liq);
+  ctx.fillStyle = j.scatGrad; ctx.fill(j.liq);
   // surface
   ctx.fillStyle = j.surfGrad; ctx.fill(j.surf);
   const t = R.T;
@@ -871,7 +875,7 @@ TexGen.prototype.rows = function (y0, y1) {
       }
       // shading: creases, relief, grain, weave
       const lo1 = noise2(P.g1, P.G1, x + 0.02, y + 0.02), lo2 = noise2(P.g1, P.G1, x - 0.02, y - 0.02);
-      let sh = 1 + crease[ai] * (r < 0.12 ? r / 0.12 : 1) * (1 + 1.5 * Math.max(0, 0.35 - r)) + (lo1 - lo2) * 0.45 + (lo1 - 0.5) * 0.02;
+      let sh = 1 + crease[ai] * (r < 0.12 ? r / 0.12 : 1) * (1 + 1.5 * Math.max(0, 0.35 - r)) + (lo1 - lo2) * 0.18 + (lo1 - 0.5) * 0.02;
       const hsh = ((px * 73856093) ^ (py * 19349663)) & 1023;
       sh += (hsh / 1023 - 0.5) * 0.04;
       if (wv) sh -= ((px % 3) === 0 ? 0.018 : 0) + ((py % 3) === 0 ? 0.018 : 0);
@@ -1068,7 +1072,7 @@ function toUntie() {
   // prepare textures now (low res sync, high res chunked)
   R.genLow = new TexGen(256, R.pat, R.dips);
   R.texLow = R.genLow.canvas;
-  R.gen = new TexGen(texSizeFor(), R.pat, R.dips);
+  R.gen = null; R.genWant = true;
   R.texLevels = null;
 }
 function popBand() {
@@ -1099,7 +1103,7 @@ function updUntie(dt) {
 // ---------------------------------------------------------------- phases: lay / bloom
 function toLay() { R.phase = 'lay'; R.pt = 0; SFX.soft(); initBloom(); }
 function initBloom() {
-  const rng = mkRng(R.seed ^ 0x1234567), M = 40;
+  const rng = mkRng(R.seed ^ 0x1234567), M = 32;
   const jit = new Float32Array(M * 4), shd = new Float32Array(M);
   for (let i = 0; i < jit.length; i++) jit[i] = rng() * 2 - 1;
   for (let i = 0; i < M; i++) shd[i] = rng() * 2 - 1;
@@ -1344,14 +1348,14 @@ function hangFold(u, ph, wind) {
 function drawHangCloth() {
   const h = R.hg, { side, x0, y0, fm } = hangGeom();
   const tex = pickTex(side * DPR), T = tex.width;
-  const n = Math.round(clamp(side / 6, 40, 150)), sw = T / n;
+  const n = Math.round(clamp(side / 10, 32, 100)), sw = T / n;
   const { lg, dg } = hangGrads(T);
   const ph = h.ph, wind = h.wind;
   const X = new Float32Array(n + 1), Y = new Float32Array(n + 1), SH = new Float32Array(n + 1), HS = new Float32Array(n + 1);
   const pins = [0.04, 0.5, 0.96];
   for (let i = 0; i <= n; i++) {
     const u = i / n;
-    X[i] = x0 + side * u - fm * side * 0.022 * wind * Math.sin(2 * (2 * Math.PI * 1.15 * u - ph)) * Math.min(1, u * 8, (1 - u) * 8);
+    X[i] = x0 + side * u - fm * side * 0.035 * wind * Math.sin(2 * (2 * Math.PI * 1.15 * u - ph)) * Math.min(1, u * 8, (1 - u) * 8);
     let sag = 0;
     if (u > pins[0] && u < pins[1]) sag = Math.sin(Math.PI * (u - pins[0]) / (pins[1] - pins[0]));
     else if (u > pins[1] && u < pins[2]) sag = Math.sin(Math.PI * (u - pins[1]) / (pins[2] - pins[1]));
@@ -1375,9 +1379,9 @@ function drawHangCloth() {
     const sx = i * sw, ww = Math.min(sw + ov, T - sx);
     ctx.drawImage(tex, sx, 0, ww, T, 0, 0, ww, T);
     if (fm > 0.01) {
-      const sl = hangFold(u, ph, wind) * 0.3 * fm;
-      const sh = clamp(sl, -0.42, 0.32) - 0.04 * fm;
-      if (Math.abs(sh) > 0.008) {
+      const sl = hangFold(u, ph, wind) * 0.5 * fm;
+      const sh = clamp(sl, -0.5, 0.36) - 0.05 * fm;
+      if (Math.abs(sh) > 0.03) {
         ctx.globalAlpha = Math.abs(sh); ctx.fillStyle = sh > 0 ? lg : dg;
         ctx.fillRect(0, 0, ww, T); ctx.globalAlpha = 1;
       }
@@ -1428,14 +1432,14 @@ function drawHangScene() {
   const h = R.hg, m = h.m;
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   if (m < 1) drawTopTable();
-  if (m > 0) {
+  if (m > 0 && !DBG.noSky) {
     ctx.globalAlpha = m; ctx.drawImage(BG.sky, 0, 0, W, H);
     for (const c of BG.clouds) ctx.drawImage(c.c, c.x, c.y, c.w, c.h);
-    ctx.drawImage(BG.pole, 0, 0, W, H);
+    const pb = BG.pole.box; ctx.drawImage(BG.pole, pb[0], pb[1], pb[2], pb[3]);
     ctx.globalAlpha = 1;
   }
-  drawHangCloth();
-  if (m > 0) { ctx.globalAlpha = m; drawGrass(); ctx.globalAlpha = 1; }
+  if (!DBG.noCloth) drawHangCloth();
+  if (m > 0 && !DBG.noGrass) { ctx.globalAlpha = m; drawGrass(); ctx.globalAlpha = 1; }
   drawSparks();
   drawRestartBtn(h.btn);
 }
@@ -1591,6 +1595,7 @@ document.addEventListener('gesturestart', e => e.preventDefault());
 document.addEventListener('contextmenu', e => e.preventDefault());
 
 // ---------------------------------------------------------------- loop
+const DBG = {};
 const STATS = { frames: 0, avgDt: 16.7, avgWork: 0, maxWork: 0, lowered: 0, slowAcc: 0 };
 function update(dt) {
   R.T += dt; R.pt += dt; R.idle += dt;
@@ -1606,6 +1611,7 @@ function update(dt) {
   if (R.phase === 'dip' || R.phase === 'untie' || R.phase === 'lay') updRod(dt);
   updParticles(dt);
   if (R.genLow && !R.genLow.done) R.genLow.step(R.phase === 'lay' ? 1e9 : 6);
+  else if (R.genWant) { R.genWant = false; R.gen = new TexGen(texSizeFor(), R.pat, R.dips); }
   else if (R.gen && !R.gen.done) {
     const busy = R.phase === 'bloom' ? 5 : 7;
     if (R.gen.step(busy)) R.texLevels = mipChain(R.gen.canvas);
@@ -1641,6 +1647,7 @@ function frame(now) {
   if (dt <= 0) return; if (dt > 0.05) dt = 0.05;
   const t0 = performance.now();
   update(dt); draw();
+  if (DBG.sync) ctx.getImageData(0, 0, 1, 1);
   const work = performance.now() - t0;
   STATS.frames++; STATS.avgDt += (dt * 1000 - STATS.avgDt) * 0.05; STATS.avgWork += (work - STATS.avgWork) * 0.05;
   if (work > STATS.maxWork) STATS.maxWork = work;
@@ -1661,14 +1668,14 @@ requestAnimationFrame(frame);
 // test hooks (no UI)
 window.__f76 = {
   get phase() { return R.phase; }, get T() { return R.T; }, get R() { return R; }, stats: STATS,
-  get dpr() { return DPR; }, get size() { return [W, H]; }, get BG() { return BG; },
+  DBG, get dpr() { return DPR; }, get size() { return [W, H]; }, get BG() { return BG; },
   texReady() { return !!R.texLevels; },
   // debug: set dyes instantly and jump to a phase ('untie' | 'bloom' | 'reveal' | 'hang')
   jump(dyes, phase, p) {
     R.dips = []; R.busy = null;
     dyes.forEach((ji, k) => R.dips.push({ j: ji, A: DYES[ji].A, k, front: R.bands[k].s + 0.004, level: 0, wicking: false }));
     toUntie();
-    R.genLow.step(1e9); R.gen.step(1e9); R.texLevels = mipChain(R.gen.canvas);
+    R.genLow.step(1e9); R.genWant = false; R.gen = new TexGen(texSizeFor(), R.pat, R.dips); R.gen.step(1e9); R.texLevels = mipChain(R.gen.canvas);
     if (phase === 'untie') return;
     R.bands.forEach(b => { b.popT = -5; b.pinch = 0; });
     toLay(); toBloom();
