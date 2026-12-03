@@ -34,20 +34,30 @@
     return !(x >= l.ca && x <= l.cb && l.cb > l.ca);
   };
 
-  // generic billboard strip: img spec {L,H,iw,ih}; z world depth; [xa,xb] world; offset metres; sway px; height scale
-  FD.billboard = function (ctx, img, spec, z, xa, xb, offset, sway, hk) {
+  // generic billboard strip: img spec {L,H,iw,ih,top?}; z world depth; [xa,xb] world; offset metres; sway px; height scale;
+  // yCut (optional): screen y below which the strip is hidden by a nearer opaque row, so it is not drawn there
+  FD.billboard = function (ctx, img, spec, z, xa, xb, offset, sway, hk, yCut) {
     const dz = z - cam.z;
     if (dz < 0.5) return 0;
     const s = cam.f / dz;
     const yG = cam.yH + cam.y * s;
     const hp = spec.H * s * (hk || 1);
     if (yG - hp > cam.H || yG < cam.yH - 2) return 0;
+    // source rows actually drawn: skip empty headroom at the top and the occluded part at the bottom
+    const ih = spec.ih;
+    const v0 = spec.top ? Math.floor(spec.top * ih) : 0;
+    let v1 = ih;
+    if (yCut !== undefined) {
+      v1 = Math.min(ih, Math.ceil(((yCut - (yG - hp)) / hp) * ih) + 2);
+      if (v1 <= v0 + 1) return 0;
+    }
+    const y0 = yG - hp + (v0 / ih) * hp, hh = ((v1 - v0) / ih) * hp;
     const wx0 = cam.x + (0 - cam.cx - sway - 4) / s;
     const wx1 = cam.x + (cam.W - cam.cx - sway + 4) / s;
     let a = xa > wx0 ? xa : wx0;
     const b = xb < wx1 ? xb : wx1;
     if (a >= b) return 0;
-    const L = spec.L, iw = spec.iw, ih = spec.ih;
+    const L = spec.L, iw = spec.iw;
     let n = 0;
     while (a < b - 1e-4) {
       let u = (a + offset) % L;
@@ -61,7 +71,7 @@
       if (su + sw > iw) sw = iw - su;
       if (sw >= 0.5) {
         const dx = cam.cx + (a - cam.x) * s + sway;
-        ctx.drawImage(img, su, 0, sw, ih, dx, yG - hp, (e - a) * s + 0.6, hp);
+        ctx.drawImage(img, su, v0, sw, v1 - v0, dx, y0, (e - a) * s + 0.6, hh);
         n++;
       }
       a = e;
@@ -127,10 +137,31 @@
       const sway = (0.035 + 0.03 * FD.wind) * Math.sin(1.9 * t + z * 0.83 + Math.sin(z * 0.37)) * (cam.f / dz) + w * 0.025 * (cam.f / dz);
       const hk = 1 - 0.035 * (w * 0.5 + 0.5);
       const img = W.imgs[vi];
-      if (!hasCut) calls += FD.billboard(ctx, img, W, z, WL.X0, WL.X1, off, sway, hk);
+      // occlusion: the next row drawn in front (same lane, so same uncut range) hides our lower part
+      let yCut;
+      const kn = k - stride;
+      if (kn >= 0 && Math.floor(kn / (WL.LW / ROW)) === li) {
+        const dzn = dz - stride * ROW;
+        if (dzn >= 0.6 && !(cam.f / dzn > 400 && cam.y < 2)) {
+          const wn = waveAt(z - stride * ROW, t);
+          const sn = cam.f / dzn;
+          yCut = cam.yH + (cam.y - W.opaque * (1 - 0.035 * (wn * 0.5 + 0.5))) * sn;
+        }
+      }
+      const edge = 12 / (cam.f / dz); // uncropped sliver at range ends, where rows sway past each other
+      const wheat = (xa, xb) => {
+        if (yCut === undefined || xb - xa < 3 * edge) {
+          calls += FD.billboard(ctx, img, W, z, xa, xb, off, sway, hk);
+          return;
+        }
+        calls += FD.billboard(ctx, img, W, z, xa, xa + edge, off, sway, hk);
+        calls += FD.billboard(ctx, img, W, z, xa + edge, xb - edge, off, sway, hk, yCut);
+        calls += FD.billboard(ctx, img, W, z, xb - edge, xb, off, sway, hk);
+      };
+      if (!hasCut) wheat(WL.X0, WL.X1);
       else {
-        if (l.ca > WL.X0) calls += FD.billboard(ctx, img, W, z, WL.X0, l.ca, off, sway, hk);
-        if (l.cb < WL.X1) calls += FD.billboard(ctx, img, W, z, l.cb, WL.X1, off, sway, hk);
+        if (l.ca > WL.X0) wheat(WL.X0, l.ca);
+        if (l.cb < WL.X1) wheat(l.cb, WL.X1);
       }
     }
     while (it < items.length) calls += drawItem(ctx, items[it++], t, WR);

@@ -233,10 +233,10 @@
     let n;
     if (cutting) {
       // dust along the cutter bar & reel
-      n = poisson(dt * 20 * (1 + G.boost * 0.5));
+      n = poisson(dt * 10 * (1 + G.boost * 0.5));
       for (let i = 0; i < n; i++) {
         F.xLocal(comb, [4.0 + rnd() * 0.5, 0.3 + rnd() * 1.0, (rnd() * 2 - 1) * 4.0], W);
-        fx.add('dust', W[0], W[1], W[2], vx * 0.4, 0.3 + rnd() * 0.4, vz * 0.4, 2.0 + rnd(), 0.5 + rnd() * 0.6, { grow: 0.8, alpha: 0.17 });
+        fx.add('dust', W[0], W[1], W[2], vx * 0.4, 0.3 + rnd() * 0.4, vz * 0.4, 2.0 + rnd(), 0.5 + rnd() * 0.6, { grow: 0.6, alpha: 0.21 });
       }
       n = poisson(dt * 40);
       for (let i = 0; i < n; i++) {
@@ -260,11 +260,11 @@
         const r = rot(-1.2 - rnd(), (rnd() - 0.5) * 0.8);
         fx.add('straw', W[0], W[1], W[2], vx * 0.6 + r[0], -0.3, vz * 0.6 + r[1], 1.1, 0.14 + rnd() * 0.18);
       }
-      n = poisson(dt * 9 * k);
+      n = poisson(dt * 5 * k);
       for (let i = 0; i < n; i++) {
         F.xLocal(comb, [-5.8 - rnd(), 0.8 + rnd() * 0.6, (rnd() * 2 - 1) * 1.5], W);
         const r = rot(-1.8, (rnd() - 0.5) * 3);
-        fx.add('dust', W[0], W[1], W[2], vx * 0.3 + r[0], 0.4, vz * 0.3 + r[1], 3.2 + rnd(), 0.9 + rnd() * 0.6, { grow: 1.4, alpha: 0.26 });
+        fx.add('dust', W[0], W[1], W[2], vx * 0.3 + r[0], 0.4, vz * 0.3 + r[1], 3.2 + rnd(), 0.9 + rnd() * 0.6, { grow: 1.0, alpha: 0.32 });
       }
     }
     // exhaust

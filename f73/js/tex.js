@@ -6,7 +6,8 @@
   const PPM = 128; // pixels per metre in row textures
 
   // ----- standing wheat: billboard row, 16 m long x 1.25 m tall -----
-  T.WHEAT = { L: 16, H: 1.25, iw: 16 * PPM, ih: Math.round(1.25 * PPM), imgs: [] };
+  // top: empty headroom fraction (not drawn); opaque: height (m) below which every pixel is opaque
+  T.WHEAT = { L: 16, H: 1.25, iw: 16 * PPM, ih: Math.round(1.25 * PPM), imgs: [], top: 0.14, opaque: 0.55 };
   function makeWheat(variant, seed) {
     const W = T.WHEAT.iw, H = T.WHEAT.ih;
     const c = F.canvas(W, H);
