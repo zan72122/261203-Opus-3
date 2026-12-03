@@ -62,6 +62,8 @@
   let fr = { opL: 0, opR: 0, opT: 0, opB: 0, valB: 0 };
 
   function mk(w, h) { return TX.mk(w, h); }
+  function free(c) { if (c) { c.width = 1; c.height = 1; } }
+  function freeTex(t) { for (const k in t) for (const m of t[k].mips) free(m); }
 
   function layout() {
     const vw = Math.max(1, window.innerWidth), vh = Math.max(1, window.innerHeight);
@@ -74,7 +76,8 @@
     F = Math.min(W * d0 / 15.4, H / (botS - topS));
     CX = W / 2; HY = H / 2 - F * (topS + botS) / 2;
     const ppm = clamp(Math.round(F / 21 / 8) * 8, 40, 136);
-    if (!T || Math.abs(ppm - ppmBuilt) / ppmBuilt > 0.18) { T = TX.build(ppm); ppmBuilt = ppm; }
+    // 解像度を下げた時は作り直さない（ミップがあるので高解像のままで良い）
+    if (!T || ppm > ppmBuilt * 1.18 || ppm < ppmBuilt * 0.5) { if (T) freeTex(T); T = TX.build(ppm); ppmBuilt = ppm; }
     if (!SPR) SPR = TX.sprites();
     if (!CURT) CURT = TX.curtainMips(720, 720);
     if (!VEL) VEL = TX.velvet();
@@ -109,6 +112,7 @@
     const y1 = Math.min(H, Math.ceil(fr.opB + (F / 15.2) * 0.4 * CAM.y / 1) + 2);
     P(0, 0, -2.4); const yb = Math.min(H, Math.ceil(PY) + 2);
     bgRect = [x0, y0, x1 - x0, Math.max(y1, yb) - y0];
+    free(stageBg);
     stageBg = mk(bgRect[2], bgRect[3]);
     const g = stageBg.getContext('2d');
     g.translate(-x0, -y0);
@@ -155,6 +159,7 @@
 
   // ---------------- 額縁・客席（静的レイヤー） ----------------
   function buildFrame() {
+    free(frameLit); free(frameDim);
     frameLit = mk(W, H); frameDim = mk(W, H);
     const g = frameLit.getContext('2d');
     const k0 = F / -CAM.z;
@@ -237,6 +242,35 @@
           g.ellipse(cx + sx * s * (2.0 + i * 0.75), cy + s * 0.25, s * 0.42, s * 0.14, sx * 0.25, 0, TAU); g.fill();
         }
       }
+    }
+    // 縦長画面では客席の天井とシャンデリアが見える
+    const crestTop = Y(9.4);
+    if (crestTop > H * 0.1) {
+      const cxh = CX, s = Math.min(crestTop * 0.5, W * 0.2), cyh = crestTop * 0.5;
+      g.strokeStyle = 'rgba(200,160,80,0.35)'; g.lineWidth = Math.max(1, s * 0.015);
+      for (let i = 0; i < 8; i++) { const r = s * (1.6 + i * 0.5); g.beginPath(); g.ellipse(cxh, -r * 0.15, r, r * 0.35, 0, 0, PI); g.stroke(); }
+      g.strokeStyle = '#8a6a2a'; g.lineWidth = Math.max(1, s * 0.02);
+      g.beginPath(); g.moveTo(cxh, 0); g.lineTo(cxh, cyh - s * 0.35); g.stroke();
+      const gold = g.createLinearGradient(cxh - s, 0, cxh + s, 0);
+      gold.addColorStop(0, '#6b4810'); gold.addColorStop(0.5, '#f5dc8a'); gold.addColorStop(1, '#6b4810');
+      g.fillStyle = gold;
+      g.beginPath(); g.ellipse(cxh, cyh, s * 0.12, s * 0.3, 0, 0, TAU); g.fill();
+      for (const tier of [[0.0, 0.85, 10], [-0.3, 0.55, 7]]) {
+        const ty = cyh + tier[0] * s, rr = tier[1] * s;
+        g.strokeStyle = gold; g.lineWidth = Math.max(1, s * 0.03);
+        g.beginPath(); g.ellipse(cxh, ty, rr, rr * 0.22, 0, 0, TAU); g.stroke();
+        for (let i = 0; i < tier[2]; i++) {
+          const a = i / tier[2] * TAU, x = cxh + Math.cos(a) * rr, y = ty + Math.sin(a) * rr * 0.22;
+          g.fillStyle = 'rgba(255,240,200,0.95)'; g.fillRect(x - s * 0.015, y - s * 0.12, s * 0.03, s * 0.1);
+          const q = g.createRadialGradient(x, y - s * 0.15, 0, x, y - s * 0.15, s * 0.16);
+          q.addColorStop(0, 'rgba(255,236,170,0.95)'); q.addColorStop(1, 'rgba(255,220,140,0)');
+          g.fillStyle = q; g.beginPath(); g.arc(x, y - s * 0.15, s * 0.16, 0, TAU); g.fill();
+          g.fillStyle = 'rgba(230,240,255,0.8)'; g.beginPath(); g.arc(x, y + s * 0.07, s * 0.018, 0, TAU); g.fill();
+        }
+      }
+      const q = g.createRadialGradient(cxh, cyh, 0, cxh, cyh, s * 1.6);
+      q.addColorStop(0, 'rgba(255,220,150,0.25)'); q.addColorStop(1, 'rgba(255,220,150,0)');
+      g.fillStyle = q; g.beginPath(); g.arc(cxh, cyh, s * 1.6, 0, TAU); g.fill();
     }
     // 舞台の前面と奈落・オーケストラピット
     const lipPts = [];
@@ -850,6 +884,22 @@
     pool(0, 3.0, 6.5, '255,215,170', 0.08 * L.pal);
     ctx.globalCompositeOperation = 'source-over';
   }
+  // 大理石の床に映る金の街灯の玉（つや）
+  function reflections() {
+    const a = 0.35 + 0.65 * L.pal;
+    if (camLz < 0.5) return;
+    ctx.globalCompositeOperation = 'lighter';
+    for (const o of OB) {
+      if (o.k !== 'gpost') continue;
+      for (const gp of [[-0.3, 2.5], [0.3, 2.5], [0, 2.7]]) {
+        const k = PL(o.cx + gp[0], -gp[1], o.cz);
+        const r = k * 0.32;
+        ctx.globalAlpha = 0.22 * a;
+        ctx.drawImage(SPR.white, PX - r * 0.6, PY - r * 1.6, r * 1.2, r * 3.2);
+      }
+    }
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+  }
   function shadows() {
     ctx.fillStyle = 'rgba(0,0,0,0.28)';
     for (const o of OB) {
@@ -888,8 +938,8 @@
     ctx.globalCompositeOperation = 'lighter';
     const g = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, s.r);
     g.addColorStop(0, 'rgba(255,248,230,' + (0.2 * a).toFixed(3) + ')');
-    g.addColorStop(0.72, 'rgba(255,240,215,' + (0.15 * a).toFixed(3) + ')');
-    g.addColorStop(0.9, 'rgba(255,235,205,' + (0.06 * a).toFixed(3) + ')');
+    g.addColorStop(0.82, 'rgba(255,240,215,' + (0.17 * a).toFixed(3) + ')');
+    g.addColorStop(0.92, 'rgba(255,235,205,' + (0.06 * a).toFixed(3) + ')');
     g.addColorStop(1, 'rgba(255,235,205,0)');
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, TAU); ctx.fill();
     ctx.globalCompositeOperation = 'source-over';
@@ -1022,6 +1072,11 @@
   }
 
   // ---------------- 幕・フットライト・額縁 ----------------
+  function curtainGap() {   // 幕が閉じている間は隙間だけ描く
+    if (S.curtain >= 0.999) return null;
+    const k = F / (0.3 - CAM.z), w = lerp(7.2, 1.05, easeIO(S.curtain)) * k;
+    return [CX - 7.15 * k + w - 2, CX + 7.15 * k - w + 2, HY + CAM.y * k - 2];
+  }
   function drawCurtains() {
     const p = easeIO(S.curtain);
     const wv = lerp(7.2, 1.05, p);
@@ -1080,15 +1135,21 @@
   // ---------------- 盆のふちの誘い（タップのヒント） ----------------
   function drawHint() {
     if (L.hint < 0.01) return;
-    const t = S.t;
+    const t = S.t, pulse = 0.5 + 0.5 * Math.sin(t * 3.2);
     ctx.globalCompositeOperation = 'lighter';
-    const n = 14;
-    for (let i = 0; i < n; i++) {
-      const a = t * 1.2 + i / n * 0.9;
-      const k = P(DC.x + DR * Math.cos(a), 0.02, DC.z + DR * Math.sin(a));
-      if (DC.z + DR * Math.sin(a) > 7) continue;
-      ctx.globalAlpha = L.hint * (i / n) * 0.8;
-      const r = k * 0.45; ctx.drawImage(SPR.gold, PX - r, PY - r * 0.6, r * 2, r * 1.2);
+    // 盆の継ぎ目がふわっと光って「ここが回る」と伝える
+    ctx.strokeStyle = 'rgba(255,205,110,' + (L.hint * (0.14 + 0.2 * pulse)).toFixed(3) + ')';
+    ctx.lineWidth = (5 + 6 * pulse) * SC; ctx.stroke(discPath);
+    ctx.strokeStyle = 'rgba(255,240,200,' + (L.hint * (0.3 + 0.3 * pulse)).toFixed(3) + ')';
+    ctx.lineWidth = 1.6 * SC; ctx.stroke(discPath);
+    // 光の粒が盆のふちを回る
+    for (let i = 0; i < 12; i++) {
+      const a = -t * 1.35 + i * 0.06 + PI * 0.5;
+      const k = P(DC.x + DR * Math.cos(a), 0.03, DC.z + DR * Math.sin(a));
+      const f = 1 - i / 12;
+      ctx.globalAlpha = L.hint * f * 0.9;
+      const r = k * (0.16 + 0.22 * f);
+      ctx.drawImage(i === 0 ? SPR.star : SPR.gold, PX - r, PY - r, r * 2, r * 2);
     }
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   }
@@ -1106,17 +1167,17 @@
     switch (S.phase) {
       case 'curtain':
         mixState(LS.street, LS.street, 0);
-        if (S.curtain >= 1) { S.phase = 'street'; S.idle = 0; if (S.queued) startTurn(); }
+        if (S.curtain >= 1) { S.phase = 'street'; S.idle = 0; }
         break;
       case 'street': {
         S.idle += dt;
         mixState(LS.street, LS.street, 0);
         // しばらく触らなければ、盆がほんの少し揺れて「回るよ」と誘う
-        const h = S.idle > 4 ? 1 : 0;
+        const h = S.idle > 3 ? 1 : 0;
         L.hint += (h - L.hint) * (1 - Math.exp(-dt * 2));
-        const wig = S.idle > 4 ? Math.sin((S.idle - 4) * 1.6) * 0.022 * Math.min(1, (S.idle - 4) / 2) : 0;
+        const wig = S.idle > 3 ? Math.sin((S.idle - 3) * 1.6) * 0.03 * Math.min(1, (S.idle - 3) / 2) : 0;
         setTheta(wig);
-        if (S.t >= AUTO_START) startTurn();
+        if (S.t >= AUTO_START || (S.queued && S.idle > 1.5)) startTurn();
         break;
       }
       case 'turning': {
@@ -1173,11 +1234,13 @@
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'low';
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
     glows.length = 0;
+    const cg = curtainGap();
+    if (cg) { ctx.save(); ctx.beginPath(); ctx.rect(cg[0], 0, cg[1] - cg[0], cg[2]); ctx.rect(0, cg[2], W, H - cg[2]); ctx.clip(); }
     PT('clear');
     drawCyc();
     drawGlows(); PT('cyc');
     drawFloor(); PT('floor');
-    floorLight(); PT('floorLight');
+    floorLight(); reflections(); PT('floorLight');
     shadows(); PT('shadows');
     drawHint();
     sortObjects(); PT('sort');
@@ -1186,6 +1249,7 @@
     drawConf();
     drawDust(dt); PT('fx');
     drawSunBeam(); PT('sunbeam');
+    if (cg) ctx.restore();
     drawCurtains(); PT('curtains');
     drawFootlights(false);
     drawFrame(); PT('frame');

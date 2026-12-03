@@ -317,9 +317,9 @@ window.TX = (function () {
       const x = R() * W, y = 1.6 + R() * (H - 1.6), r = 0.006 + R() * R() * 0.028;
       g.fillStyle = 'rgba(255,' + (235 + R() * 20 | 0) + ',' + (210 + R() * 45 | 0) + ',' + (0.45 + R() * 0.55).toFixed(2) + ')';
       g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
-      if (r > 0.022 && stars.length < 70) stars.push([x, y]);
+      if (r > 0.024 && stars.length < 40) stars.push([x, y]);
     }
-    for (let i = 0; i < 26; i++) stars.push([0.3 + R() * 9.4, 3.2 + R() * 4]);
+    for (let i = 0; i < 16; i++) stars.push([0.3 + R() * 9.4, 3.2 + R() * 4]);
     // 月
     const mx = 1.7, my = 6.25;
     g.fillStyle = RG(g, mx, my, 0.2, mx, my, 1.5, [[0, 'rgba(255,245,210,0.35)'], [1, 'rgba(255,245,210,0)']]);
