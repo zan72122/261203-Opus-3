@@ -529,9 +529,17 @@
     });
     return best;
   }
-  function tapMold(i) {
-    S.moldFx = { slot: i, t: 0, done: false };
+  function tapMold(i, target) {
+    S.moldFx = { slot: i, t: 0, done: false, target };
+    if (!target) S.swappedSelf = true;
     A.swap();
+  }
+  // from the 2nd round, a child who never swapped a mold gets shown that it can be done
+  const DEMO = [null, [1, 'duck'], [0, 'cat']];
+  function demoSwap() {
+    const d = DEMO[S.round];
+    if (S.phase !== 'pick' || !d || S.swappedSelf || S.demoRound === S.round || !moldAllowed()) return null;
+    return d;
   }
   function updateMoldFx(dt) {
     const fx = S.moldFx;
@@ -541,7 +549,7 @@
       fx.done = true;
       const m = F.MOLDS[fx.slot];
       const k = F.SHAPE_ORDER.indexOf(m.type);
-      const next = F.SHAPE_ORDER[(k + 1) % F.SHAPE_ORDER.length];
+      const next = fx.target || F.SHAPE_ORDER[(k + 1) % F.SHAPE_ORDER.length];
       F.MOLDS[fx.slot] = F.makeMold(next, m.cx, m.cy);
       S.platJob = platenJob();
       note('mold:' + next);
@@ -1176,6 +1184,12 @@
     if (S.motorBroken) { const p = camM.p(-0.22, G.baseY0, -0.22); return { x: p[0], y: p[1], kind: 'tap' }; }
     const ph = S.phase;
     if (ph === 'pick') {
+      const d = demoSwap();
+      if (d) {
+        const m = F.MOLDS[d[0]];
+        const p = camM.p(m.cx, m.cy, m.h);
+        return { x: p[0], y: p[1], kind: 'tap' };
+      }
       const n = remainingColors().length;
       const k = Math.floor(n / 2);
       const pts = stackSheetPts(k, n);
@@ -1242,7 +1256,12 @@
     if (S.knob && S.knob.state === 'table') { reattachKnob(); return; }
     if (S.motorBroken) { fixTap(); return; }
     switch (S.phase) {
-      case 'pick': pickSheet(-1); break;
+      case 'pick': {
+        const d = demoSwap();
+        if (d) { S.demoRound = S.round; tapMold(d[0], d[1]); }
+        else pickSheet(-1);
+        break;
+      }
       case 'ready':
         if (S.frameZ > 0.45 && S.temp < 0.6 && S.lidP > 0.9) { closeLid(); S.autoClosed = true; }
         else if (S.frameZ > 0.003) moveFrame(0);
