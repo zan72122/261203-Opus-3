@@ -1856,6 +1856,7 @@
       else if (kind === 'sleepyBird') { tone(now, 1800, 1500, 0.12, 0.02, 'sine', -0.6); tone(now + 0.3, 1600, 1300, 0.14, 0.015, 'sine', -0.6); }
       else if (kind === 'observe') { [784, 988, 1175].forEach((f, i) => bell(now + i * 0.1, f, 0.02)); }
       else if (kind === 'owl') { tone(now, 400, 370, 0.28, 0.035, 'sine', -0.4); tone(now + 0.45, 400, 360, 0.4, 0.035, 'sine', -0.4); }
+      else if (kind === 'burner') { noise(now, 0.5, 0.08, 300, 0.6, 'lowpass'); tone(now, 120, 90, 0.4, 0.02, 'triangle', 0); }
       else if (kind === 'yawn') { tone(now, 440, 300, 0.7, 0.025, 'triangle', 0); }
       else if (kind === 'award') { bell(now, 1568, 0.025); bell(now + 0.12, 2093, 0.02); }
       else if (kind === 'star') { bell(now, [784, 880, 988, 1175, 1319, 1568, 1760, 1976, 2349][Math.min(8, star | 0)], 0.03); }
@@ -1890,7 +1891,7 @@
   // ------------------------------------------------------- album (saved)
   const SAVE_KEY = 'f77.eclipse.album.v1';
   const RESULT_IDS = ['great', 'normal', 'short', 'cloudy', 'missed', 'sleep', 'flicker',
-    'moonHome', 'picnic', 'glare', 'observe', 'cloudAway', 'cloudBreak', 'rainbow', 'photo', 'constellation', 'lights', 'birds'];
+    'moonHome', 'picnic', 'glare', 'observe', 'cloudAway', 'cloudBreak', 'rainbow', 'photo', 'constellation', 'lights', 'birds', 'balloon'];
   function freshAlbum() { return { found: {}, runs: 0, best: 0, moonTouched: false, cloudTouched: false, endings: {}, photos: [] }; }
   function loadAlbum() {
     let a = null;
@@ -1930,6 +1931,81 @@
       const np = rnd() < 0.6 ? 1 : 2;
       for (let i = 0; i < np; i++) run.plan.push({ at: lerp(52, 95, rnd()), dy: (rnd() < 0.5 ? -1 : 1) * (2.2 + rnd() * 1.0), seed: 2 - i });
       for (const p of run.plan) p.spawned = false;
+    }
+    // sometimes a hot-air balloon drifts by (not on the very first play)
+    run.balloon = null;
+    if (album.runs > 0 && rnd() < 0.55) {
+      const dir = rnd() < 0.5 ? 1 : -1;
+      run.balloon = { at: lerp(8, 30, rnd()), dir, yk: 0.14 + rnd() * 0.12, x: 0, y: 0, vy: 0, burn: 0, on: false, hue: (rnd() * 3) | 0, ph: rnd() * TAU };
+    }
+  }
+
+  // ------------------------------------------------------- a visiting hot-air balloon
+  const BALLOON_COLS = [[[226, 74, 64], [255, 206, 84]], [[70, 140, 220], [250, 250, 250]], [[120, 190, 90], [250, 160, 60]]];
+  function updateBalloon(dt) {
+    const b = run && run.balloon;
+    if (!b) return;
+    if (!b.on) {
+      if (!started || tl < b.at) return;
+      b.on = true; b.x = b.dir > 0 ? -m * 0.08 : W + m * 0.08; b.y = H * b.yk;
+    }
+    b.x += b.dir * m * 0.022 * dt;
+    b.vy = ease(b.vy, m * 0.004, dt, 2.5);
+    b.y = clamp(b.y + b.vy * dt, m * 0.08, horizonY - m * 0.2);
+    b.burn = Math.max(0, b.burn - dt * 0.7);
+    if (b.x < -m * 0.15 || b.x > W + m * 0.15) run.balloon = null;
+  }
+  function hitBalloon(x, y) {
+    const b = run && run.balloon;
+    return !!(b && b.on && Math.hypot(x - b.x, y - (b.y - m * 0.012)) < m * 0.06);
+  }
+  function tapBalloon() {
+    const b = run.balloon;
+    b.burn = 1; b.vy = -m * 0.05;
+    Sound.chime('burner');
+    sparkle(b.x, b.y + m * 0.035, 5, [255, 190, 90], 0.4);
+    if (st.T > 0.5 || st.night > 0.6) award('balloon', b.x, b.y - m * 0.06);
+  }
+  function drawBalloon(s) {
+    const b = run && run.balloon;
+    if (!b || !b.on) return;
+    const r = m * 0.042, x = b.x, y = b.y + Math.sin(clock * 0.7 + b.ph) * m * 0.004;
+    const [c1, c2] = BALLOON_COLS[b.hue];
+    const nk = s.night;
+    const glow = b.burn * (0.4 + 0.6 * nk);
+    const col = (c) => rgba(mixC(mixC(c, [8, 10, 16], nk * 0.85), [255, 170, 70], glow * 0.55));
+    // ropes + basket
+    ctx.strokeStyle = col([90, 70, 50]); ctx.lineWidth = Math.max(1, m * 0.0015);
+    ctx.beginPath();
+    ctx.moveTo(x - r * 0.45, y + r * 0.8); ctx.lineTo(x - r * 0.22, y + r * 1.45);
+    ctx.moveTo(x + r * 0.45, y + r * 0.8); ctx.lineTo(x + r * 0.22, y + r * 1.45);
+    ctx.stroke();
+    ctx.fillStyle = col([150, 104, 60]);
+    ctx.fillRect(x - r * 0.24, y + r * 1.42, r * 0.48, r * 0.34);
+    // envelope (stripes)
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(x - r * 0.42, y + r * 0.85);
+    ctx.bezierCurveTo(x - r * 1.25, y + r * 0.2, x - r * 1.05, y - r * 1.15, x, y - r * 1.15);
+    ctx.bezierCurveTo(x + r * 1.05, y - r * 1.15, x + r * 1.25, y + r * 0.2, x + r * 0.42, y + r * 0.85);
+    ctx.closePath();
+    ctx.fillStyle = col(c1); ctx.fill();
+    ctx.clip();
+    ctx.fillStyle = col(c2);
+    for (let i = -2; i <= 2; i += 2) ctx.fillRect(x + i * r * 0.36 - r * 0.15, y - r * 1.3, r * 0.3, r * 2.3);
+    ctx.restore();
+    // burner flame
+    if (b.burn > 0.05) {
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = b.burn;
+      const fr = r * (0.5 + 0.3 * Math.sin(clock * 30));
+      ctx.drawImage(spr.glowOrange, x - fr, y + r * 1.2 - fr, fr * 2, fr * 2);
+      if (glow > 0.05) {
+        ctx.globalAlpha = glow * 0.6;
+        ctx.drawImage(spr.glowOrange, x - r * 1.6, y - r * 1.4, r * 3.2, r * 3.2);
+      }
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
     }
   }
 
@@ -2667,7 +2743,7 @@
     }
     if (d.dist < 1 + RM) {
       g.fillStyle = d.T > 0.5 ? '#04050a' : rgba(mixC([24, 32, 56], [2, 3, 7], 1 - d.Lp));
-      g.beginPath(); g.arc(cx + d.mx * R, cy + d.my * R, R * RM, 0, TAU); g.fill();
+      g.beginPath(); g.arc(cx + d.mx * R, cy + d.my * R, R * RM * (d.T < 0.5 ? 0.96 : 1), 0, TAU); g.fill();
     }
     if (d.dia > 0.05) {
       g.globalCompositeOperation = 'lighter';
@@ -2798,7 +2874,7 @@
     great: [34, 40, 96], normal: [40, 52, 104], short: [70, 80, 130], cloudy: [124, 134, 156], missed: [64, 50, 36],
     sleep: [22, 26, 64], flicker: [44, 44, 76], moonHome: [86, 150, 228], picnic: [118, 186, 104], glare: [255, 236, 190],
     observe: [44, 28, 14], cloudAway: [96, 168, 238], cloudBreak: [110, 176, 238], rainbow: [132, 192, 248],
-    photo: [26, 30, 58], constellation: [16, 22, 54], lights: [118, 176, 236], birds: [112, 172, 92],
+    photo: [26, 30, 58], constellation: [16, 22, 54], lights: [118, 176, 236], birds: [112, 172, 92], balloon: [24, 28, 66],
   };
   const IG = {
     disc(g, x, y, r, col) { g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); },
@@ -2920,6 +2996,16 @@
     lights(g) {
       IG.rays(g, -0.5, -0.5, 0.2, 0.32, 8, '#ffe27a', 0.07); IG.disc(g, -0.5, -0.5, 0.18, '#ffe27a');
       IG.house(g, 0.1, 0.35, 1.0, ['#ffd36a', '#ffd36a']);
+    },
+    balloon(g) {
+      const gr = g.createRadialGradient(0, -0.1, 0, 0, -0.1, 0.9);
+      gr.addColorStop(0, 'rgba(255,190,90,0.7)'); gr.addColorStop(1, 'rgba(255,170,70,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(0, -0.1, 0.9, 0, TAU); g.fill();
+      g.fillStyle = '#ff7a4a'; g.beginPath(); g.moveTo(-0.22, 0.3);
+      g.bezierCurveTo(-0.7, -0.05, -0.55, -0.7, 0, -0.7); g.bezierCurveTo(0.55, -0.7, 0.7, -0.05, 0.22, 0.3); g.closePath(); g.fill();
+      g.fillStyle = '#ffd36a'; g.fillRect(-0.08, -0.7, 0.16, 1.0);
+      g.fillStyle = '#9a6a3c'; g.fillRect(-0.14, 0.48, 0.28, 0.2);
+      IG.star(g, -0.6, -0.55, 0.09, '#fff'); IG.star(g, 0.62, -0.3, 0.07, '#fff');
     },
     birds(g) {
       IG.disc(g, -0.32, 0.25, 0.5, '#3e7a3a'); IG.disc(g, -0.5, 0.05, 0.3, '#4f9046');
@@ -3110,6 +3196,7 @@
       if (glassesSticky) { glassesSticky = false; Sound.chime('glassesOff'); return; }
     }
     if (popAfter(x, y)) return;
+    if (hitBalloon(x, y)) { tapBalloon(); return; }
     for (let i = clouds2.length - 1; i >= 0; i--) {
       const c = clouds2[i];
       if (c.dying || !hitCloud(c, x, y, m * 0.01)) continue;
@@ -3219,6 +3306,7 @@
     updateWindows(dt);
     updateAfters(dt);
     updateParts(dt);
+    updateBalloon(dt);
     updateGlasses(dt);
     promPulse = Math.max(0, promPulse - dt * 0.8);
   }
@@ -3304,6 +3392,7 @@
       drawPromPulse(s);
       if (!SKIP.sun) drawSunFront(s);
       drawMoonFx(s);
+      drawBalloon(s);
       if (!SKIP.clouds) drawClouds2(s);
       if (!SKIP.land) drawLand();
       drawCloudShade(s);
@@ -3361,6 +3450,7 @@
         ended: run.ended, outcome: run.outcome, rating: run.rating, photos: run.photos.map((p) => p.d.type), flicker: run.flicker, comet: run.comet } : null,
       album: { found: Object.keys(album.found), runs: album.runs, best: album.best, photos: album.photos.length },
       winVis: Array.from(winVis.slice(0, houseWins.length)).map((v) => +v.toFixed(2)),
+      balloon: run && run.balloon && run.balloon.on ? { x: Math.round(run.balloon.x), y: Math.round(run.balloon.y), burn: run.balloon.burn } : null,
     }),
     geom: () => {
       const [mx, my] = moonXY();
@@ -3371,6 +3461,7 @@
     setTime: (t) => { started = true; tl = t; prevTl = t; },
     press: (on) => { if (on) gest.set(-1, { id: -1, kind: 'empty', t0: clock - 1 }); else gest.delete(-1); },
     cloudAt: (dxR, dyR) => { const c = mkCloud(sunX + (dxR || 0) * Rs, sunY + (dyR || 0) * Rs, 1, 0, false); c.a = 1; clouds2.push(c); return clouds2.length; },
+    balloon: (t) => { if (run) { run.balloon = { at: t === undefined ? tl : t, dir: 1, yk: 0.2, x: 0, y: 0, vy: 0, burn: 0, on: false, hue: 0, ph: 0 }; } },
     clearClouds: () => { clouds2.length = 0; if (run) for (const p of run.plan) p.spawned = true; },
     // advance the simulation without rendering (fast-forward for tests)
     sim: (sec, dt) => { dt = dt || 1 / 30; for (let x = 0; x < sec; x += dt) step(dt); },
