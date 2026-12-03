@@ -877,6 +877,7 @@
     step: (sec, fps) => { fps = fps || 60; for (let i = 0; i < sec * fps; i++) update(1 / fps); draw(); },
     cams: { camM, camS, camH },
     sheet: () => sheet,
+    hint: () => (PH[S.phase] && PH[S.phase].hint ? PH[S.phase].hint() : null),
   };
 
   layout();
