@@ -72,7 +72,7 @@
   const BREATH_T = 0.85;    // 息
   const HOLD_T = 0.28;      // これだけ止まって押していると「手」になる (s)
   const HOLD_T_UNLOCKED = 0.06;
-  const SLAP_MIN = 0.42;    // 手をぺたっと置いた最小時間 (s)
+  const SLAP_MIN = 0.55;    // 手をぺたっと置いた最小時間 (s)
   const TAP_MIN = 0.17;     // 指でちょんと触れた最小時間 (s)
   const ANCHOR_Y = 0.45;    // タッチ位置 = 手の中のこの高さ（手首0〜中指先1）
 
@@ -657,8 +657,8 @@
       }
     }
     for (let y = y0; y <= y1; y++) {
-      const s = y * gw + x0;
-      U.set(U2.subarray(s, s + (x1 - x0 + 1)), s);
+      const e = y * gw + x1;
+      for (let i = y * gw + x0; i <= e; i++) U[i] = U2[i];
     }
     box.x0 = nx0; box.y0 = ny0; box.x1 = nx1; box.y1 = ny1;
     maxHeat = mh;
@@ -759,19 +759,28 @@
   document.addEventListener('gesturestart', stop, { passive: false });
   document.addEventListener('contextmenu', stop);
 
-  function placeHand(tx, ty) {
-    const side = tx < sheet.w * 0.5 ? -1 : 1; // -1: 左手（画面左側）
+  function placeHand(tx, ty, forceSide, forceRot) {
+    // 手のひら全体で触ると指が何本も同時に触れる → 近くで直前に置いた手にまとめる
+    for (const h of hands) {
+      if (now - h.t0 < 0.6 && Math.hypot(h.tx - tx, h.ty - ty) < handL * 0.5) {
+        h.holders++;
+        h.pressing = true;
+        h.liftAt = Infinity;
+        return h;
+      }
+    }
+    const side = forceSide || (tx < sheet.w * 0.5 ? -1 : 1); // -1: 左手（画面左側）
     const scale = 0.93 + rand() * 0.12;
     const L = handL * scale;
     // 手がシートからはみ出しすぎないよう少し寄せる
     const ax = clamp(tx, L * 0.26, sheet.w - L * 0.26);
     const ay = clamp(ty, L * (1 - ANCHOR_Y) - L * 0.02, sheet.h - L * (ANCHOR_Y - 0.18));
-    const rot = -side * (0.12 + rand() * 0.12) + (rand() - 0.5) * 0.12;
+    const rot = forceRot !== undefined ? forceRot : -side * (0.12 + rand() * 0.12) + (rand() - 0.5) * 0.12;
     const tb = performance.now();
     const st = buildHandStamp(ax, ay, side, rot, scale);
     stats.stampMs = Math.max(stats.stampMs, performance.now() - tb);
     if (!st) return null;
-    const hnd = { st, ramp: 0, pressing: true, t0: now, liftAt: Infinity, done: false };
+    const hnd = { st, tx, ty, ramp: 0, pressing: true, holders: 1, t0: now, liftAt: Infinity };
     hands.push(hnd);
     unlocked = true;
     handCount++;
@@ -779,6 +788,7 @@
     return hnd;
   }
   function releaseHand(hnd) {
+    if (--hnd.holders > 0) return;
     hnd.pressing = false;
     hnd.liftAt = Math.max(now, hnd.t0 + SLAP_MIN);
   }
@@ -841,7 +851,10 @@
       }
       const path = p.path;
       if (path.length === 0) {
-        applyFinger(p.lx, p.ly, fingerR, FINGER_H * dt, FINGER_T);
+        // 動いている途中でイベントが来なかったフレームは「止まった指」として温めない
+        // （線が玉つなぎになるのを防ぐ）。本当に止まれば speed が下がって温まり始める
+        const still = clamp(1 - p.speed / 250, 0, 1);
+        if (still > 0) applyFinger(p.lx, p.ly, fingerR, FINGER_H * dt * still, FINGER_T);
         p.speed *= 0.8;
       } else {
         let total = 0, px = p.lx, py = p.ly;
@@ -855,7 +868,7 @@
           const n = Math.max(1, Math.ceil(len / spacing));
           const sp = len / n;
           // 動かすと1点あたりの時間は減るが、こすれる熱で最低限は残る
-          const amt = FINGER_H * Math.max(dt / nTot, 0.06 * sp / (2 * fingerR));
+          const amt = FINGER_H * Math.max(dt / nTot, 0.13 * sp / (2 * fingerR));
           for (let s = 1; s <= n; s++) {
             const t = s / n;
             applyFinger(px + (qx - px) * t, py + (qy - py) * t, fingerR, amt, FINGER_T);
@@ -1072,6 +1085,11 @@
   // ヘッドレス確認用
   window.__f88 = {
     stats,
+    // 確認用：決まった向きの手を置いて secs 秒後に離す
+    press(x, y, side, rot, secs) {
+      const h = placeHand(x - sheet.x, y - sheet.y, side, rot);
+      if (h) setTimeout(() => releaseHand(h), secs * 1000);
+    },
     benchStamp(n) {
       const out = [];
       for (let k = 0; k < (n || 5); k++) {
