@@ -344,7 +344,11 @@
     // end plates with crop dividers
     for (const zz of [-4.1, 4.1]) {
       const z0 = zz < 0 ? zz - 0.06 : zz, z1 = zz < 0 ? zz : zz + 0.06;
-      add(F.prism([[2.4, 0.1], [4.1, 0.07], [4.85, 0.2], [4.3, 0.6], [3.4, 1.18], [2.4, 1.4]], z0, z1, RED, { shadow: true, bias: 0.12 }));
+      const ep = add(F.prism([[2.4, 0.1], [4.1, 0.07], [4.85, 0.2], [4.3, 0.6], [3.4, 1.18], [2.4, 1.4]], z0, z1, RED, { shadow: true, bias: 0.12 }));
+      const outer = zz < 0 ? 'nz' : 'pz', zo = zz < 0 ? z0 - 0.006 : z1 + 0.006;
+      F.addDec(ep, outer, { p: [[2.45, 0.1, zo], [4.1, 0.08, zo], [4.3, 0.2, zo], [2.45, 0.24, zo]], c: [70, 70, 72] });
+      F.addDec(ep, outer, { p: [[2.6, 0.95, zo], [2.85, 0.95, zo], [2.85, 1.12, zo], [2.6, 1.12, zo]], c: [245, 150, 30] });
+      F.addDec(ep, outer, { p: [[3.0, 0.55, zo], [3.9, 0.45, zo], [3.75, 0.62, zo], [3.0, 0.7, zo]], c: [236, 236, 228] });
     }
     // reel in 3 segments
     add(makeReelSeg(-3.95, -1.35, st, true, false));
@@ -449,6 +453,17 @@
       heap.v = [[-2.2, 3.59, -1.2], [0.25, 3.59, -1.2], [0.25, 3.59, 1.2], [-2.2, 3.59, 1.2], [-1.0, 3.6 + 0.55 * hk, 0]];
     }
 
+    // lamps & reflectors on the rear
+    F.addDec(chop, 'nx', { p: F.faceRect(chop.bb, 'nx', -0.95, -0.75, 0.92, 1.08, 0.01), c: [200, 30, 24], emit: () => st.lights * 0.8, ec: [255, 80, 60] });
+    F.addDec(chop, 'nx', { p: F.faceRect(chop.bb, 'nx', 0.75, 0.95, 0.92, 1.08, 0.01), c: [200, 30, 24], emit: () => st.lights * 0.8, ec: [255, 80, 60] });
+    F.addDec(chop, 'nx', { p: F.faceRect(chop.bb, 'nx', -0.7, -0.6, 0.94, 1.06, 0.01), c: [240, 150, 30] });
+    F.addDec(chop, 'nx', { p: F.faceRect(chop.bb, 'nx', 0.6, 0.7, 0.94, 1.06, 0.01), c: [240, 150, 30] });
+    // panel edges + soft gradients on the big painted panels
+    for (const p of parts) {
+      if (p.custom || p.wheel || !p.f.length) continue;
+      p.edge = 'rgba(40,12,8,0.32)';
+      if (p.shadow) p.grad = true;
+    }
     const model = { parts: parts };
     const inst = { model: model, x: 0, y: 0, z: 0, th: 0, st: st, k: M.CK };
     inst.update = function (dt, speed) {
@@ -514,14 +529,16 @@
     // drawbar
     add(F.box(-2.4, -0.6, 0.55, 0.65, -0.08, 0.08, DGREY, {}));
     // trailer (open-top box)
-    const TCOL = [96, 112, 92];
+    const TCOL = [128, 146, 108];
     const tb = add(F.box(-8.4, -2.6, 0.95, 2.75, -1.2, 1.2, { def: TCOL, py: [52, 46, 40] }, { shadow: true, bias: 0.15 }));
     for (const f of ['nz', 'pz']) {
       for (let k = 0; k < 6; k++) {
         const x = -8.2 + k * 1.1;
-        F.addDec(tb, f, { p: F.faceRect(tb.bb, f, x, x + 0.08, 0.95, 2.75), c: [80, 94, 76] });
+        F.addDec(tb, f, { p: F.faceRect(tb.bb, f, x, x + 0.08, 0.95, 2.75), c: [104, 120, 88] });
       }
-      F.addDec(tb, f, { p: F.faceRect(tb.bb, f, -8.4, -2.6, 2.62, 2.75), c: [70, 82, 66] });
+      F.addDec(tb, f, { p: F.faceRect(tb.bb, f, -8.4, -2.6, 2.62, 2.75), c: [96, 110, 82] });
+      F.addDec(tb, f, { p: F.faceRect(tb.bb, f, -8.3, -8.1, 1.05, 1.2), c: [220, 60, 40] });
+      F.addDec(tb, f, { p: F.faceRect(tb.bb, f, -2.9, -2.7, 1.05, 1.2), c: [240, 150, 30] });
     }
     const tgrain = { p: [], c: GRAIN, hide: () => st.fill < 0.05 };
     tb.f.find((f) => f.k === 'py').dec = [tgrain];

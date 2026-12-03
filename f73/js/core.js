@@ -396,12 +396,14 @@
       ctx.beginPath();
       const L = idx.length;
       const nz = cam.z + cam.near;
-      let cnt = 0;
+      let cnt = 0, y0 = 1e9, y1 = -1e9;
       for (let k = 0; k < L; k++) {
         const w = wv[idx[k]];
         if (w[2] < nz) { cnt = -99; break; }
         const sc = cam.f / (w[2] - cam.z);
         const X = cam.cx + (w[0] - cam.x) * sc, Y = cam.yH - (w[1] - cam.y) * sc;
+        if (Y < y0) y0 = Y;
+        if (Y > y1) y1 = Y;
         if (k === 0) ctx.moveTo(X, Y);
         else ctx.lineTo(X, Y);
         cnt++;
@@ -410,11 +412,26 @@
       ctx.closePath();
       let col;
       if (f.glass) {
-        // sky reflection on glass
+        // sky reflection on glass: brighter towards the top
         const g = 0.35 + 0.45 * Math.max(0, N[1]) + 0.25 * Math.abs(N[0] * 0.5);
         F.shadeArr(f.c, N, colTmp);
         const sk = F.skyRefl || [180, 200, 220];
-        col = F.rgba(F.mixc(colTmp, sk, g * 0.55), part.see ? 0.62 : 1);
+        const a = part.see ? 0.62 : 1;
+        if (y1 - y0 > 8 && N[1] < 0.5) {
+          const gr = ctx.createLinearGradient(0, y0, 0, y1);
+          gr.addColorStop(0, F.rgba(F.mixc(colTmp, sk, Math.min(0.85, g * 0.55 + 0.3)), a));
+          gr.addColorStop(0.45, F.rgba(F.mixc(colTmp, sk, g * 0.4), a));
+          gr.addColorStop(1, F.rgba(colTmp, a));
+          col = gr;
+        } else col = F.rgba(F.mixc(colTmp, sk, g * 0.55), a);
+      } else if (part.grad && N[1] < 0.6 && N[1] > -0.6 && y1 - y0 > 10 && !f.emit) {
+        // soft vertical gradient: sky-lit top, occluded bottom
+        F.shadeArr(f.c, N, colTmp);
+        const gr = ctx.createLinearGradient(0, y0, 0, y1);
+        gr.addColorStop(0, F.rgb([colTmp[0] * 1.12 + 6, colTmp[1] * 1.12 + 4, colTmp[2] * 1.12 + 4]));
+        gr.addColorStop(0.55, F.rgb(colTmp));
+        gr.addColorStop(1, F.rgb([colTmp[0] * 0.74, colTmp[1] * 0.74, colTmp[2] * 0.76]));
+        col = gr;
       } else if (f.emit) {
         F.shadeArr(f.c, N, colTmp);
         const e = typeof f.emit === 'function' ? f.emit() : f.emit;
@@ -422,9 +439,10 @@
       } else col = F.shade(f.c, N);
       ctx.fillStyle = col;
       ctx.fill();
-      if (f.edge) {
-        ctx.strokeStyle = f.edge;
-        ctx.lineWidth = 0.8;
+      const edge = f.edge || part.edge;
+      if (edge) {
+        ctx.strokeStyle = edge;
+        ctx.lineWidth = 0.9;
         ctx.stroke();
       }
       if (f.dec) drawDecals(ctx, inst, f, N);

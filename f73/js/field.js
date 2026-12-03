@@ -84,7 +84,7 @@
       const l = FD.lanes[i];
       const z0 = WL.Z0 + i * WL.LW, z1 = z0 + WL.LW;
       if (l.cb > l.ca) {
-        F.groundRect(ctx, l.ca, l.cb, z0, z1, 0, tc(i % 2 ? [168, 142, 92] : [182, 156, 104]));
+        F.groundRect(ctx, l.ca, l.cb, z0, z1, 0, tc(i % 2 ? [184, 160, 108] : [198, 174, 120]));
         if (l.ca > WL.X0) F.groundRect(ctx, WL.X0, l.ca, z0, z1, 0, tc([120, 90, 42]));
         if (l.cb < WL.X1) F.groundRect(ctx, l.cb, WL.X1, z0, z1, 0, tc([120, 90, 42]));
       } else F.groundRect(ctx, WL.X0, WL.X1, z0, z1, 0, tc([120, 90, 42]));
@@ -93,9 +93,9 @@
     items.length = 0;
     for (const l of FD.lanes) {
       if (l.wb > l.wa) {
-        items.push({ z: l.zc + 0.32, k: 'w', l: l, v: 1, h: 0.62 });
-        items.push({ z: l.zc, k: 'w', l: l, v: 0, h: 1 });
-        items.push({ z: l.zc - 0.32, k: 'w', l: l, v: 1, h: 0.55 });
+        items.push({ z: l.zc + 0.36, k: 'w', l: l, v: 1, h: 0.8 });
+        items.push({ z: l.zc, k: 'w', l: l, v: 0, h: 1.25 });
+        items.push({ z: l.zc - 0.36, k: 'w', l: l, v: 1, h: 0.75 });
       }
       if (l.tb > l.ta) {
         items.push({ z: l.zc + 1.45, k: 't', l: l });
@@ -111,6 +111,7 @@
       const dz = z - cam.z;
       if (dz < 0.6) break;
       while (it < items.length && items[it].z > z) calls += drawItem(ctx, items[it++], t, WR);
+      if (cam.f / dz > 400 && cam.y < 2) continue;
       const sp = (Math.max(0.8, cam.y) * cam.f * ROW) / (dz * dz);
       const stride = sp < 0.7 ? 4 : sp < 1.5 ? 2 : 1;
       if (k % stride) continue;
@@ -152,9 +153,9 @@
   const hero = [];
   (function () {
     const r = F.rng(555);
-    for (let i = 0; i < 300; i++) {
-      const x = -19.5 + r() * 12.5;
-      const z = WL.Z0 + 0.04 + r() * 1.3;
+    for (let i = 0; i < 620; i++) {
+      const x = -17.4 + r() * 8.4;
+      const z = WL.Z0 + 0.03 + r() * 1.25;
       hero.push({ x: x, z: z, h: 0.86 + r() * 0.2, a: (r() - 0.5) * 0.12, ph: r() * 6.28, n: 8 + ((r() * 4) | 0), k: 0.85 + r() * 0.25, lf: r() });
     }
     hero.sort((a, b) => b.z - a.z);
@@ -162,67 +163,63 @@
   FD.drawHero = function (ctx, t, alpha) {
     if (alpha <= 0) return;
     const l0 = FD.lanes[0];
+    const ears = F.tex.ears;
+    const dpr = F.dpr || 1;
     ctx.globalAlpha = alpha;
     ctx.lineCap = 'round';
+    // deep shade among the stems at the very edge (rows here are replaced by vector stalks)
+    if (cam.y < 2) {
+      const zr = 0.875 - cam.z;
+      const yg = cam.yH + (cam.y * cam.f) / Math.max(0.6, zr);
+      if (yg < cam.H) {
+        const g = ctx.createLinearGradient(0, yg - 40, 0, cam.H);
+        g.addColorStop(0, 'rgba(110,80,36,0)');
+        g.addColorStop(0.15, 'rgb(104,76,36)');
+        g.addColorStop(1, 'rgb(62,46,24)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, yg - 40, cam.W, cam.H - yg + 40);
+      }
+    }
     for (const st of hero) {
       if (l0.cb > l0.ca && st.x >= l0.ca && st.x <= l0.cb) continue;
       const dz = st.z - cam.z;
       if (dz < 0.6) continue;
       const s = cam.f / dz;
-      if (s < 90) continue;
+      if (s < 110) continue;
       const bx = cam.cx + (st.x - cam.x) * s;
-      if (bx < -200 || bx > cam.W + 200) continue;
+      if (bx < -120 || bx > cam.W + 120) continue;
       const by = cam.yH + cam.y * s;
+      if (by - st.h * s > cam.H) continue;
       const sw = st.a + (0.05 + 0.04 * FD.wind) * Math.sin(1.7 * t + st.ph) + 0.03 * waveAt(st.z, t);
       const H = st.h * s;
       const tx = bx + Math.sin(sw) * H, ty = by - Math.cos(sw) * H;
-      // stem
+      // stem from the ground, darker low down
       const k = st.k;
-      ctx.strokeStyle = 'rgb(' + ((196 * k) | 0) + ',' + ((156 * k) | 0) + ',' + ((72 * k) | 0) + ')';
-      ctx.lineWidth = Math.max(1, 0.0045 * s);
+      ctx.strokeStyle = 'rgb(' + ((200 * k) | 0) + ',' + ((160 * k) | 0) + ',' + ((76 * k) | 0) + ')';
+      ctx.lineWidth = Math.max(1, 0.0055 * s);
       ctx.beginPath();
       ctx.moveTo(bx, by);
-      ctx.quadraticCurveTo(bx + (tx - bx) * 0.3, by - H * 0.5, tx, ty);
+      ctx.quadraticCurveTo(bx + (tx - bx) * 0.35, by - H * 0.55, tx, ty);
       ctx.stroke();
-      // a dry leaf
-      if (st.lf > 0.4) {
-        const ly = by - H * 0.45, lx = bx + (tx - bx) * 0.25;
-        ctx.strokeStyle = 'rgb(' + ((206 * k) | 0) + ',' + ((172 * k) | 0) + ',' + ((96 * k) | 0) + ')';
-        ctx.lineWidth = Math.max(1, 0.008 * s);
+      // a dry leaf hanging off some stems
+      if (st.lf > 0.55) {
+        const ly = by - H * (0.25 + 0.3 * st.lf), lx = bx + (tx - bx) * (0.15 + 0.2 * st.lf);
+        const d = st.lf > 0.78 ? 1 : -1;
+        ctx.strokeStyle = 'rgb(' + ((206 * k) | 0) + ',' + ((172 * k) | 0) + ',' + ((98 * k) | 0) + ')';
+        ctx.lineWidth = Math.max(1, 0.007 * s);
         ctx.beginPath();
         ctx.moveTo(lx, ly);
-        const dir = st.lf > 0.7 ? 1 : -1;
-        ctx.quadraticCurveTo(lx + dir * 0.12 * s, ly - 0.08 * s, lx + dir * 0.2 * s, ly + 0.02 * s);
+        ctx.quadraticCurveTo(lx + d * 0.05 * s, ly - 0.01 * s, lx + d * 0.08 * s, ly + 0.1 * s);
         ctx.stroke();
       }
-      // ear made of spikelets
-      const ang = -Math.PI / 2 + sw * 1.4 + 0.2;
-      const len = 0.095 * s;
-      const ca = Math.cos(ang), sa = Math.sin(ang);
-      const n = st.n;
-      for (let j = 0; j < n; j++) {
-        const f = j / (n - 1);
-        const cx = tx + ca * len * f, cy = ty + sa * len * f;
-        const side = j % 2 ? 1 : -1;
-        const w = (0.0085 - 0.003 * f) * s;
-        const ox = -sa * w * 0.6 * side, oy = ca * w * 0.6 * side;
-        ctx.fillStyle = 'rgb(' + Math.min(255, (226 * k) | 0) + ',' + Math.min(255, (178 * k) | 0) + ',' + ((80 * k) | 0) + ')';
-        ctx.beginPath();
-        ctx.ellipse(cx + ox, cy + oy, w * 1.15, w * 0.62, ang + side * 0.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = 'rgba(255,236,170,0.55)';
-        ctx.beginPath();
-        ctx.ellipse(cx + ox - sa * w * 0.2, cy + oy + ca * w * 0.2 - w * 0.15, w * 0.6, w * 0.28, ang + side * 0.5, 0, Math.PI * 2);
-        ctx.fill();
-        // awn
-        ctx.strokeStyle = 'rgba(240,214,150,0.6)';
-        ctx.lineWidth = Math.max(0.6, 0.0012 * s);
-        ctx.beginPath();
-        ctx.moveTo(cx + ox, cy + oy);
-        const aa = ang + side * 0.35;
-        ctx.lineTo(cx + ox + Math.cos(aa) * w * 3.2, cy + oy + Math.sin(aa) * w * 3.2);
-        ctx.stroke();
-      }
+      // ear sprite, nodding a little
+      const ang = sw * 1.4 + 0.12 * (st.lf - 0.5);
+      const len = (0.1 + 0.02 * st.lf) * s; // ear incl. awns
+      const sc = len / 150;
+      const ca = Math.cos(ang) * sc * dpr, sa = Math.sin(ang) * sc * dpr;
+      ctx.setTransform(ca, sa, -sa, ca, tx * dpr, ty * dpr);
+      ctx.drawImage(ears[st.n % 3], -22, -150 + 6);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
     ctx.globalAlpha = 1;
   };

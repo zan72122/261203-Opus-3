@@ -22,7 +22,7 @@
   S.setTOD = function (tod) {
     S.tod = tod;
     const t = F.clamp(tod, 0, 1);
-    const A = (F.lerp(224, 333, F.sstep(0, 1, t)) * Math.PI) / 180;
+    const A = ((222 + 111 * Math.pow(t, 2.1)) * Math.PI) / 180;
     let E;
     if (tod <= 1) E = F.lerp(44, 1.0, Math.pow(t, 0.85));
     else E = F.lerp(1.0, -3.5, F.clamp((tod - 1) / 0.14, 0, 1));
@@ -57,15 +57,18 @@
     const r = F.rng(seed);
     const pts = [];
     const p1 = r() * 6, p2 = r() * 6, p3 = r() * 6;
+    const xv = -0.5 * (z + 46);
+    const wv = z * 0.16;
     for (let x = x0; x <= x1; x += step) {
-      const h = base + amp * (0.5 + 0.3 * Math.sin(x * 0.0021 + p1) + 0.25 * Math.sin(x * 0.0057 + p2) + 0.12 * Math.sin(x * 0.017 + p3) + 0.05 * r());
+      let h = base + amp * (0.5 + 0.32 * Math.sin(x * 0.0019 + p1) + 0.2 * Math.sin(x * 0.0047 + p2) + 0.06 * Math.sin(x * 0.013 + p3) + 0.02 * r());
+      h *= 1 - 0.8 * Math.exp(-Math.pow((x - xv) / wv, 2));
       pts.push([x, Math.max(0, h)]);
     }
     return { z: z, pts: pts };
   }
-  ranges.push(mkRange(5200, -9000, 9000, 90, 160, 620, 7));
-  ranges.push(mkRange(2600, -5000, 5000, 60, 30, 230, 13));
-  ranges.push(mkRange(1300, -3000, 3000, 40, 5, 70, 29));
+  ranges.push(mkRange(5200, -9000, 9000, 70, 120, 520, 7));
+  ranges.push(mkRange(2600, -5000, 5000, 50, 20, 190, 13));
+  ranges.push(mkRange(1300, -3000, 3000, 30, 4, 60, 29));
 
   // shelterbelt tree lines (larch): segments [x0,x1]
   const treeLines = [];
@@ -100,13 +103,13 @@
       let x = -2400;
       while (x < 2400) {
         const w = 60 + r() * 160 * (za > 300 ? 2 : 1);
-        patches.push([x, x + w - 3, za, zb, cols[(r() * cols.length) | 0]]);
+        patches.push([x, x + w - 2, za, zb, cols[(r() * cols.length) | 0], null, r() < 0.7 ? (r() < 0.5 ? 1 : 2) : 0]);
         x += w;
       }
     }
     // side neighbours of our field
-    patches.push([-400, WL.X0 - 16, WL.Z0 - 1, WL.Z1 + 6, [92, 136, 58], 'ridge']);
-    patches.push([WL.X1 + 16, 420, WL.Z0 - 1, WL.Z1 + 6, [138, 170, 74], 'pasture']);
+    patches.push([-400, WL.X0 - 20, WL.Z0 - 1, WL.Z1 + 6, [92, 136, 58], 'ridge']);
+    patches.push([WL.X1 + 20, 420, WL.Z0 - 1, WL.Z1 + 6, [138, 170, 74], 'pasture']);
   })();
 
   // ---------------- sky ----------------
@@ -264,8 +267,34 @@
       }
       F.groundRect(ctx, p[0], p[1], p[2], p[3], 0, F.rgb(c));
       if (p[5] === 'ridge') drawRidges(ctx, p);
+      else if (p[6] && dz < 700) drawStripes(ctx, p, c);
     }
   };
+  // crop rows / mowing stripes on distant fields
+  function drawStripes(ctx, p, c) {
+    const zA = Math.max(p[2], cam.z + 2), zB = p[3];
+    ctx.strokeStyle = F.rgba(F.mixc(c, [40, 50, 20], 0.35), 0.45);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    if (p[6] === 1) {
+      // rows along x (horizontal on screen)
+      for (let z = zA; z < zB; z += 5) {
+        const y = F.sy(0, z);
+        ctx.moveTo(Math.max(-10, F.sx(p[0], z)), y);
+        ctx.lineTo(Math.min(cam.W + 10, F.sx(p[1], z)), y);
+      }
+    } else {
+      // rows along z (converging)
+      const step = Math.max(2.5, (p[1] - p[0]) / 40);
+      for (let x = p[0] + step / 2; x < p[1]; x += step) {
+        const xa = F.sx(x, zA), xb = F.sx(x, zB);
+        if (Math.max(xa, xb) < 0 || Math.min(xa, xb) > cam.W) continue;
+        ctx.moveTo(xa, F.sy(0, zA));
+        ctx.lineTo(xb, F.sy(0, zB));
+      }
+    }
+    ctx.stroke();
+  }
   function drawRidges(ctx, p) {
     // potato ridges running along z
     ctx.strokeStyle = 'rgba(40,70,30,0.35)';
@@ -285,10 +314,13 @@
   // near surroundings: headlands, back road, front road
   S.drawSurround = function (ctx) {
     const tint = (c) => F.rgb(c);
-    // mown headlands left/right + far margin
-    F.groundRect(ctx, WL.X0 - 16, WL.X0, WL.Z0 - 1, WL.Z1 + 3, 0, tint([118, 150, 70]));
-    F.groundRect(ctx, WL.X1, WL.X1 + 16, WL.Z0 - 1, WL.Z1 + 3, 0, tint([118, 150, 70]));
-    F.groundRect(ctx, WL.X0 - 16, WL.X1 + 16, WL.Z1, WL.Z1 + 3, 0, tint([112, 146, 66]));
+    // mown headlands left/right (stripes) + far margin
+    for (let k = 0; k < 10; k++) {
+      const c = k % 2 ? [112, 146, 64] : [128, 160, 76];
+      F.groundRect(ctx, WL.X0 - 20 + k * 2, WL.X0 - 18 + k * 2, WL.Z0 - 1, WL.Z1 + 3, 0, tint(c));
+      F.groundRect(ctx, WL.X1 + k * 2, WL.X1 + 2 + k * 2, WL.Z0 - 1, WL.Z1 + 3, 0, tint(c));
+    }
+    F.groundRect(ctx, WL.X0 - 20, WL.X1 + 20, WL.Z1, WL.Z1 + 3, 0, tint([112, 146, 66]));
     // farm track behind the field
     F.groundRect(ctx, -1000, 1000, WL.Z1 + 3, WL.Z1 + 6, 0, tint([176, 158, 118]));
     // front gravel road
@@ -303,6 +335,16 @@
     F.groundRect(ctx, -1000, 1000, WL.Z0 - 40, WL.Z0 - 6.5, 0, tint([92, 124, 54]));
   };
 
+  // gravel texture strips on the front road
+  const roadRows = [];
+  for (let z = WL.Z0 - 6.3; z < WL.Z0 - 2.5; z += 0.42) roadRows.push(z);
+  S.drawRoad = function (ctx) {
+    const G = F.tex.GRAVEL;
+    for (let i = roadRows.length - 1; i >= 0; i--) {
+      F.field.billboard(ctx, G.imgs[i % 2], G, roadRows[i], -1000, 1000, i * 2.9, 0, 1);
+    }
+  };
+
   // grass billboards on the verges
   const vergeRows = [];
   for (let z = WL.Z0 - 2.2; z < WL.Z0 - 0.1; z += 0.35) vergeRows.push(z);
@@ -310,6 +352,7 @@
   for (let z = WL.Z0 - 6.9; z > WL.Z0 - 22; z -= 0.45) nearRows.push(z);
   S.drawVergeGrass = function (ctx, which) {
     const G = F.tex.GRASS;
+    if (which === 'near' && cam.y > 8) return;
     const rows = which === 'near' ? nearRows : vergeRows;
     for (let i = rows.length - 1; i >= 0; i--) {
       const z = rows[i];

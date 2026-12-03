@@ -137,17 +137,22 @@
 
   // ---------------- camera ----------------
   const introPose = { x: -13.2, y: 1.16, z: WL.Z0 - 1.7, yh: 0.46 };
-  const endPose = { x: -5, y: 19, z: WL.Z0 - 47, yh: 0.43 };
+  const endPose = { x: -7, y: 15, z: WL.Z0 - 37, yh: 0.42 };
   const camS = { x: 0, y: 0, z: 0, yh: 0.38 };
   function followTarget() {
     const lane = path[G.seg].lane;
     const dir = Math.cos(comb.th) >= 0 ? 1 : -1;
     let tx = comb.x + dir * 0.6;
-    tx = F.clamp(tx, WL.X0 + 3, WL.X1 - 3);
+    const seg = path[G.seg];
+    const turning = seg.kind === 'turn';
+    const outX = seg.kind === 'exit' || seg.kind === 'stop' ? WL.X0 - 14 : turning ? WL.X0 - 5 : WL.X0 + 3;
+    tx = F.clamp(tx, outX, turning ? WL.X1 + 5 : WL.X1 - 3);
     let D = 17.5, y = 4.7;
     if (G.unload === 'swing' || G.unload === 'pour' || G.unload === 'unswing' || G.unload === 'approach') {
-      D = 19.5;
-      y = 7.2;
+      // look down into the trailer from higher up
+      D = 25;
+      y = 9.5;
+      tx = comb.x - 1.5;
     }
     const tz = comb.z - D;
     return { x: tx, y: y, z: tz, yh: cam.portrait ? 0.4 : 0.37 };
@@ -220,7 +225,7 @@
       n = poisson(dt * 20 * (1 + G.boost * 0.5));
       for (let i = 0; i < n; i++) {
         F.xLocal(comb, [4.0 + rnd() * 0.5, 0.3 + rnd() * 1.0, (rnd() * 2 - 1) * 4.0], W);
-        fx.add('dust', W[0], W[1], W[2], vx * 0.4, 0.3 + rnd() * 0.4, vz * 0.4, 2.0 + rnd(), 0.5 + rnd() * 0.6, { grow: 0.8, alpha: 0.26 });
+        fx.add('dust', W[0], W[1], W[2], vx * 0.4, 0.3 + rnd() * 0.4, vz * 0.4, 2.0 + rnd(), 0.5 + rnd() * 0.6, { grow: 0.8, alpha: 0.17 });
       }
       n = poisson(dt * 40);
       for (let i = 0; i < n; i++) {
@@ -244,11 +249,11 @@
         const r = rot(-1.2 - rnd(), (rnd() - 0.5) * 0.8);
         fx.add('straw', W[0], W[1], W[2], vx * 0.6 + r[0], -0.3, vz * 0.6 + r[1], 1.1, 0.14 + rnd() * 0.18);
       }
-      n = poisson(dt * 7 * k);
+      n = poisson(dt * 9 * k);
       for (let i = 0; i < n; i++) {
         F.xLocal(comb, [-5.8 - rnd(), 0.8 + rnd() * 0.6, (rnd() * 2 - 1) * 1.5], W);
-        const r = rot(-1.5, (rnd() - 0.5) * 2);
-        fx.add('dust', W[0], W[1], W[2], vx * 0.3 + r[0], 0.4, vz * 0.3 + r[1], 2.8 + rnd(), 0.9 + rnd() * 0.6, { grow: 1.3, alpha: 0.2 });
+        const r = rot(-1.8, (rnd() - 0.5) * 3);
+        fx.add('dust', W[0], W[1], W[2], vx * 0.3 + r[0], 0.4, vz * 0.3 + r[1], 3.2 + rnd(), 0.9 + rnd() * 0.6, { grow: 1.4, alpha: 0.26 });
       }
     }
     // exhaust
@@ -405,7 +410,7 @@
       G.thresh = Math.max(0, G.thresh - dt);
       emit(dt, false);
       if (!trac.hidden) updateUnload(dt);
-      G.tod = Math.min(1.075, G.tod + dt * 0.011);
+      G.tod = Math.min(1.012, G.tod + dt * 0.008);
       if (G.endT > 3) comb.st.beaconOn = false;
       if (!G.flocked && G.endT > 5) { G.flocked = true; F.fx.startFlock(); }
       if (G.endT > 9 && !G.chimed) { G.chimed = true; AU.chime(); }
@@ -462,6 +467,7 @@
   function draw() {
     const W = cam.W, H = cam.H;
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    F.dpr = scale;
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
     S.drawSky(ctx);
@@ -471,6 +477,7 @@
     S.drawGround(ctx);
     S.drawFarm(ctx);
     S.drawSurround(ctx);
+    S.drawRoad(ctx);
     S.drawBales(ctx);
     FD.draw(ctx, G.clock);
     S.drawVergeGrass(ctx, 'verge');
@@ -543,7 +550,7 @@
       const a = F.xLocal(comb, [2.4, 0, 0], []), b = F.xLocal(comb, [16, 0, 0], []);
       const sa = [F.sx(a[0], a[2]), F.sy(0, a[2])], sb = [F.sx(b[0], Math.max(b[2], cam.z + 1)), F.sy(0, Math.max(b[2], cam.z + 1))];
       const g = ctx.createLinearGradient(sa[0], sa[1], sb[0], sb[1]);
-      g.addColorStop(0, 'rgba(255,236,180,' + (0.28 * k).toFixed(3) + ')');
+      g.addColorStop(0, 'rgba(255,236,180,' + (0.18 * k).toFixed(3) + ')');
       g.addColorStop(1, 'rgba(255,236,180,0)');
       ctx.fillStyle = g;
       ctx.fill();
@@ -561,9 +568,9 @@
         if (dz < 1) continue;
         const s = cam.f / dz;
         // brighter when facing the camera
-        const facing = Math.max(0.25, -Math.sin(comb.th) * 0.9 + 0.1);
-        const r = (0.9 + 0.6 * facing) * s;
-        ctx.globalAlpha = st.lights * (0.35 + 0.65 * facing);
+        const facing = F.clamp(-Math.sin(comb.th) * 0.9 + 0.1, 0.15, 1);
+        const r = (0.3 + 0.35 * facing) * s;
+        ctx.globalAlpha = st.lights * (0.3 + 0.6 * facing);
         ctx.drawImage(F.tex.glow, cam.cx + (w[0] - cam.x) * s - r, cam.yH - (w[1] - cam.y) * s - r, r * 2, r * 2);
       }
     }
@@ -603,8 +610,8 @@
       ctx.fill();
     }
     if (G.phase === 'done' && G.replayA > 0) {
-      const r = Math.min(W, H) * 0.07;
-      const x = W / 2, y = H * 0.84;
+      const r = Math.min(W, H) * 0.06;
+      const x = W / 2, y = H - r * 1.5;
       ctx.globalAlpha = G.replayA * (0.85 + 0.15 * Math.sin(G.clock * 2.5));
       ctx.fillStyle = 'rgba(255,255,255,0.88)';
       ctx.beginPath();
