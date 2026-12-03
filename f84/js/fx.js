@@ -120,7 +120,7 @@
         }
         case 'mist': {
           ctx.globalAlpha = (1 - k) * (p.a || 0.6);
-          const s = p.r * (1 + k * 1.5);
+          const s = p.r * (1 + k * 0.8);
           ctx.drawImage(F.mistSpr, p.x - s, p.y - s, s * 2, s * 2);
           break;
         }
@@ -165,20 +165,21 @@
 
   // ---- サイドブラシ (縦軸で回転) のフレーム ----
   const RAIN = [0, 28, 52, 135, 205, 270, 320];
-  F.SB = { R: 86, H: 330, rows: 22, N: 12, frames: 10, top: 196 };
+  F.SB = { R: 88, H: 330, rows: 30, N: 20, frames: 10, top: 196 };
   F.makeSideBrush = function (hueShift) {
-    const S = F.SB, d = Math.min(1.8, G.pxPerUnit);
-    const w = S.R * 2 + 24, h = S.H + 20, frames = [];
+    const S = F.SB, d = Math.min(1.5, G.pxPerUnit);
+    const w = S.R * 2 + 30, h = S.H + 24, frames = [];
+    const per = Math.PI * 2 / (S.N / 2);
+    const rowH = S.H / S.rows;
     for (let f = 0; f < S.frames; f++) {
       const c = G.mkCanvas(w * d, h * d), x = c.getContext('2d');
-      x.setTransform(d, 0, 0, d, (w / 2) * d, 10 * d);
-      const phase = f / S.frames * (Math.PI * 2 / (S.N / 2));
-      const rowH = S.H / S.rows;
+      x.setTransform(d, 0, 0, d, (w / 2) * d, 12 * d);
+      const phase = f / S.frames * per;
       const items = [];
       for (let row = 0; row < S.rows; row++) {
-        const hue = RAIN[(Math.floor(row / 2) + hueShift) % RAIN.length];
+        const hue = RAIN[(Math.floor(row / 3) + hueShift) % RAIN.length];
         for (let k = 0; k < S.N; k++) {
-          const th = phase + k * Math.PI * 2 / S.N + row * 0.26;
+          const th = phase + k * Math.PI * 2 / S.N + (row % 2) * (Math.PI / S.N);
           items.push({ s: Math.sin(th), c: Math.cos(th), y: row * rowH + rowH / 2, hue: hue, alt: k & 1 });
         }
       }
@@ -186,50 +187,73 @@
       x.lineCap = 'round';
       let coreDrawn = false;
       for (const it of items) {
-        if (!coreDrawn && it.c > 0) {
-          x.fillStyle = '#6f7a85'; x.fillRect(-6, -4, 12, S.H + 4);
+        if (!coreDrawn && it.c > -0.2) {
+          x.fillStyle = '#4c5560'; x.fillRect(-7, -6, 14, S.H + 6);
           coreDrawn = true;
         }
-        const l = 46 + it.c * 16 + (it.alt ? 7 : 0);
-        x.strokeStyle = G.hsl(it.hue, it.alt ? 85 : 95, l);
-        x.lineWidth = rowH * 1.35;
-        const x0 = it.s * 10, x1 = it.s * S.R;
-        x.beginPath(); x.moveTo(x0, it.y); x.lineTo(x1 + (Math.abs(it.s) < 0.2 ? 0.1 : 0), it.y + Math.abs(it.s) * 2); x.stroke();
-        // 先端の明るいふさ
-        if (it.c > -0.3) {
-          x.strokeStyle = G.hsl(it.hue, 100, Math.min(92, l + 18), 0.7);
-          x.lineWidth = rowH * 0.5;
-          x.beginPath(); x.moveTo(x1 * 0.82, it.y - rowH * 0.25); x.lineTo(x1, it.y - rowH * 0.1); x.stroke();
+        const l = 40 + it.c * 18 + (it.alt ? 6 : 0);
+        const sat = it.alt ? 78 : 92;
+        // 布のひも (根元は細く、先は太くふわっと)
+        const x0 = it.s * 12, x1 = it.s * S.R * (0.94 + 0.06 * it.alt);
+        const yy = it.y + Math.abs(it.s) * 3;
+        x.strokeStyle = G.hsl(it.hue, sat, l);
+        x.lineWidth = rowH * 0.95;
+        x.beginPath(); x.moveTo(x0, it.y); x.lineTo(x1, yy); x.stroke();
+        // 毛先のほつれ
+        if (it.c > -0.5 && Math.abs(it.s) > 0.25) {
+          x.strokeStyle = G.hsl(it.hue, 100, Math.min(90, l + 20), 0.75);
+          x.lineWidth = 1.1;
+          x.beginPath();
+          x.moveTo(x1 * 0.7, yy - rowH * 0.3); x.lineTo(x1 * 1.04, yy - rowH * 0.45);
+          x.moveTo(x1 * 0.75, yy + rowH * 0.25); x.lineTo(x1 * 1.05, yy + rowH * 0.4);
+          x.stroke();
         }
       }
-      // ぼかし風のスジ
-      x.fillStyle = 'rgba(255,255,255,0.08)';
-      for (let row = 0; row < S.rows; row += 2) x.fillRect(-S.R, row * rowH + 3, S.R * 2, 2);
+      // 円柱の陰影 (両端を暗く、中央に光)
+      x.globalCompositeOperation = 'source-atop';
+      const g = x.createLinearGradient(-S.R, 0, S.R, 0);
+      g.addColorStop(0, 'rgba(10,20,40,0.42)'); g.addColorStop(0.25, 'rgba(10,20,40,0.08)');
+      g.addColorStop(0.45, 'rgba(255,255,255,0.14)'); g.addColorStop(0.6, 'rgba(255,255,255,0.05)');
+      g.addColorStop(0.85, 'rgba(10,20,40,0.15)'); g.addColorStop(1, 'rgba(10,20,40,0.45)');
+      x.fillStyle = g; x.fillRect(-S.R - 15, -12, S.R * 2 + 30, S.H + 24);
+      // しめった布の上下の陰
+      const g2 = x.createLinearGradient(0, -6, 0, S.H + 10);
+      g2.addColorStop(0, 'rgba(10,20,40,0.35)'); g2.addColorStop(0.08, 'rgba(10,20,40,0)'); g2.addColorStop(0.9, 'rgba(10,20,40,0)'); g2.addColorStop(1, 'rgba(10,20,40,0.3)');
+      x.fillStyle = g2; x.fillRect(-S.R - 15, -12, S.R * 2 + 30, S.H + 24);
       frames.push(c);
     }
-    return { frames: frames, w: w, h: h };
+    return { frames: frames, w: w, h: h, per: per };
   };
 
   // ---- トップブラシ (横軸の円盤) ----
   function renderTopDisk() {
-    const R = 110, d = Math.min(2, G.pxPerUnit || 2), c = G.mkCanvas(R * 2 * d, R * 2 * d), x = c.getContext('2d');
+    const R = 110, d = Math.min(1.8, G.pxPerUnit || 2), c = G.mkCanvas(R * 2 * d, R * 2 * d), x = c.getContext('2d');
     x.setTransform(d, 0, 0, d, R * d, R * d);
-    const N = 44;
-    for (let layer = 0; layer < 2; layer++) {
+    const N = 42, rr = G.rng(3);
+    x.lineCap = 'round';
+    for (let layer = 0; layer < 3; layer++) {
       for (let i = 0; i < N; i++) {
-        const a = (i + layer * 0.5) / N * Math.PI * 2;
-        const hue = RAIN[i % RAIN.length];
+        const a = (i + layer / 3) / N * Math.PI * 2;
+        const hue = RAIN[Math.floor(i / 2) % RAIN.length];
+        const L = R * (0.84 + layer * 0.07) - rr() * 6;
         x.save(); x.rotate(a);
-        const L = layer ? R : R * 0.93;
-        x.fillStyle = G.hsl(hue, 92, layer ? 58 : 44);
-        x.beginPath(); x.moveTo(16, -3); x.lineTo(L, -9); x.quadraticCurveTo(L + 3, 0, L, 9); x.lineTo(16, 3); x.fill();
-        x.fillStyle = G.hsl(hue, 100, 80, 0.6);
-        x.fillRect(L * 0.6, -2, L * 0.38, 2.5);
+        x.strokeStyle = G.hsl(hue, 88, 36 + layer * 9 + rr() * 6);
+        x.lineWidth = 7 - layer;
+        x.beginPath(); x.moveTo(18, 0); x.quadraticCurveTo(L * 0.6, (rr() - 0.5) * 6, L, (rr() - 0.5) * 8); x.stroke();
+        // ほつれ
+        x.strokeStyle = G.hsl(hue, 100, 72, 0.6); x.lineWidth = 1;
+        x.beginPath(); x.moveTo(L * 0.75, -2); x.lineTo(L + 3, -5); x.moveTo(L * 0.78, 2); x.lineTo(L + 2, 5); x.stroke();
         x.restore();
       }
     }
+    // 中心ほど暗い (奥行き)
+    x.globalCompositeOperation = 'source-atop';
+    let g = x.createRadialGradient(0, 0, 18, 0, 0, R);
+    g.addColorStop(0, 'rgba(10,15,30,0.55)'); g.addColorStop(0.45, 'rgba(10,15,30,0.12)'); g.addColorStop(0.85, 'rgba(255,255,255,0.06)'); g.addColorStop(1, 'rgba(10,15,30,0.25)');
+    x.fillStyle = g; x.fillRect(-R, -R, R * 2, R * 2);
+    x.globalCompositeOperation = 'source-over';
     // ハブ
-    let g = x.createRadialGradient(-5, -5, 2, 0, 0, 22);
+    g = x.createRadialGradient(-5, -5, 2, 0, 0, 22);
     g.addColorStop(0, '#ffffff'); g.addColorStop(0.5, '#b8c2cc'); g.addColorStop(1, '#5d6873');
     x.fillStyle = g; x.beginPath(); x.arc(0, 0, 20, 0, Math.PI * 2); x.fill();
     x.fillStyle = '#3b444e';
@@ -309,7 +333,7 @@
       S.acc.foam += dt * A.foam * (lowFx ? 26 : 44);
       while (S.acc.foam > 1) {
         S.acc.foam--;
-        F.add({ t: 'foamFall', x: ST.foam + G.rand(-58, 58), y: 222, vx: G.rand(-10, 10), vy: G.rand(20, 80), r: G.rand(9, 17), life: 3 });
+        F.add({ t: 'foamFall', x: ST.foam + G.rand(-50, 50), y: 222, vx: G.rand(-10, 10), vy: G.rand(20, 80), r: G.rand(11, 20), life: 3 });
       }
       if (present(car, ST.foam, -10)) {
         S.acc.foamSide += dt * (lowFx ? 34 : 52);
@@ -317,7 +341,7 @@
           S.acc.foamSide--;
           const fx = lx(ST.foam) + G.rand(-45, 45);
           const top = C.topAt(fx), bot = C.botAt(fx);
-          if (top < 50 && bot - top > 8) C.addFoam(car, fx, G.rand(top + 6, bot - 4), G.rand(11, 22));
+          if (top < 50 && bot - top > 8) C.addFoam(car, fx, G.rand(top + 6, bot - 4), G.rand(15, 27));
         }
         C.erase(car, lx(ST.foam), -215, 0, 80, rate(0.5, dt));
       }
@@ -354,14 +378,11 @@
       if (present(car, ST.rinse, -10)) {
         C.erase(car, bx, -215, 0, 110, rate(6, dt));
         car.tireMud = Math.max(0, car.tireMud - dt * 0.8);
-        for (let i = car.foam.length - 1; i >= 0; i--) {
+        for (let i = 0; i < car.foam.length; i++) {
           const f = car.foam[i];
-          if (f.x > bx - 40 && f.x < bx + 40) {
-            f.vy += dt * 260; f.a -= dt * 2.2;
-            if (f.a <= 0 || f.y > C.botAt(f.x)) {
-              if (Math.random() < 0.35) F.add({ t: 'fleck', x: car.x + f.x, y: GY + f.y, vx: G.rand(-30, 30), vy: 20, r: f.r * 0.6, life: 1.5, floor: GY + 24 });
-              car.foam[i] = car.foam[car.foam.length - 1]; car.foam.pop();
-            }
+          if (!f.gone && f.x > bx - 45 && f.x < bx + 45) {
+            f.gone = true;
+            if (Math.random() < 0.3) F.add({ t: 'fleck', x: car.x + f.x, y: GY + f.y, vx: G.rand(-30, 30), vy: 20, r: f.r * 0.6, life: 1.5, floor: GY + 24 });
           }
         }
         S.acc.bead += dt * 40;
@@ -404,7 +425,7 @@
       const x = sx + G.rand(-half, half);
       const top = carTopWorld(car, x);
       F.add({ t: 'drop', x: x, y: top - 2, vx: G.rand(-160, 160), vy: G.rand(-260, -60), r: G.rand(1.6, 3), life: 1.6 });
-      if (Math.random() < 0.25) F.add({ t: 'mist', x: x, y: top - G.rand(0, 30), vx: G.rand(-20, 20), vy: G.rand(-30, -5), r: G.rand(18, 34), life: G.rand(0.8, 1.4), a: 0.5 });
+      if (Math.random() < 0.12) F.add({ t: 'mist', x: x, y: top - G.rand(0, 30), vx: G.rand(-20, 20), vy: G.rand(-30, -5), r: G.rand(14, 24), life: G.rand(0.7, 1.1), a: 0.55 });
     }
   }
   function churnFoam(car, bx, half, dt, add, topOnly) {
@@ -416,7 +437,7 @@
     }
     if (Math.random() < dt * add) {
       const fx = bx + G.rand(-half, half), top = C.topAt(fx), bot = C.botAt(fx);
-      if (top < 50) C.addFoam(car, fx, topOnly ? top + G.rand(4, 20) : G.rand(top + 6, bot - 6), G.rand(12, 22));
+      if (top < 50) C.addFoam(car, fx, topOnly ? top + G.rand(4, 20) : G.rand(top + 6, bot - 6), G.rand(14, 26));
     }
   }
 
@@ -424,13 +445,7 @@
   F.drawStationsBack = function (ctx, t, car) {
     const v = G.world.view(1);
     if (v.x1 < ST.pre - 300 || v.x0 > ST.dry + 300) return;
-    // 奥側のサイドブラシ
-    for (const [k, spin, set] of [['brushA', S.spinA, F.brushSetA], ['brushB', S.spinB, F.brushSetB]]) {
-      const sx = ST[k] + 6;
-      ctx.globalAlpha = 0.7;
-      drawSideBrush(ctx, set, sx, spin + 0.7, 0.92, 0);
-      ctx.globalAlpha = 1;
-    }
+    // (奥側のサイドブラシは手前のブラシに完全に隠れるので描かない)
     // トップブラシの台車 (奥)
     ctx.fillStyle = '#4b5b6c'; ctx.fillRect(ST.top - 124, S.topY - 9, 248, 18);
     ctx.fillStyle = 'rgba(255,255,255,0.2)'; ctx.fillRect(ST.top - 124, S.topY - 9, 248, 3);
@@ -445,7 +460,7 @@
   function drawSideBrush(ctx, set, sx, spin, sxScale, lean) {
     if (!set) return;
     const SB = F.SB;
-    const per = Math.PI * 2 / (SB.N / 2);
+    const per = set.per;
     const fi = Math.floor((((spin % per) + per) % per) / per * SB.frames) % SB.frames;
     const img = set.frames[fi];
     ctx.save();
@@ -468,12 +483,24 @@
     beam(ctx, ST.pre, '#3fa8ff', t, A.pre);
     beam(ctx, ST.foam, '#ffffff', t, A.foam, true);
     beam(ctx, ST.rinse, '#7ee0ff', t, A.rinse);
-    // 泡のノズル口から垂れる泡
+    // 泡の滝 (ノズルから車へ流れ落ちる)
     if (A.foam > 0.05) {
       ctx.globalAlpha = A.foam;
+      const fs = C.foamSpr;
+      for (let col = -2; col <= 2; col++) {
+        const cx = ST.foam + col * 22;
+        const bottom = Math.min(GY + 20, carTopWorld(car, cx) + 6);
+        const len = bottom - 218;
+        for (let i = 0; i < 9; i++) {
+          const ph = ((t * 0.9 + i / 9 + col * 0.13) % 1 + 1) % 1;
+          const y = 218 + ph * len;
+          const s = 13 + 5 * Math.sin(i * 2.1 + col) + ph * 4;
+          ctx.drawImage(fs[(i + col + 9) % 3], cx - s + Math.sin(t * 3 + i) * 3, y - s, s * 2, s * 2);
+        }
+      }
       for (let i = -2; i <= 2; i++) {
-        const s = 12 + 3 * Math.sin(t * 7 + i);
-        ctx.drawImage(C.foamSpr[(i + 2) % 3], ST.foam + i * 24 - s, 214 - s * 0.5, s * 2, s * 2);
+        const s = 15 + 3 * Math.sin(t * 7 + i);
+        ctx.drawImage(fs[(i + 2) % 3], ST.foam + i * 24 - s, 212 - s * 0.5, s * 2, s * 2);
       }
       ctx.globalAlpha = 1;
     }

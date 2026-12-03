@@ -40,6 +40,10 @@
         setPhase('exit');
         S.flash = 0.6; car.sweep = 0; A.chime(true); A.whoosh();
         car.mudVisible = false; car.foam.length = 0; car.tireMud = 0; car.wet = 0;
+        for (let i = 0; i < 60 && car.beads.length < (G.lowFx ? 40 : 70); i++) {
+          const lx = G.rand(-245, 245), tp = C.topAt(lx), bt = C.botAt(lx);
+          if (tp < 50) C.addBead(car, lx, G.rand(tp + 5, bt - 12));
+        }
         for (let i = 0; i < (G.lowFx ? 14 : 26); i++) {
           const lx = G.rand(-250, 250), tp = C.topAt(lx), bt = C.botAt(lx);
           if (tp < 50) F.sparkle(car.x + lx, GY + G.rand(tp, bt), G.rand(16, 40));
@@ -47,10 +51,10 @@
       }
     } else if (ph === 'exit') {
       const d = CFG.FINAL_X - car.x;
-      target = Math.max(0, Math.min(CFG.CONVEYOR, d * 0.55));
-      if (d < 2) { car.x = CFG.FINAL_X; car.v = 0; setPhase('finale'); }
+      target = Math.max(0, Math.min(CFG.CONVEYOR, Math.sqrt(Math.max(0, 2 * 24 * d))));
+      if (d < 1.5) { car.x = CFG.FINAL_X; car.v = 0; setPhase('finale'); car.bounce = 1.6; }
     }
-    car.v = G.damp(car.v || 0, target, ph === 'exit' ? 6 : 2.2, dt);
+    car.v = G.damp(car.v || 0, target, ph === 'exit' ? 8 : 2.2, dt);
     if (ph === 'finale') car.v = 0;
     car.x += car.v * dt;
     car.rot += car.v * dt / C.WR;
@@ -106,10 +110,10 @@
     S.hintT += dt;
 
     // カメラ
-    let cx, cz, cy = 392;
+    let cx, cz, cy = 372;
     if (ph === 'title' || ph === 'approach') { cx = Math.max(300, car.x + 300); cz = 0.82; }
     else if (ph === 'wash') { cx = car.x + 90; cz = 1.0; }
-    else { cx = car.x + 20; cz = ph === 'finale' ? 1.07 : 1.0; cy = 398; }
+    else { cx = car.x + 20; cz = ph === 'finale' ? 1.07 : 1.0; cy = 384; }
     G.cam.x = G.damp(G.cam.x, cx, 1.6, dt);
     G.cam.zoom = G.damp(G.cam.zoom, cz, 0.9, dt);
     G.cam.y = G.damp(G.cam.y, cy, 1, dt);
@@ -127,18 +131,18 @@
     });
   }
   function snapCam() {
-    G.cam.x = Math.max(300, car.x + 300); G.cam.zoom = 0.82; G.cam.y = 392;
+    G.cam.x = Math.max(300, car.x + 300); G.cam.zoom = 0.82; G.cam.y = 372;
   }
 
   function updateFoam(dt) {
     const fo = car.foam;
     for (let i = fo.length - 1; i >= 0; i--) {
       const f = fo[i];
-      if (f.a < 1) f.a = Math.min(1, f.a + dt * 4);
-      f.vy = Math.min(f.vy + dt * 2, 9);
+      if (f.gone) { f.a -= dt * 2.6; f.vy += dt * 240; }
+      else { if (f.a < 1) f.a = Math.min(1, f.a + dt * 4); f.vy = Math.min(f.vy + dt * 2, 9); }
       f.y += f.vy * dt;
       const bt = C.botAt(f.x);
-      if (f.y > bt - f.r * 0.2) { fo[i] = fo[fo.length - 1]; fo.pop(); }
+      if (f.a <= 0 || f.y > bt - f.r * 0.2) { fo[i] = fo[fo.length - 1]; fo.pop(); }
     }
   }
   function updateBeads(dt) {
@@ -171,7 +175,7 @@
     W.drawTunnelBack(ctx, S.t, S);
     F.drawStationsBack(ctx, S.t, car);
     G.setCam(ctx, 1);
-    const wetRef = car.x > E - 60 ? (car.x < X + 900 ? 0.2 : 0) : 0;
+    const wetRef = 0.2;
     C.drawReflection(ctx, car, wetRef);
     C.drawShadow(ctx, car, 1);
     C.draw(ctx, car, env);
@@ -237,9 +241,9 @@
     }
     if (S.fade > 0) { ctx.fillStyle = `rgba(255,255,255,${S.fade})`; ctx.fillRect(0, 0, Wd, H); }
     if (G.debug) {
-      ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(4, 4, 250, 22);
+      ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(4, 4, 420, 22);
       ctx.fillStyle = '#fff'; ctx.font = '13px monospace';
-      ctx.fillText(`${S.phase} t=${S.t.toFixed(1)} avg=${G.perf.avg.toFixed(1)}ms rs=${G.rs.toFixed(2)} p=${F.parts.length}`, 8, 19);
+      ctx.fillText(`${S.phase} t=${S.t.toFixed(1)} avg=${G.perf.avg.toFixed(1)}ms rs=${G.rs.toFixed(2)} p=${F.parts.length} f=${car.foam.length} b=${car.beads.length}`, 8, 19);
     }
   }
   function replayPos() { const m = Math.min(G.W, G.H); return { x: G.W - m * 0.14, y: G.H - m * 0.14 }; }

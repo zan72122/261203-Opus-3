@@ -71,13 +71,18 @@
       skyGrad.addColorStop(0, '#2f7fd6'); skyGrad.addColorStop(0.45, '#5aa5ea'); skyGrad.addColorStop(0.85, '#a9d6f6'); skyGrad.addColorStop(1, '#d9eefb');
     }
     ctx.fillStyle = skyGrad;
-    ctx.fillRect(v.x0 - 5, v.y0 - 5, v.x1 - v.x0 + 10, 480 - v.y0 + 10);
+    // 建物が画面の横幅いっぱいを覆っているときは、屋根より上の空だけ描く (重ね塗りを減らす)
+    const v1 = W.view(1), covered = v1.x0 > E - 90 && v1.x1 < X + 90;
+    ctx.fillRect(v.x0 - 5, v.y0 - 5, v.x1 - v.x0 + 10, (covered ? 60 : 480) - v.y0 + 10);
+
     // 太陽
     G.setCam(ctx, 0.05);
     ctx.drawImage(G.spr.sun, 470 - 150, 10 - 150, 300, 300);
-    // 雲
+    // 雲 (建物で隠れるときは屋根より上だけ)
     G.setCam(ctx, 0.1);
     const cv = W.view(0.1);
+    ctx.save();
+    if (covered) { ctx.beginPath(); ctx.rect(cv.x0 - 10, cv.y0 - 10, cv.x1 - cv.x0 + 20, 70 - cv.y0); ctx.clip(); }
     for (let i = 0; i < 9; i++) {
       const span = 2200;
       let cx = ((i * 431 + t * (4 + (i % 3) * 2)) % span) - 600;
@@ -89,6 +94,8 @@
       ctx.drawImage(W.clouds[i % 3], cx, cy, 300 * s, 120 * s);
     }
     ctx.globalAlpha = 1;
+    ctx.restore();
+    if (covered) return; // 山・街・木は建物に隠れている
     // 遠くの山
     G.setCam(ctx, 0.22);
     let hv = W.view(0.22);
@@ -180,23 +187,33 @@
     ctx.fillStyle = '#c3c0b8'; ctx.fillRect(v.x0 - 5, 690, v.x1 - v.x0 + 10, 12);
     ctx.fillStyle = '#e3e0d8'; ctx.fillRect(v.x0 - 5, 690, v.x1 - v.x0 + 10, 3);
     if (v.y1 > 702) {
-      ctx.fillStyle = '#5f9b4f'; ctx.fillRect(v.x0 - 5, 702, v.x1 - v.x0 + 10, v.y1 - 702 + 5);
+      // 歩道
+      ctx.fillStyle = '#cfccc4'; ctx.fillRect(v.x0 - 5, 702, v.x1 - v.x0 + 10, 60);
+      ctx.strokeStyle = 'rgba(90,85,75,0.18)'; ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let x = Math.floor(v.x0 / 64) * 64; x < v.x1 + 64; x += 64) { ctx.moveTo(x, 702); ctx.lineTo(x - 12, 762); }
+      ctx.moveTo(v.x0 - 5, 731); ctx.lineTo(v.x1 + 5, 731);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(0,0,0,0.08)'; ctx.fillRect(v.x0 - 5, 702, v.x1 - v.x0 + 10, 4);
+    }
+    if (v.y1 > 762) {
+      ctx.fillStyle = '#5f9b4f'; ctx.fillRect(v.x0 - 5, 762, v.x1 - v.x0 + 10, v.y1 - 762 + 5);
       ctx.fillStyle = '#76b25f';
       for (let x = Math.floor(v.x0 / 18) * 18; x < v.x1; x += 18) {
         const h = ((x * 2654435761) >>> 0) % 100;
-        ctx.fillRect(x, 702, 3, 6 + h % 8);
-        if (h < 7) { // 小さな花
-          ctx.fillStyle = h < 3 ? '#ffd84a' : '#ffffff';
-          ctx.beginPath(); ctx.arc(x + 8, 716 + h, 4, 0, Math.PI * 2); ctx.fill();
+        ctx.fillRect(x, 762, 3, 6 + h % 8);
+        if (h < 9) { // 小さな花
+          ctx.fillStyle = h < 3 ? '#ffd84a' : h < 6 ? '#ffffff' : '#ff9ec4';
+          ctx.beginPath(); ctx.arc(x + 8, 778 + h, 4.5, 0, Math.PI * 2); ctx.fill();
           ctx.fillStyle = '#76b25f';
         }
       }
     }
     // 出口の先の濡れた床
-    ctx.fillStyle = 'rgba(40,55,70,0.22)';
+    ctx.fillStyle = 'rgba(40,55,70,0.12)';
     ctx.beginPath(); ctx.ellipse(X + 380, 590, 560, 70, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = 'rgba(200,225,250,0.12)';
-    ctx.beginPath(); ctx.ellipse(X + 330, 600, 380, 26, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(170,205,240,0.16)';
+    ctx.beginPath(); ctx.ellipse(X + 380, 596, 470, 44, 0, 0, Math.PI * 2); ctx.fill();
   };
   function arrow(ctx, x, y, a) {
     ctx.fillStyle = `rgba(250,250,245,${0.75 * a})`;
@@ -211,36 +228,10 @@
     G.setCam(ctx, 1);
     const v = W.view(1);
     if (v.x1 < E - 200 || v.x0 > X + 200) return;
-    // 奥の壁
-    if (!W.tilePat) W.tilePat = ctx.createPattern(W.tileCanvas, 'repeat');
+    // 奥の壁・床・天井 (一度だけ低めの解像度で描いてキャッシュ)
+    if (!W.wallCv) W.wallCv = renderWall();
+    ctx.drawImage(W.wallCv, E - 70, 150, X - E + 140, 455);
     ctx.save();
-    ctx.fillStyle = W.tilePat;
-    ctx.fillRect(E, 160, X - E, 350);
-    if (!wallShade) {
-      wallShade = ctx.createLinearGradient(0, 160, 0, 510);
-      wallShade.addColorStop(0, 'rgba(20,40,70,0.55)'); wallShade.addColorStop(0.3, 'rgba(20,40,70,0.18)');
-      wallShade.addColorStop(0.75, 'rgba(20,40,70,0.08)'); wallShade.addColorStop(1, 'rgba(20,40,70,0.3)');
-    }
-    ctx.fillStyle = wallShade; ctx.fillRect(E, 160, X - E, 350);
-    // 青い腰壁と虹色ライン
-    ctx.fillStyle = '#2f6fb3'; ctx.fillRect(E, 438, X - E, 70);
-    ctx.fillStyle = 'rgba(255,255,255,0.25)'; ctx.fillRect(E, 438, X - E, 3);
-    const rb = ['#ff5a5a', '#ffa23a', '#ffe04a', '#4fd06b', '#3fa8ff', '#9a6bff'];
-    for (let i = 0; i < rb.length; i++) { ctx.fillStyle = rb[i]; ctx.fillRect(E, 300 + i * 6, X - E, 6); }
-    // 床
-    if (!floorGrad) {
-      floorGrad = ctx.createLinearGradient(0, 505, 0, 610);
-      floorGrad.addColorStop(0, '#4c5763'); floorGrad.addColorStop(0.5, '#5f6a75'); floorGrad.addColorStop(1, '#717c86');
-    }
-    ctx.fillStyle = floorGrad; ctx.fillRect(E - 70, 505, X - E + 140, 100);
-    // 床の映りこみ (濡れている)
-    ctx.fillStyle = 'rgba(190,215,240,0.10)';
-    for (let x = E + 40; x < X; x += 160) ctx.fillRect(x, 520, 70, 4);
-    // 排水溝
-    ctx.fillStyle = '#2b3138';
-    ctx.fillRect(E, 586, X - E, 8);
-    ctx.fillStyle = '#6d7782';
-    for (let x = E + 4; x < X; x += 12) ctx.fillRect(x, 587, 5, 6);
     // コンベア溝
     ctx.fillStyle = '#23282e'; ctx.fillRect(E - 220, 548, X - E + 220, 14);
     ctx.fillStyle = '#9aa4ae';
@@ -260,16 +251,40 @@
     ctx.fillRect(ST.top - 128, 178, 14, 330); ctx.fillRect(ST.top + 114, 178, 14, 330);
     ctx.fillStyle = 'rgba(255,255,255,0.2)';
     ctx.fillRect(ST.top - 126, 178, 3, 330); ctx.fillRect(ST.top + 116, 178, 3, 330);
-    // 天井
-    ctx.fillStyle = '#39444f'; ctx.fillRect(E, 150, X - E, 30);
-    ctx.fillStyle = '#2a333c'; ctx.fillRect(E, 176, X - E, 6);
-    // 天井灯
-    for (let x = E + 60; x < X - 40; x += 180) {
-      ctx.fillStyle = '#eef6ff'; ctx.fillRect(x, 166, 90, 8);
-    }
     // 信号 (入口の手前、奥側)
     drawSignal(ctx, E - 150, st.signal);
   };
+
+  function renderWall() {
+    const d = 1.4, w = X - E + 140, h = 455, c = G.mkCanvas(w * d, h * d), x = c.getContext('2d');
+    x.setTransform(d, 0, 0, d, 70 * d, -150 * d); // ワールド座標 (E を 0 に)
+    const x0 = 0, L = X - E;
+    x.fillStyle = x.createPattern(W.tileCanvas, 'repeat');
+    x.fillRect(x0, 160, L, 350);
+    let g = x.createLinearGradient(0, 160, 0, 510);
+    g.addColorStop(0, 'rgba(20,40,70,0.55)'); g.addColorStop(0.3, 'rgba(20,40,70,0.18)');
+    g.addColorStop(0.75, 'rgba(20,40,70,0.08)'); g.addColorStop(1, 'rgba(20,40,70,0.3)');
+    x.fillStyle = g; x.fillRect(x0, 160, L, 350);
+    x.fillStyle = '#2f6fb3'; x.fillRect(x0, 438, L, 70);
+    x.fillStyle = 'rgba(255,255,255,0.25)'; x.fillRect(x0, 438, L, 3);
+    const rb = ['#ff5a5a', '#ffa23a', '#ffe04a', '#4fd06b', '#3fa8ff', '#9a6bff'];
+    for (let i = 0; i < rb.length; i++) { x.fillStyle = rb[i]; x.fillRect(x0, 300 + i * 6, L, 6); }
+    // 床
+    g = x.createLinearGradient(0, 505, 0, 610);
+    g.addColorStop(0, '#4c5763'); g.addColorStop(0.5, '#5f6a75'); g.addColorStop(1, '#717c86');
+    x.fillStyle = g; x.fillRect(-70, 505, L + 140, 100);
+    x.fillStyle = 'rgba(190,215,240,0.10)';
+    for (let xx = 40; xx < L; xx += 160) x.fillRect(xx, 520, 70, 4);
+    // 排水溝
+    x.fillStyle = '#2b3138'; x.fillRect(x0, 586, L, 8);
+    x.fillStyle = '#6d7782';
+    for (let xx = 4; xx < L; xx += 12) x.fillRect(xx, 587, 5, 6);
+    // 天井と照明
+    x.fillStyle = '#39444f'; x.fillRect(x0, 150, L, 30);
+    x.fillStyle = '#2a333c'; x.fillRect(x0, 176, L, 6);
+    for (let xx = 60; xx < L - 40; xx += 180) { x.fillStyle = '#eef6ff'; x.fillRect(xx, 166, 90, 8); }
+    return c;
+  }
 
   function drawSignal(ctx, x, sig) {
     ctx.fillStyle = '#5b6672'; ctx.fillRect(x - 5, 300, 10, 205);

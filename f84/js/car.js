@@ -53,6 +53,14 @@
   }
   C.body = bodyPath();
   C.glass = glassPath();
+  // 泥用: 車体 + ミラー
+  C.mudClip = (function () {
+    const p = bodyPath();
+    p.moveTo(92, -148); p.quadraticCurveTo(104, -157, 123, -151); p.quadraticCurveTo(127, -138, 118, -130);
+    p.lineTo(96, -130); p.quadraticCurveTo(87, -138, 92, -148); p.closePath();
+    p.moveTo(-161, -196); p.quadraticCurveTo(-150, -212, -139, -196); p.closePath();
+    return p;
+  })();
 
   // 上端・下端プロファイル (泡やトップブラシ用)
   (function profiles() {
@@ -154,10 +162,8 @@
     // ピラー
     x.fillStyle = '#121418';
     x.beginPath(); x.moveTo(-34, -190); x.lineTo(-20, -190); x.lineTo(-24, -132); x.lineTo(-38, -132); x.fill();
-    x.save(); x.clip(C.body);
-    x.fillStyle = lg(x, 0, -190, 0, -130, [[0, col.hi], [1, col.base]]);
-    x.beginPath(); x.moveTo(-196, -186); x.lineTo(-170, -186); x.lineTo(-180, -132); x.lineTo(-212, -132); x.fill();
-    x.restore();
+    x.fillStyle = '#121418';
+    x.beginPath(); x.moveTo(-190, -186); x.lineTo(-172, -186); x.lineTo(-180, -132); x.lineTo(-204, -132); x.fill();
     // ガラスの縁ゴム
     x.strokeStyle = '#0b0c0e'; x.lineWidth = 3; x.lineJoin = 'round';
     x.stroke(C.glass);
@@ -266,12 +272,15 @@
     x.setTransform(PX, 0, 0, PX, R * PX, R * PX);
     const r = G.rng(77);
     x.save(); x.beginPath(); x.arc(0, 0, 46.5, 0, Math.PI * 2); x.clip();
-    x.fillStyle = 'rgba(92,62,34,0.9)'; x.beginPath(); x.arc(0, 0, 47, 0, Math.PI * 2); x.arc(0, 0, 33, 0, Math.PI * 2, true); x.fill();
-    for (let i = 0; i < 70; i++) {
-      const a = r() * Math.PI * 2, d = 10 + r() * 36, rr = 2 + r() * 7;
-      x.fillStyle = `rgba(${80 + r() * 50 | 0},${55 + r() * 35 | 0},${28 + r() * 20 | 0},${0.5 + r() * 0.5})`;
+    x.fillStyle = 'rgba(88,60,32,0.95)'; x.beginPath(); x.arc(0, 0, 47, 0, Math.PI * 2); x.arc(0, 0, 31, 0, Math.PI * 2, true); x.fill();
+    x.fillStyle = 'rgba(104,74,42,0.78)'; x.beginPath(); x.arc(0, 0, 31.5, 0, Math.PI * 2); x.fill();
+    for (let i = 0; i < 90; i++) {
+      const a = r() * Math.PI * 2, d = 6 + r() * 40, rr = 2 + r() * 6;
+      const k = r();
+      x.fillStyle = k < 0.5 ? `rgba(62,42,22,${0.3 + r() * 0.4})` : `rgba(140,110,76,${0.2 + r() * 0.3})`;
       x.beginPath(); x.arc(Math.cos(a) * d, Math.sin(a) * d, rr, 0, Math.PI * 2); x.fill();
     }
+    x.fillStyle = 'rgba(40,28,14,0.6)'; x.beginPath(); x.arc(0, 0, 7, 0, Math.PI * 2); x.fill();
     x.restore();
     return c;
   }
@@ -292,56 +301,66 @@
     const r = G.rng(seed || 1234);
     x.setTransform(PX, 0, 0, PX, OX * PX, OY * PX);
     x.save();
-    x.clip(C.body);
-    x.fillStyle = lg(x, 0, -200, 0, -22, [[0, 'rgba(128,96,62,0.93)'], [0.35, 'rgba(112,80,48,0.97)'], [0.7, 'rgba(92,63,35,1)'], [1, 'rgba(66,44,24,1)']]);
+    x.clip(C.mudClip);
+    // 土台: 上は乾いた明るい泥、下ほど濃く湿った泥
+    x.fillStyle = lg(x, 0, -205, 0, -22, [[0, 'rgba(150,120,84,0.94)'], [0.3, 'rgba(128,98,64,0.97)'], [0.62, 'rgba(98,70,42,1)'], [1, 'rgba(62,42,22,1)']]);
     x.fillRect(-290, -230, 580, 250);
-    // ムラ
-    for (let i = 0; i < 160; i++) {
-      const px = -265 + r() * 530, py = -200 + r() * 180, rr = 6 + r() * 26;
-      const k = r();
-      x.fillStyle = k < 0.5 ? `rgba(${70 + r() * 30 | 0},${46 + r() * 20 | 0},${24 + r() * 12 | 0},${0.25 + r() * 0.4})`
-        : `rgba(${140 + r() * 40 | 0},${108 + r() * 30 | 0},${72 + r() * 24 | 0},${0.15 + r() * 0.3})`;
-      x.beginPath(); x.ellipse(px, py, rr, rr * (0.5 + r() * 0.6), r() * 3, 0, Math.PI * 2); x.fill();
+    // 大きなやわらかいムラ
+    for (let i = 0; i < 70; i++) {
+      const px = -265 + r() * 530, py = -200 + r() * 180, rr = 18 + r() * 40;
+      const dark = r() < 0.55;
+      const g = x.createRadialGradient(px, py, 0, px, py, rr);
+      const col = dark ? `${74 + r() * 20 | 0},${50 + r() * 14 | 0},${28 + r() * 8 | 0}` : `${160 + r() * 25 | 0},${130 + r() * 20 | 0},${92 + r() * 15 | 0}`;
+      const a = dark ? 0.16 + r() * 0.2 : 0.1 + r() * 0.16;
+      g.addColorStop(0, `rgba(${col},${a})`); g.addColorStop(1, `rgba(${col},0)`);
+      x.fillStyle = g; x.fillRect(px - rr, py - rr, rr * 2, rr * 2);
     }
-    // 乾いた明るい泥 (上のほう)
-    for (let i = 0; i < 60; i++) {
-      const px = -250 + r() * 500, py = -195 + r() * 90, rr = 4 + r() * 14;
-      x.fillStyle = `rgba(${165 + r() * 25 | 0},${135 + r() * 20 | 0},${98 + r() * 15 | 0},${0.18 + r() * 0.25})`;
-      x.beginPath(); x.ellipse(px, py, rr * 1.6, rr * 0.7, r() * 0.6 - 0.3, 0, Math.PI * 2); x.fill();
-    }
-    // 泥はね (タイヤから放射状)
+    // タイヤが巻き上げた泥 (後ろ上がりの筋 + 細かい粒)
     for (const wx of C.WHEELS) {
-      for (let i = 0; i < 260; i++) {
-        const a = Math.PI + 0.15 + r() * (Math.PI - 0.3); // 上半分
-        const d = 50 + Math.pow(r(), 1.6) * 150;
-        const px = wx + Math.cos(a) * d * 1.3, py = -46 + Math.sin(a) * d * 0.75;
-        const rr = 0.8 + r() * 4.5 * (1 - d / 220);
-        x.fillStyle = `rgba(${55 + r() * 30 | 0},${36 + r() * 18 | 0},${18 + r() * 10 | 0},${0.6 + r() * 0.4})`;
-        x.beginPath(); x.ellipse(px, py, rr * (1 + r()), rr, a, 0, Math.PI * 2); x.fill();
+      // 巻き上げのもや (やわらかい扇形)
+      for (let i = 0; i < 26; i++) {
+        const a = Math.PI + 0.3 + r() * 1.6, d = 70 + r() * 70;
+        const px = wx + Math.cos(a) * d * 1.1, py = -46 + Math.sin(a) * d * 0.6, rr = 14 + r() * 22;
+        const g = x.createRadialGradient(px, py, 0, px, py, rr);
+        g.addColorStop(0, 'rgba(60,40,20,0.28)'); g.addColorStop(1, 'rgba(60,40,20,0)');
+        x.fillStyle = g; x.fillRect(px - rr, py - rr, rr * 2, rr * 2);
       }
+      for (let i = 0; i < 420; i++) {
+        const a = Math.PI + 0.1 + r() * (Math.PI - 0.2);
+        const d = 54 + Math.pow(r(), 1.8) * 170;
+        const px = wx + Math.cos(a) * d * 1.25, py = -46 + Math.sin(a) * d * 0.7;
+        const rr = 0.5 + r() * 3.2 * Math.max(0.2, 1 - d / 230);
+        x.fillStyle = `rgba(${48 + r() * 30 | 0},${32 + r() * 18 | 0},${15 + r() * 10 | 0},${0.55 + r() * 0.45})`;
+        x.beginPath(); x.arc(px, py, rr, 0, Math.PI * 2); x.fill();
+      }
+      // アーチまわりは厚く
+      x.strokeStyle = 'rgba(58,38,20,0.85)'; x.lineWidth = 10;
+      x.beginPath(); x.arc(wx, -46, 63, Math.PI + 0.25, -0.25); x.stroke();
     }
-    // たれ (しずく状の筋)
-    for (let i = 0; i < 46; i++) {
-      const px = -255 + r() * 510, py = -190 + r() * 120, len = 12 + r() * 50, w = 1.6 + r() * 3.5;
-      x.fillStyle = `rgba(${58 + r() * 25 | 0},${38 + r() * 15 | 0},${20 + r() * 8 | 0},${0.45 + r() * 0.4})`;
-      x.beginPath(); x.moveTo(px - w / 2, py); x.lineTo(px + w / 2, py); x.lineTo(px + w * 0.4, py + len);
-      x.arc(px, py + len, w * 0.75, 0, Math.PI); x.closePath(); x.fill();
+    // 雨だれのような たれ
+    for (let i = 0; i < 70; i++) {
+      const px = -255 + r() * 510, py = -195 + r() * 140, len = 10 + r() * 46, w = 1.2 + r() * 3;
+      x.fillStyle = `rgba(${70 + r() * 25 | 0},${48 + r() * 15 | 0},${26 + r() * 8 | 0},${0.3 + r() * 0.35})`;
+      x.beginPath(); x.moveTo(px - w / 2, py); x.lineTo(px + w / 2, py); x.lineTo(px + w * 0.35, py + len);
+      x.arc(px, py + len, w * 0.6, 0, Math.PI); x.closePath(); x.fill();
     }
-    // 細かい粒
-    for (let i = 0; i < 900; i++) {
+    // 細かい粒 (ざらざら感)
+    for (let i = 0; i < 1600; i++) {
       const px = -265 + r() * 530, py = -205 + r() * 185;
-      x.fillStyle = r() < 0.5 ? 'rgba(50,32,16,0.35)' : 'rgba(190,160,120,0.25)';
-      x.fillRect(px, py, 0.8 + r() * 1.4, 0.8 + r() * 1.4);
+      x.fillStyle = r() < 0.55 ? 'rgba(45,30,14,0.28)' : 'rgba(200,172,132,0.22)';
+      x.fillRect(px, py, 0.7 + r() * 1.3, 0.7 + r() * 1.3);
     }
     // 下部はさらに濃く
-    x.fillStyle = lg(x, 0, -80, 0, -22, [[0, 'rgba(50,32,16,0)'], [1, 'rgba(50,32,16,0.55)']]);
-    x.fillRect(-290, -80, 580, 62);
+    x.fillStyle = lg(x, 0, -85, 0, -22, [[0, 'rgba(50,32,16,0)'], [1, 'rgba(50,32,16,0.6)']]);
+    x.fillRect(-290, -85, 580, 67);
+    // 上面の光 (形がわかるように)
+    x.fillStyle = lg(x, 0, -205, 0, -180, [[0, 'rgba(255,240,215,0.22)'], [1, 'rgba(255,240,215,0)']]);
+    x.fillRect(-250, -205, 330, 25);
     x.restore();
     // 窓は少しだけ薄く (ガラスの気配)
     x.save(); x.globalCompositeOperation = 'destination-out';
-    x.globalAlpha = 0.14; x.fill(C.glass);
+    x.globalAlpha = 0.1; x.fill(C.glass);
     x.restore();
-    // ライト類も泥でくもる (少しだけ透ける)
     return c;
   };
 
@@ -377,23 +396,23 @@
     const r = G.rng(5);
     for (let v = 0; v < 3; v++) {
       const S = 64, c = G.mkCanvas(S, S), x = c.getContext('2d');
-      let g = x.createRadialGradient(S * 0.45, S * 0.42, 2, S / 2, S / 2, S / 2);
-      g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.6, 'rgba(250,252,255,0.98)');
-      g.addColorStop(0.85, 'rgba(222,232,242,0.85)'); g.addColorStop(1, 'rgba(210,222,235,0)');
-      x.fillStyle = g; x.fillRect(0, 0, S, S);
-      // 小さな泡の輪郭
-      for (let i = 0; i < 14; i++) {
-        const a = r() * Math.PI * 2, d = r() * S * 0.33, rr = 2 + r() * 5;
+      // ふわっとした白いかたまり (いくつかの円を重ねる)
+      for (let i = 0; i < 7; i++) {
+        const a = r() * Math.PI * 2, d = i === 0 ? 0 : r() * S * 0.2, rr = S * (i === 0 ? 0.36 : 0.16 + r() * 0.12);
         const cx = S / 2 + Math.cos(a) * d, cy = S / 2 + Math.sin(a) * d;
-        x.strokeStyle = 'rgba(170,190,210,0.45)'; x.lineWidth = 0.9;
-        x.beginPath(); x.arc(cx, cy, rr, 0, Math.PI * 2); x.stroke();
-        x.fillStyle = 'rgba(255,255,255,0.95)';
-        x.beginPath(); x.arc(cx - rr * 0.35, cy - rr * 0.35, rr * 0.3, 0, Math.PI * 2); x.fill();
+        const g = x.createRadialGradient(cx - rr * 0.25, cy - rr * 0.3, rr * 0.1, cx, cy, rr);
+        g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.75, 'rgba(246,249,252,0.97)'); g.addColorStop(1, 'rgba(228,236,244,0)');
+        x.fillStyle = g; x.beginPath(); x.arc(cx, cy, rr, 0, Math.PI * 2); x.fill();
       }
-      // 下側の影
-      g = x.createLinearGradient(0, S * 0.3, 0, S);
-      g.addColorStop(0, 'rgba(150,170,195,0)'); g.addColorStop(1, 'rgba(150,170,195,0.35)');
+      // こまかい泡の粒 (うっすら)
       x.globalCompositeOperation = 'source-atop';
+      for (let i = 0; i < 26; i++) {
+        const cx = 8 + r() * 48, cy = 8 + r() * 48, rr = 1 + r() * 3.2;
+        x.strokeStyle = 'rgba(175,192,210,0.35)'; x.lineWidth = 0.7;
+        x.beginPath(); x.arc(cx, cy, rr, 0, Math.PI * 2); x.stroke();
+      }
+      const g = x.createLinearGradient(0, S * 0.25, 0, S);
+      g.addColorStop(0, 'rgba(160,178,200,0)'); g.addColorStop(1, 'rgba(150,170,195,0.38)');
       x.fillStyle = g; x.fillRect(0, 0, S, S);
       C.foamSpr.push(c);
     }
@@ -402,12 +421,20 @@
   // 水滴 (車体の上の玉)
   C.beadSpr = (function () {
     const S = 32, c = G.mkCanvas(S, S), x = c.getContext('2d');
-    let g = x.createRadialGradient(S * 0.5, S * 0.62, 1, S / 2, S / 2, S / 2);
-    g.addColorStop(0, 'rgba(255,255,255,0.35)'); g.addColorStop(0.7, 'rgba(255,255,255,0.08)');
-    g.addColorStop(0.88, 'rgba(0,0,0,0.28)'); g.addColorStop(1, 'rgba(0,0,0,0)');
-    x.fillStyle = g; x.beginPath(); x.arc(S / 2, S / 2, S / 2, 0, Math.PI * 2); x.fill();
-    x.fillStyle = 'rgba(255,255,255,0.95)';
-    x.beginPath(); x.ellipse(S * 0.38, S * 0.34, S * 0.12, S * 0.08, -0.6, 0, Math.PI * 2); x.fill();
+    // 影 (下側)
+    let g = x.createRadialGradient(S * 0.5, S * 0.6, 2, S * 0.5, S * 0.6, S * 0.5);
+    g.addColorStop(0, 'rgba(0,0,0,0.0)'); g.addColorStop(0.7, 'rgba(0,0,0,0.12)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = g; x.fillRect(0, 0, S, S);
+    // 玉 (上が暗く下が明るい = 屈折)
+    g = x.createLinearGradient(0, S * 0.1, 0, S * 0.9);
+    g.addColorStop(0, 'rgba(0,0,0,0.32)'); g.addColorStop(0.5, 'rgba(255,255,255,0.10)'); g.addColorStop(1, 'rgba(255,255,255,0.55)');
+    x.fillStyle = g; x.beginPath(); x.arc(S / 2, S / 2, S * 0.4, 0, Math.PI * 2); x.fill();
+    x.strokeStyle = 'rgba(0,0,0,0.2)'; x.lineWidth = 1; x.stroke();
+    // ハイライト
+    x.fillStyle = 'rgba(255,255,255,1)';
+    x.beginPath(); x.ellipse(S * 0.4, S * 0.33, S * 0.11, S * 0.07, -0.6, 0, Math.PI * 2); x.fill();
+    x.fillStyle = 'rgba(255,255,255,0.7)';
+    x.beginPath(); x.arc(S * 0.6, S * 0.72, S * 0.05, 0, Math.PI * 2); x.fill();
     return c;
   })();
 
@@ -437,11 +464,12 @@
 
   // 泡を追加 (ローカル座標)
   C.addFoam = function (car, lx, ly, r) {
-    const max = G.lowFx ? 170 : 260;
+    const max = G.lowFx ? 190 : 280;
     if (car.foam.length >= max) {
+      if (Math.random() < 0.5) return;
       // 古い泡を置き換える
       const f = car.foam[(Math.random() * car.foam.length) | 0];
-      f.x = lx; f.y = ly; f.r = r; f.a = 0.2; f.s = (Math.random() * 3) | 0; f.vy = 0;
+      f.x = lx; f.y = ly; f.r = r; f.a = 0.2; f.s = (Math.random() * 3) | 0; f.vy = 0; f.gone = false;
       return;
     }
     car.foam.push({ x: lx, y: ly, r: r, a: 0.2, vy: 0, s: (Math.random() * 3) | 0, rot: Math.random() * 6.28, gone: false });
@@ -449,7 +477,7 @@
   C.addBead = function (car, lx, ly) {
     const max = G.lowFx ? 40 : 70;
     if (car.beads.length >= max) return;
-    car.beads.push({ x: lx, y: ly, r: G.rand(1.6, 4.2), vy: 0, slide: Math.random() < 0.25, a: 1 });
+    car.beads.push({ x: lx, y: ly, r: G.rand(2.6, 5.6), vy: 0, slide: Math.random() < 0.25, a: 1 });
   };
 })();
 
@@ -459,14 +487,18 @@
   const OX = C.OX, OY = C.OY, CW = C.CW, CH = C.CH;
   let grads = null;
   function mkGrads(ctx) {
+    // 空の映りこみ: 上ほど白っぽく、地平線の直前がいちばん明るい
     const g1 = ctx.createLinearGradient(0, -205, 0, -103);
-    g1.addColorStop(0, 'rgba(255,255,255,0.62)'); g1.addColorStop(0.35, 'rgba(225,240,255,0.32)');
-    g1.addColorStop(0.85, 'rgba(185,220,255,0.2)'); g1.addColorStop(1, 'rgba(235,245,255,0.42)');
-    const g2 = ctx.createLinearGradient(0, -103, 0, -40);
-    g2.addColorStop(0, 'rgba(8,16,24,0.42)'); g2.addColorStop(0.35, 'rgba(8,16,24,0.16)'); g2.addColorStop(1, 'rgba(8,16,24,0)');
+    g1.addColorStop(0, 'rgba(255,255,255,0.70)'); g1.addColorStop(0.3, 'rgba(215,235,255,0.34)');
+    g1.addColorStop(0.75, 'rgba(170,210,250,0.26)'); g1.addColorStop(0.97, 'rgba(240,248,255,0.62)'); g1.addColorStop(1, 'rgba(255,255,255,0.8)');
+    // 地平線より下: 地面と木々の暗い映りこみ
+    const g2 = ctx.createLinearGradient(0, -103, 0, -30);
+    g2.addColorStop(0, 'rgba(6,14,22,0.55)'); g2.addColorStop(0.3, 'rgba(6,14,22,0.30)'); g2.addColorStop(0.7, 'rgba(40,50,60,0.10)'); g2.addColorStop(1, 'rgba(255,255,255,0.08)');
     const g3 = ctx.createLinearGradient(-60, 0, 60, 0);
-    g3.addColorStop(0, 'rgba(255,255,255,0)'); g3.addColorStop(0.5, 'rgba(255,255,255,0.75)'); g3.addColorStop(1, 'rgba(255,255,255,0)');
-    grads = { sky: g1, hor: g2, sweep: g3 };
+    g3.addColorStop(0, 'rgba(255,255,255,0)'); g3.addColorStop(0.5, 'rgba(255,255,255,0.8)'); g3.addColorStop(1, 'rgba(255,255,255,0)');
+    const g4 = ctx.createLinearGradient(0, -205, 0, -103);
+    g4.addColorStop(0, 'rgba(255,255,255,0.35)'); g4.addColorStop(1, 'rgba(200,230,255,0.15)');
+    grads = { sky: g1, hor: g2, sweep: g3, wet: g4 };
   }
 
   function clipRange(ctx, x0, x1) {
@@ -483,12 +515,16 @@
     ctx.restore();
   };
 
-  // 濡れた床への映りこみ
+  // 濡れた床への映りこみ (矩形クリップで反転描画)
   C.drawReflection = function (ctx, car, alpha) {
     if (alpha <= 0.01) return;
+    const E = G.CFG.E, X = G.CFG.X, GY = G.CFG.GROUND;
+    const x0 = E - 70, x1 = X + 940;
+    if (car.x + 280 < x0 || car.x - 280 > x1) return;
     ctx.save();
-    ctx.translate(car.x, G.CFG.GROUND);
-    ctx.scale(1, -0.62);
+    ctx.beginPath(); ctx.rect(x0, GY, x1 - x0, 58); ctx.clip();
+    ctx.translate(car.x, GY);
+    ctx.scale(1, -0.55);
     ctx.globalAlpha = alpha;
     ctx.drawImage(car.clean, -OX, -OY, CW, CH);
     if (car.mudVisible) ctx.drawImage(car.mud, -OX, -OY, CW, CH);
@@ -517,8 +553,8 @@
     // 濡れたつや (トンネル内)
     if (car.wet > 0.02) {
       ctx.save(); ctx.clip(C.body);
-      ctx.globalAlpha = car.wet * 0.5;
-      ctx.fillStyle = grads.sky; ctx.fillRect(-270, -205, 540, 102);
+      ctx.globalAlpha = car.wet * 0.6;
+      ctx.fillStyle = grads.wet; ctx.fillRect(-270, -205, 540, 102);
       ctx.restore();
     }
     // トンネル内の暗さ
@@ -530,15 +566,21 @@
     }
     // 鏡面 (出口を抜けた部分だけ)
     if (car.shine > 0.01 && exL < 270) drawShine(ctx, car, t, Math.max(-280, exL));
-    // 泡
+    // 泡 (低解像度の別レイヤーにまとめて描いて 1 回で重ねる: 重ね塗りを減らして軽く)
     if (car.foam.length) {
-      const fs = C.foamSpr;
+      const FPX = 1.0;
+      if (!car.foamCv) { car.foamCv = G.mkCanvas(CW * FPX, CH * FPX); car.foamCtx = car.foamCv.getContext('2d'); }
+      const fx = car.foamCtx, fs = C.foamSpr;
+      fx.setTransform(1, 0, 0, 1, 0, 0);
+      fx.globalAlpha = 1;
+      fx.clearRect(0, 0, car.foamCv.width, car.foamCv.height);
+      fx.setTransform(FPX, 0, 0, FPX, OX * FPX, OY * FPX);
       for (let i = 0; i < car.foam.length; i++) {
         const f = car.foam[i];
-        ctx.globalAlpha = f.a;
-        ctx.drawImage(fs[f.s], f.x - f.r, f.y - f.r, f.r * 2, f.r * 2);
+        fx.globalAlpha = f.a;
+        fx.drawImage(fs[f.s], f.x - f.r * 1.2, f.y - f.r * 1.2, f.r * 2.4, f.r * 2.4);
       }
-      ctx.globalAlpha = 1;
+      ctx.drawImage(car.foamCv, -OX, -OY, CW, CH);
     }
     // 水滴
     if (car.beads.length) {
@@ -580,34 +622,46 @@
     ctx.globalAlpha = a;
     // 空の映りこみ (上半分)
     ctx.fillStyle = grads.sky; ctx.fillRect(-270, -205, 540, 102);
-    // 地平線のくっきりした境目と、景色の映りこみ
-    ctx.fillStyle = grads.hor; ctx.fillRect(-270, -103, 540, 63);
+    // ガラスに空が映る (ななめの明るい帯)
+    ctx.save(); ctx.clip(C.glass);
+    const go = ((car.x * 0.5) % 240 + 240) % 240;
+    ctx.fillStyle = 'rgba(230,242,255,0.38)';
+    ctx.beginPath();
+    for (let i = -2; i < 4; i++) {
+      const gx = i * 240 - go;
+      ctx.moveTo(gx, -192); ctx.lineTo(gx + 70, -192); ctx.lineTo(gx + 20, -130); ctx.lineTo(gx - 50, -130); ctx.closePath();
+      ctx.moveTo(gx + 95, -192); ctx.lineTo(gx + 112, -192); ctx.lineTo(gx + 62, -130); ctx.lineTo(gx + 45, -130); ctx.closePath();
+    }
+    ctx.fill();
+    ctx.restore();
+    // 木々のシルエット (地平線の上に頭を出す)
     const off = ((car.x * 0.6) % 150 + 150) % 150;
-    ctx.fillStyle = 'rgba(18,48,36,0.30)';
+    ctx.fillStyle = 'rgba(14,40,28,0.42)';
     ctx.beginPath();
     for (let i = -3; i < 6; i++) {
       const bx = i * 150 - off + 20;
-      ctx.moveTo(bx - 40, -103); ctx.quadraticCurveTo(bx - 30, -126, bx, -124); ctx.quadraticCurveTo(bx + 30, -126, bx + 40, -103);
-      ctx.moveTo(bx + 52, -103); ctx.lineTo(bx + 52, -116); ctx.lineTo(bx + 80, -116); ctx.lineTo(bx + 80, -103);
+      ctx.moveTo(bx - 44, -102);
+      ctx.quadraticCurveTo(bx - 46, -118, bx - 26, -121); ctx.quadraticCurveTo(bx - 14, -132, bx + 4, -127);
+      ctx.quadraticCurveTo(bx + 26, -129, bx + 30, -117); ctx.quadraticCurveTo(bx + 46, -114, bx + 44, -102);
+      ctx.moveTo(bx + 58, -102); ctx.lineTo(bx + 58, -114); ctx.lineTo(bx + 84, -114); ctx.lineTo(bx + 84, -102);
     }
     ctx.fill();
-    // 雲の映りこみ
-    const co = ((car.x * 0.35 + t * 6) % 260 + 260) % 260;
-    ctx.fillStyle = 'rgba(255,255,255,0.35)';
-    ctx.beginPath();
-    for (let i = -2; i < 4; i++) {
-      const cx = i * 260 - co + 60;
-      ctx.moveTo(cx + 46, -160); ctx.ellipse(cx, -160, 46, 9, 0, 0, Math.PI * 2);
-      ctx.moveTo(cx + 66, -150); ctx.ellipse(cx + 30, -150, 36, 7, 0, 0, Math.PI * 2);
-    }
-    ctx.fill();
+    // 地平線より下 (暗い)
+    ctx.fillStyle = grads.hor; ctx.fillRect(-270, -103, 540, 80);
+    // 地平線のくっきりした白い線
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.fillRect(-270, -104.5, 540, 1.6);
     // 縦の映りこみ (柱など)
     const vo = ((car.x * 1.0) % 210 + 210) % 210;
-    ctx.fillStyle = 'rgba(255,255,255,0.20)';
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
     for (let i = -2; i < 5; i++) {
       const vx = i * 210 - vo;
-      ctx.beginPath(); ctx.moveTo(vx, -200); ctx.lineTo(vx + 10, -200); ctx.lineTo(vx - 4, -30); ctx.lineTo(vx - 14, -30); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(vx, -200); ctx.lineTo(vx + 9, -200); ctx.lineTo(vx - 4, -30); ctx.lineTo(vx - 13, -30); ctx.fill();
     }
+    // 肩のシャープなハイライト
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 1.3;
+    ctx.beginPath(); ctx.moveTo(-250, -129); ctx.lineTo(120, -129); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(130, -121); ctx.quadraticCurveTo(200, -114, 246, -109); ctx.stroke();
     // きらめき
     ctx.globalCompositeOperation = 'lighter';
     const p1 = 0.75 + 0.25 * Math.sin(t * 3.1), p2 = 0.7 + 0.3 * Math.sin(t * 2.3 + 1.7);
