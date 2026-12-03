@@ -46,6 +46,12 @@ const S = {
   async toys(h) { await h.wait(1200); await h.tap(await h.toy(0)); await h.wait(400); await h.shot('toys_dunk'); await h.wait(900); await h.shot('toys_dunk2'); await h.page.goto(h.url + '&p=1'); await h.wait(1200); await h.tap(await h.toy(2)); await h.wait(900); await h.shot('toys_hook'); await h.wait(1500); await h.shot('toys_rescued'); },
   // splash pad: drain some water first, then raise to the top
   async splash(h) { await h.page.goto(h.url + '&p=1'); await h.wait(1000); await h.tap(await h.page.evaluate(() => window.__f79.bobPos())); await h.wait(3200); await h.tap(await h.page.evaluate(() => window.__f79.bobPos())); await h.wait(500); await h.press('up'); await h.wait(9000); await h.shot('splash_a'); await h.tap([W * 0.45, H * 0.45]); await h.wait(250); await h.shot('splash_tap'); },
+  // kids pool → all the way down → refill with the hose (slow taps) → deep again
+  async refill(h) { await h.page.goto(h.url + '&p=1'); await h.wait(1000); for (let i = 0; i < 4; i++) { await h.press('down'); await h.wait(250); } await h.wait(16000); await h.shot('refill_a'); for (let i = 0; i < 6; i++) { await h.press('tap'); await h.wait(900); } await h.wait(14000); await h.shot('refill_b'); await h.tap([W * 0.5, H * 0.5], 1200); await h.wait(300); await h.shot('refill_wave'); },
+  // rescue a float, toss it back; ducks out and home again
+  async deck(h) { await h.page.goto(h.url + '&p=1'); await h.wait(1000); await h.tap(await h.toy(1)); await h.wait(2500); await h.shot('deck_a'); await h.tap(await h.toy(1)); await h.wait(1500); for (let i = 0; i < 7; i++) { await h.press('basket'); await h.wait(500); } await h.wait(1500); await h.shot('deck_b'); await h.press('basket'); await h.wait(2500); await h.shot('deck_c'); },
+  // a minute of random tapping, holding and dragging everywhere: must never throw
+  async fuzz(h) { let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647; for (let i = 0; i < 160; i++) { const x = rnd() * W, y = rnd() * H, hold = rnd() < 0.15 ? 600 + rnd() * 1500 : 40; await h.tap([x, y], hold); await h.wait(rnd() * 350); if (i % 40 === 39) await h.shot('fuzz_' + i); } },
   // portrait layout
   async portrait(h) { await h.wait(2500); await h.shot('portrait_start'); await h.page.goto(h.url + '&p=1'); await h.wait(3000); await h.shot('portrait_kids'); },
 };
