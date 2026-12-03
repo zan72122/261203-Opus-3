@@ -1384,7 +1384,7 @@ function mainDrag(p, dx, dy) {
     const d = Math.hypot(dx, dy);
     if (S.ending === 'meh' && S.dent > 0) {
       const sp = d / Math.max(1e-3, 1 / 60) / MIN;
-      S.dent = Math.max(0, S.dent - d / (2.6 * MIN) * (sp < 2.5 ? 1 : 0.3));
+      S.dent = Math.max(0, S.dent - d / (1.5 * MIN) * (sp < 2.5 ? 1 : 0.3));
       if (Math.random() < 0.08) addSpark(p.x, p.y, 1, 0.02 * MIN);
       if (S.dent <= 0) { S.ending = 'normal'; markFound('normal'); SFX.sparkle(); addSpark(lastV.cx, lastV.cy, 8, lastV.R * 0.7); }
     }
@@ -1493,7 +1493,7 @@ function update(dt) {
   // きらきら（大成功）
   if (S.ending === 'great' && (ph === 'reveal' || ph === 'after' || ph === 'toAfter') && lastV) {
     S.sparkT += dt;
-    if (S.sparkT > 0.16) { S.sparkT = 0; const a = Math.random() * TAU, r = Math.sqrt(Math.random()) * lastV.R * 0.9; addSpark(lastV.cx + Math.cos(a) * r, lastV.cy + Math.sin(a) * r, 1, 1); }
+    if (S.sparkT > 0.09) { S.sparkT = 0; const a = Math.random() * TAU, r = Math.sqrt(Math.random()) * lastV.R * 0.95; addSpark(lastV.cx + Math.cos(a) * r, lastV.cy + Math.sin(a) * r, 1, 1); if (Math.random() < 0.08) bell(PENTA[4 + ((Math.random() * 4) | 0)] * 2, 0.02, 0); }
   }
 }
 function anyPointer(tgt) { for (const p of pointers.values()) if (p.tgt === tgt) return true; return false; }
@@ -1589,6 +1589,7 @@ function startFreeze(kind, viaGlue) {
   S.kind = kind; S.ending = kind;
   S.phase = 'freeze'; S.pt = 0;
   setRustle(0);
+  setTimeout(() => { if (S.phase === 'freeze' && lastV) { addSpark(lastV.cx, lastV.cy, 12, lastV.R * 0.8); SFX.sparkle(); } }, 450);
   if (viaGlue) SFX.pito(); else pop();
   setTimeout(() => SFX.popUp(), 1700);
 }
@@ -1702,7 +1703,7 @@ function mainView() {
   const Rbig = 0.385 * MIN;
   const baseCy = H / 2 + 0.035 * MIN;
   let v;
-  main.latColors(S.kind === 'arch');
+  main.latColors(S.kind === 'arch' && (ph !== 'freeze' || S.pt > 0.45));
   if (ph === 'open' || ph === 'snap' || ph === 'stretch' || ph === 'tearing' || ph === 'torn' || ph === 'fadeout') {
     const o = S.open;
     const wob = (1 - smooth(o * 4)) * (0.05 * Math.sin(S.t * 1.3));
@@ -1740,7 +1741,7 @@ function mainView() {
     const m = mSlerp(fr.m, posePM(kind, 0), u);
     const open = lerp(fr.open, kindOpen(kind), u);
     const ring = lerp(fr.ring, kind === 'ring' || kind === 'arch' ? 1 : 0, u);
-    if (kind === 'arch') main.latColors(true);
+    if (kind === 'arch' && t > 0.45) main.latColors(true);
     S.deco = smooth((t - 1.5) / 0.5);
     v = { cx: S.cx, cy: S.cy, R: S.R, m, open, closed: 0, shape: { ring, sy: 1, sag: 0, dent: 0, jit: 1, tears: null }, top: kindTop(kind) };
   } else if (ph === 'reveal') {
@@ -1803,8 +1804,8 @@ function drawTurtle(c, v, layer, a, t) {
   for (const L of legs) {
     const ph = t * 3.2 + L[2];
     const p0 = pl(v, L[0] * 0.92, L[1], 0.08);
-    const p1 = pl(v, L[0] * (1 + 0.18 * s), L[1] * 1.05 + 0.16 * Math.sin(ph) * s, -0.2 * s - 0.04);
-    parts.push({ z: p0.z, draw: () => capsule(c, p0.x, p0.y, p1.x, p1.y, R * 0.2 * s, SKIN, SKIN_E) });
+    const p1 = pl(v, L[0] * (1 + 0.16 * s), L[1] * 1.05 + 0.15 * Math.sin(ph) * s, -0.15 * s - 0.03);
+    parts.push({ z: p0.z, draw: () => capsule(c, p0.x, p0.y, p1.x, p1.y, R * 0.23 * s, SKIN, SKIN_E) });
   }
   // しっぽ
   const t0 = pl(v, 0, -0.95, 0.1), t1 = pl(v, 0, -0.95 - 0.2 * s, 0.03 + 0.04 * Math.sin(t * 5));
@@ -1898,14 +1899,25 @@ function drawLantern(c, v, a, layer) {
     return;
   }
   c.save(); c.globalAlpha = a;
-  for (const yy of [ytop * 0.97, ybot * 0.97]) {
-    const p = pl(v, 0, yy, 0), q = pl(v, 0.3, yy, 0), r2 = pl(v, 0, yy, 0.3);
-    const rx = Math.hypot(q.x - p.x, q.y - p.y), ry = Math.max(R * 0.04, Math.hypot(r2.x - p.x, r2.y - p.y));
-    const rot = Math.atan2(q.y - p.y, q.x - p.x);
-    c.fillStyle = '#6b3b2c'; c.beginPath(); c.ellipse(p.x, p.y, rx, ry, rot, 0, TAU); c.fill();
-    c.fillStyle = '#8a4e38'; c.fillRect(p.x - rx * 0.98, p.y - R * 0.05, rx * 1.96, R * 0.1);
-    c.strokeStyle = '#e8c06a'; c.lineWidth = Math.max(1, R * 0.012);
-    c.beginPath(); c.ellipse(p.x, p.y, rx, ry, rot, 0, TAU); c.stroke();
+  // 上下のふた（円柱の輪を 3D で投影）
+  const ring = (yy, rr) => {
+    const pts = [];
+    for (let i = 0; i < 20; i++) { const an = (i / 20) * TAU; const q = pl(v, rr * Math.cos(an), yy, rr * Math.sin(an)); pts.push(q.x, q.y); }
+    return pts;
+  };
+  const poly = (pts) => { c.beginPath(); c.moveTo(pts[0], pts[1]); for (let i = 2; i < pts.length; i += 2) c.lineTo(pts[i], pts[i + 1]); c.closePath(); };
+  for (const [yy, dir] of [[ytop * 0.96, 1], [ybot * 0.96, -1]]) {
+    const a1 = ring(yy, 0.34), a2 = ring(yy + dir * 0.09, 0.3);
+    // 側面
+    c.fillStyle = '#7a4532';
+    c.beginPath();
+    for (let i = 0; i < 20; i++) { const j = i * 2; if (i === 0) c.moveTo(a1[j], a1[j + 1]); else c.lineTo(a1[j], a1[j + 1]); }
+    for (let i = 19; i >= 0; i--) { const j = i * 2; c.lineTo(a2[j], a2[j + 1]); }
+    c.closePath(); c.fill();
+    poly(a1); c.fill();
+    c.fillStyle = '#5e3324'; poly(a2); c.fill();
+    c.strokeStyle = '#e8c06a'; c.lineWidth = Math.max(1, R * 0.014);
+    poly(a1); c.stroke();
   }
   // あかり
   const g = c.createRadialGradient(v.cx, v.cy, 0, v.cx, v.cy, R * 0.9);
@@ -1922,6 +1934,13 @@ function drawMainObject(c, v, sc) {
   const lanA = kind === 'ball' ? smooth((S.sy - 1.15) / 0.15) : 0;
   const pumA = kind === 'ball' ? smooth((0.86 - S.sy) / 0.14) : 0;
   if (lanA > 0) drawLantern(c, v, lanA, 'glow');
+  if (S.ending === 'great' && kind === 'ball' && S.phase !== 'open' && S.phase !== 'snap') {
+    // 大成功: ふんわりした後光
+    const ga = 0.6 + 0.4 * Math.sin(t * 2);
+    const g = c.createRadialGradient(v.cx, v.cy, v.R * 0.8, v.cx, v.cy, v.R * 1.35);
+    g.addColorStop(0, 'rgba(255,240,190,' + (0.45 * ga).toFixed(3) + ')'); g.addColorStop(1, 'rgba(255,240,190,0)');
+    c.fillStyle = g; c.beginPath(); c.arc(v.cx, v.cy, v.R * 1.35, 0, TAU); c.fill();
+  }
   if (kind === 'turtle') drawTurtle(c, v, 'back', deco, t);
   if (kind === 'fish') drawFish(c, v, 'back', deco, t);
   const bb = renderBall(c, main, v);
@@ -2087,8 +2106,9 @@ const shelfIcons = {};
 const shelfBounce = {};
 let shelfSlots = [];
 function layoutShelf() {
-  const n = ENDINGS.length, sp = 0.056 * MIN, r = 0.022 * MIN;
-  const x0 = 0.025 * MIN, x1 = W / 2 - 0.11 * MIN;
+  const n = ENDINGS.length, r = 0.021 * MIN;
+  const x0 = 0.02 * MIN, x1 = W / 2 - 0.1 * MIN;
+  const sp = clamp((x1 - x0) / n, 0.046 * MIN, 0.056 * MIN);
   const cols = Math.max(1, Math.floor((x1 - x0) / sp));
   const rows = Math.ceil(n / cols);
   shelfSlots = [];
@@ -2103,7 +2123,7 @@ function shelfHit(x, y) {
   return -1;
 }
 function iconFor(id) {
-  const r = 0.022 * MIN;
+  const r = 0.021 * MIN;
   const key = id + ':' + Math.round(r * DPR);
   if (shelfIcons[key]) return shelfIcons[key];
   const size = Math.ceil(r * 2.6 * DPR);
