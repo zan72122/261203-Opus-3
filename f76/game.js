@@ -253,6 +253,11 @@ function resize() {
     if (R.phase === 'untie') { R.rod.hy = L.restY; R.rod.hx = W / 2; }
     R.parts.length = 0; R.drops.length = 0; R.ripples.length = 0; R.bubbles.length = 0;
   }
+  for (const p of PUD) { // puddles follow their jar when the screen is rotated
+    const j = L.jars[p.j]; if (!j) continue;
+    const frx = p.frx || 0.22;
+    p.x = j.cx + p.fx * j.w; p.y = j.bottom + p.fy * j.w; p.rx = frx * j.w; p.ry = p.rx * 0.22;
+  }
 }
 
 // ---------------------------------------------------------------- background builders
@@ -1141,8 +1146,8 @@ function splash(j, x, big) {
 }
 function addPuddle(j, side) {
   const x = j.cx + side * j.w * (0.42 + Math.random() * 0.12), y = j.bottom - j.ryb * 0.2 + Math.random() * 6;
-  for (const p of PUD) if (Math.abs(p.x - x) < j.w * 0.3 && Math.abs(p.y - y) < 20 && p.j === j.i) { p.rx = Math.min(j.w * 0.55, p.rx * 1.18 + 4); p.ry = p.rx * 0.22; p.a = 1; return; }
-  PUD.push({ x, y, rx: j.w * 0.22, ry: j.w * 0.05, col: j.d.mid, a: 1, j: j.i, seed: Math.random() * 1000 });
+  for (const p of PUD) if (Math.abs(p.x - x) < j.w * 0.3 && Math.abs(p.y - y) < 20 && p.j === j.i) { p.rx = Math.min(j.w * 0.55, p.rx * 1.18 + 4); p.ry = p.rx * 0.22; p.a = 1; p.frx = p.rx / j.w; return; }
+  PUD.push({ x, y, rx: j.w * 0.22, ry: j.w * 0.05, col: j.d.mid, a: 1, j: j.i, seed: Math.random() * 1000, fx: (x - j.cx) / j.w, fy: (y - j.bottom) / j.w });
   if (PUD.length > 10) PUD.shift();
 }
 function updParticles(dt) {
@@ -1734,7 +1739,7 @@ function classify() {
   const layered = nd >= 2 && R.bands.some(b => b.tiedAt > 0 && used.some(d => d.k >= b.tiedAt && d.mask.includes(b.id)));
   let kind, score = 0;
   if (!nd || st.white > 0.86) kind = 'white';
-  else if (leakMax > 0.45 || (st.white < 0.02 && ringsN > 0 && !flips)) kind = 'gone';
+  else if (leakMax > 0.45) kind = 'gone'; // left in the dye too long: the white parts are gone
   else if (fronts.length && tAvg < 1.7) kind = 'blur';
   else if (ringsN >= 7) kind = 'busy';
   else if (tiltMax > 0.22) kind = 'side';
@@ -2211,7 +2216,7 @@ function wipeAt(x, y, d) {
   for (let i = PUD.length - 1; i >= 0; i--) {
     const p = PUD[i], dx = (x - p.x) / (p.rx + 30), dy = (y - p.y) / (p.ry + 30);
     if (dx * dx + dy * dy > 1) continue;
-    p.a -= d * 0.006; p.rx *= 1 - d * 0.0015;
+    p.a -= d * 0.006; p.rx *= 1 - d * 0.0015; p.frx = p.rx / L.jars[p.j].w;
     if (Math.random() < 0.5) addFoam(x, y, 1, false);
     if (p.a <= 0.05) { PUD.splice(i, 1); SFX.sparkle(); for (let k = 0; k < 4; k++) addSpark(p.x + (Math.random() - 0.5) * p.rx, p.y - Math.random() * 20, k * 0.05); }
   }
