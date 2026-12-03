@@ -38,6 +38,9 @@
 
   const QS = location.search;
   const DEBUG = /debug/.test(QS);
+  const PROF = /prof/.test(QS);
+  const PT = {}; let pLast = 0;
+  function pmark(label) { ctx.getImageData(0, 0, 1, 1); const n = performance.now(); if (label) PT[label] = (PT[label] || 0) + (n - pLast); pLast = n; }
 
   // ================================================================
   //  world constants (world unit ≒ 0.13 m, y は下向き正、海面 y=0)
@@ -202,14 +205,19 @@
     const s = Z0;
     SP = {};
     SP.ship = makeSprite(-446, -224, 414, 8, s * ZOOM_RES, drawShipSprite);
+    SP.shipR = makeSprite(-446, -224, 414, 8, s * 0.45, drawShipSprite);
     SP.cradle = makeSprite(-312, -2, 262, 20, s * ZOOM_RES, drawCradleSprite);
     SP.slip = makeSprite(150, -126, 1345, 140, s * ZOOM_RES, drawSlipwaySprite);
     SP.stand = makeSprite(60, -160, 300, -18, s * ZOOM_RES, drawStandSprite);
-    SP.yard = makeSprite(-1500, -400, 1000, -18, s, drawYardSprite);
+    SP.yard = makeSprite(-1500, -480, 1000, -18, s, drawYardSprite);
     SP.hills = makeSprite(-1600, -330, 2900, HORIZON + 3, s * 0.55, drawHillsSprite);
     SP.clouds = [0, 1, 2, 3].map(i => makeSprite(-230, -130, 230, 50, s * 0.5, g => drawCloud(g, i)));
     SP.blobs = [0, 1, 2].map(i => makeLumpSprite(i));
     SP.shade = makeShadeSprite();
+    SP.sun = (() => { const n = 256, c = document.createElement('canvas'); c.width = c.height = n; const g = c.getContext('2d');
+      const gr = g.createRadialGradient(n / 2, n / 2, 0, n / 2, n / 2, n / 2);
+      gr.addColorStop(0, 'rgba(255,253,235,0.95)'); gr.addColorStop(0.08, 'rgba(255,250,225,0.6)'); gr.addColorStop(0.35, 'rgba(255,245,220,0.15)'); gr.addColorStop(1, 'rgba(255,245,220,0)');
+      g.fillStyle = gr; g.fillRect(0, 0, n, n); return c; })();
     SP.mist = makeBlobSprite(true);
     SP.crowd = [0, 1, 2].map(pose => buildCrowdSprite(pose));
     SP.tug = makeSprite(-46, -50, 46, 16, s, drawTugSprite);
@@ -713,9 +721,11 @@
       if (i === 1) { g.beginPath(); g.arc(x + 10, -103.5, 4, 0, TAU); g.fill(); } else g.fillRect(x, -105, 20, 3);
     });
     // かすみ
-    gr = g.createLinearGradient(0, -400, 0, HORIZON + 40);
+    gr = g.createLinearGradient(0, -480, 0, HORIZON + 40);
     gr.addColorStop(0, 'rgba(200,220,235,0.0)'); gr.addColorStop(1, 'rgba(200,220,235,0.22)');
-    g.fillStyle = gr; g.fillRect(-1500, -400, 2500, HORIZON + 440);
+    g.globalCompositeOperation = 'source-atop';
+    g.fillStyle = gr; g.fillRect(-1500, -480, 2500, HORIZON + 520);
+    g.globalCompositeOperation = 'source-over';
   }
 
   function drawHillsSprite(g) {
@@ -1058,7 +1068,7 @@
   // ================================================================
   function splashBurst(x, y, power, dir) {
     const sq = Math.sqrt(power);
-    const nb = Math.round(130 * power), nj = Math.round(150 * power), nd = Math.round(300 * power), nm = Math.round(28 * power);
+    const nb = Math.round(120 * power), nj = Math.round(140 * power), nd = Math.round(260 * power), nm = Math.round(14 * power);
     // 白い塊（水の本体）
     for (let i = 0; i < nb; i++) {
       const u = (Math.random() * 2 - 1);
@@ -1091,7 +1101,7 @@
       blobs.push({ x: x + u * 120 * power, y: y, vx: u * R(60, 190) * power + dir * R(0, 50), vy: 0, r: R(30, 60) * (0.6 + power * 0.5), gr: R(14, 30), life: 0, max: R(3.5, 6.5), delay: R(0, 0.6), v: (Math.random() * 3) | 0, ft: 0, surf: true });
     }
     for (let i = 0; i < nm; i++) {
-      mists.push({ x: x + R(-170, 170) * power, y: y - R(40, 300) * power, vx: R(-20, 30), vy: R(-30, -8), r: R(70, 150) * power, life: -R(0.4, 1.6), max: R(6, 10) });
+      mists.push({ x: x + R(-170, 170) * power, y: y - R(60, 320) * power, vx: R(-20, 30), vy: R(-30, -8), r: R(70, 130) * power, life: -R(0.4, 1.6), max: R(6, 9) });
     }
     for (let i = 0; i < 16 * power; i++) foams.push({ x: x + R(-220, 220) * power, z: R(-6, 46), r: R(24, 70), a: 0.9, life: 0, max: R(14, 24), vx: R(-6, 10) });
   }
@@ -1111,8 +1121,8 @@
       let cnt = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0);
       cnt = Math.min(cnt, 6);
       for (let k = 0; k < cnt; k++) {
-        if (blobs.length < 520 && Math.random() < 0.55) blobs.push({ x: wx + R(-8, 8), y: sy, vx: ship.vx * R(0.2, 0.9) + R(-40, 40), vy: -R(60, 140 + sp * 1.3), r: R(8, 16), gr: R(10, 22), life: 0, max: R(1.2, 2.2), delay: 0, v: k % 3, ft: 0 });
-        if (drops.length < 1100) drops.push({ x: wx + R(-8, 8), y: sy, vx: ship.vx * R(0.2, 1.1) + R(-60, 60), vy: -R(80, 160 + sp * 1.8), life: 0, max: R(0.8, 1.8), s: R(1.2, 2.6) });
+        if (blobs.length < LIM.blobs - 60 && Math.random() < 0.55) blobs.push({ x: wx + R(-8, 8), y: sy, vx: ship.vx * R(0.2, 0.9) + R(-40, 40), vy: -R(60, 140 + sp * 1.3), r: R(8, 16), gr: R(10, 22), life: 0, max: R(1.2, 2.2), delay: 0, v: k % 3, ft: 0 });
+        if (drops.length < LIM.drops) drops.push({ x: wx + R(-8, 8), y: sy, vx: ship.vx * R(0.2, 1.1) + R(-60, 60), vy: -R(80, 160 + sp * 1.8), life: 0, max: R(0.8, 1.8), s: R(1.2, 2.6) });
       }
       if (Math.random() < e * 0.05 && foams.length < 160) foams.push({ x: wx, z: R(-4, 20), r: R(14, 34), a: 0.8, life: 0, max: R(8, 16), vx: R(-4, 4) });
     }
@@ -1122,7 +1132,7 @@
       const k = Math.min(1, (sp - 35) / 90) * (1 - (S.t - S.slapT) / 4.5);
       const n = 26 * k * dt * 10;
       for (let i = 0; i < n; i++) {
-        if (blobs.length > 520) break;
+        if (blobs.length > LIM.blobs) break;
         blobs.push({ x: wx + R(-20, 70), y: surfY(wx) + R(-4, 4), vx: ship.vx * R(0.9, 1.4) + R(-30, 50), vy: -R(120, 330) * (0.4 + k), r: R(14, 26), gr: R(14, 30), life: 0, max: R(1.4, 2.6), delay: 0, v: i % 3, ft: 0 });
         if (Math.random() < 0.5 && jets.length < 400) jets.push({ x: wx + R(0, 30), y: surfY(wx), vx: ship.vx * R(0.8, 1.5) + R(0, 80), vy: -R(150, 420) * (0.4 + k), life: 0, max: R(0.8, 1.6), w: (Math.random() * 3) | 0, delay: 0 });
       }
@@ -1157,7 +1167,7 @@
       j.life += dt;
       j.vy += 380 * dt; j.vx *= Math.exp(-0.35 * dt); j.vy *= Math.exp(-0.2 * dt);
       j.x += j.vx * dt; j.y += j.vy * dt;
-      if (Math.random() < dt * 6 && drops.length < 1100) drops.push({ x: j.x, y: j.y, vx: j.vx * 0.6 + R(-30, 30), vy: j.vy * 0.6 + R(-30, 30), life: 0, max: R(0.6, 1.4), s: R(1.2, 2.4) });
+      if (Math.random() < dt * 6 && drops.length < LIM.drops) drops.push({ x: j.x, y: j.y, vx: j.vx * 0.6 + R(-30, 30), vy: j.vy * 0.6 + R(-30, 30), life: 0, max: R(0.6, 1.4), s: R(1.2, 2.4) });
       if (j.life > j.max || (j.vy > 0 && j.y > surfY(j.x))) { jets[i] = jets[jets.length - 1]; jets.pop(); }
     }
     for (let i = drops.length - 1; i >= 0; i--) {
@@ -1364,6 +1374,7 @@
   //  update
   // ================================================================
   const AUTO_CUT = 28;
+  const LIM = { blobs: 440, drops: 800 };
   function doCut() {
     if (S.phase !== 'ready') return;
     S.phase = 'cut'; S.tCut = S.t; S.axe = 0;
@@ -1461,6 +1472,7 @@
   const NRIP = []; { const r = rng(21); for (let i = 0; i < 520; i++) { const v = r(); NRIP.push([QUAY - 100 + r() * (WORLD_R - QUAY + 100), 4 + v * v * 700, 10 + r() * 40, r() * TAU, r() < 0.5]); } }
 
   function render() {
+    if (PROF) pmark(null);
     const z = Z0 * cam.z;
     const [vx0, vy0, vx1, vy1] = view();
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
@@ -1473,16 +1485,16 @@
     // sun
     applyCam(0.04);
     const sunX = REFX - 520, sunY = -620;
-    gr = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, 420);
-    gr.addColorStop(0, 'rgba(255,253,235,0.95)'); gr.addColorStop(0.08, 'rgba(255,250,225,0.6)'); gr.addColorStop(0.35, 'rgba(255,245,220,0.15)'); gr.addColorStop(1, 'rgba(255,245,220,0)');
-    ctx.fillStyle = gr; ctx.fillRect(sunX - 420, sunY - 420, 840, 840);
+    ctx.drawImage(SP.sun, sunX - 420, sunY - 420, 840, 840);
     // clouds
     applyCam(0.1);
     drawClouds();
+    if (PROF) pmark('drawClouds');
     // gulls far
     // hills
     applyCam(0.35);
     blit(ctx, SP.hills);
+    if (PROF) pmark('blitSP.hills');
     // far sea (screen space fill)
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     const y0s = H / 2 + (0 - cam.y - cam.sy) * z;
@@ -1490,42 +1502,68 @@
     gr.addColorStop(0, '#b9cfd8'); gr.addColorStop(0.12, '#8fb4c4'); gr.addColorStop(0.45, '#5f91a6'); gr.addColorStop(1, '#3a6f86');
     ctx.fillStyle = gr; ctx.fillRect(0, hy, W, H - hy);
     drawGlitter(hy, y0s, z);
+    if (PROF) pmark('drawGlitter');
     // 遠くの物
     applyCam(0.6);
     drawDistant();
+    if (PROF) pmark('drawDistant');
     applyCam(1);
     drawFarWaves(vx0, vx1);
+    if (PROF) pmark('drawFarWaves');
     drawRingsHalf(false);
+    if (PROF) pmark('drawRingsHalf');
     // yard
     blit(ctx, SP.yard);
+    if (PROF) pmark('blitSP.yard');
     drawGulls();
+    if (PROF) pmark('drawGulls');
     // slipway
     blit(ctx, SP.slip);
+    if (PROF) pmark('blitSP.slip');
     // smoke behind ship
     // ship
     drawShip();
+    if (PROF) pmark('drawShip');
     drawRope();
+    if (PROF) pmark('drawRope');
     drawNearWater(vx0, vx1, vy1);
+    if (PROF) pmark('drawNearWater');
     drawTimbers();
+    if (PROF) pmark('drawTimbers');
     drawTugs();
+    if (PROF) pmark('drawTugs');
     drawSmoke();
+    if (PROF) pmark('drawSmoke');
     // ceremony stand + people
     blit(ctx, SP.stand);
+    if (PROF) pmark('blitSP.stand');
     drawStandPeople();
+    if (PROF) pmark('drawStandPeople');
     drawForeground(vx0, vx1, vy1);
+    if (PROF) pmark('drawForeground');
     drawCrowd(vx0, vx1);
+    if (PROF) pmark('drawCrowd');
     // celebration & splash on top
     drawStreamers();
+    if (PROF) pmark('drawStreamers');
     drawSplash();
+    if (PROF) pmark('drawSplash');
     drawConfetti();
+    if (PROF) pmark('drawConfetti');
     drawBalloons();
+    if (PROF) pmark('drawBalloons');
     drawBirds();
+    if (PROF) pmark('drawBirds');
     drawGlints();
+    if (PROF) pmark('drawGlints');
     drawSteam();
+    if (PROF) pmark('drawSteam');
     // UI
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1;
     drawHint();
+    if (PROF) pmark('drawHint');
     drawReplay();
+    if (PROF) pmark('drawReplay');
     if (S.fade > 0) { ctx.globalAlpha = S.fade; ctx.fillStyle = S.fadeOut >= 0 ? '#ffffff' : '#0a1420'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
   }
 
@@ -1615,7 +1653,7 @@
       for (let i = 0; i < n; i++) {
         const t = (i + 0.5) / n;
         const sag = Math.sin(t * Math.PI) * len * 0.05;
-        FLAGS.push({ x: lerp(ax, bx, t), y: lerp(ay, by, t) + sag, ang: Math.atan2(by - ay, bx - ax), c: FLAGC[k % FLAGC.length], type: k % 4, ph: k * 0.7 });
+        FLAGS.push({ x: lerp(ax, bx, t), y: lerp(ay, by, t) + sag, ci: k % FLAGC.length, type: (k * 7 + (k >> 3)) % 4, ph: k * 0.7 });
         k++;
       }
     }
@@ -1631,22 +1669,23 @@
     }
     ctx.stroke();
     const wind = Math.min(1, 0.4 + Math.abs(ship.vx) / 80);
+    const w = 7, hgt = 8.5;
     for (let pass = 0; pass < 2; pass++) {
-      for (const f of FLAGS) {
-        const sw = Math.sin(S.t * 6 + f.ph) * 1.2 * wind;
-        const w = 7, hgt = 8.5;
-        const x0 = f.x - w / 2, y0 = f.y;
-        ctx.fillStyle = f.c[pass];
+      for (let ci = 0; ci < FLAGC.length; ci++) {
+        ctx.fillStyle = FLAGC[ci][pass];
         ctx.beginPath();
-        if (pass === 0) {
-          ctx.moveTo(x0, y0); ctx.lineTo(x0 + w, y0); ctx.lineTo(x0 + w + sw, y0 + hgt); ctx.lineTo(x0 + sw, y0 + hgt);
-        } else {
-          if (f.type === 0) { ctx.moveTo(x0, y0 + hgt * 0.5); ctx.lineTo(x0 + w, y0 + hgt * 0.5); ctx.lineTo(x0 + w + sw, y0 + hgt); ctx.lineTo(x0 + sw, y0 + hgt); }
+        for (const f of FLAGS) {
+          if (f.ci !== ci) continue;
+          const sw = Math.sin(S.t * 6 + f.ph) * 1.2 * wind;
+          const x0 = f.x - w / 2, y0 = f.y;
+          if (pass === 0) { ctx.moveTo(x0, y0); ctx.lineTo(x0 + w, y0); ctx.lineTo(x0 + w + sw, y0 + hgt); ctx.lineTo(x0 + sw, y0 + hgt); }
+          else if (f.type === 0) { ctx.moveTo(x0, y0 + hgt * 0.5); ctx.lineTo(x0 + w, y0 + hgt * 0.5); ctx.lineTo(x0 + w + sw, y0 + hgt); ctx.lineTo(x0 + sw, y0 + hgt); }
           else if (f.type === 1) { ctx.moveTo(x0 + w * 0.5, y0); ctx.lineTo(x0 + w, y0); ctx.lineTo(x0 + w + sw, y0 + hgt); ctx.lineTo(x0 + w * 0.5 + sw, y0 + hgt); }
           else if (f.type === 2) { ctx.moveTo(x0 + w * 0.3, y0 + hgt * 0.3); ctx.lineTo(x0 + w * 0.7, y0 + hgt * 0.3); ctx.lineTo(x0 + w * 0.7 + sw * 0.7, y0 + hgt * 0.7); ctx.lineTo(x0 + w * 0.3 + sw * 0.7, y0 + hgt * 0.7); }
           else { ctx.moveTo(x0, y0); ctx.lineTo(x0 + w, y0 + hgt); ctx.lineTo(x0 + sw, y0 + hgt); }
+          ctx.closePath();
         }
-        ctx.closePath(); ctx.fill();
+        ctx.fill();
       }
     }
   }
@@ -1798,24 +1837,25 @@
     drawFoam(xa, xb);
   }
   function drawReflection(xa, xb) {
-    if (ship.held) return;
-    const ra = ship.onWays ? 0.25 : Math.min(1, 0.25 + (S.t - ship.freeT) * 0.25);
-    const [ox, oy] = shipOrigin();
-    const [sx0] = L2W(-420, 0), [sx1] = L2W(410, 0);
+    if (ship.held || ship.onWays) return;
+    const ra = Math.min(1, (S.t - ship.freeT) * 0.3);
+    const [sx0] = L2W(-430, 0), [sx1] = L2W(410, 0);
     if (sx1 < xa || sx0 > xb) return;
+    const [ox, oy] = shipOrigin();
+    const sp = SP.shipR, k = sp.c.height / sp.h;
     ctx.save();
-    const strips = 14, sh = 9;
-    for (let k = 0; k < strips; k++) {
-      const y0 = 2 + k * sh;
-      ctx.globalAlpha = 0.2 * ra * (1 - k / strips);
-      ctx.save();
-      ctx.beginPath(); ctx.rect(Math.max(QUAY, sx0 - 20), y0, sx1 - sx0 + 40, sh + 0.5); ctx.clip();
-      const off = Math.sin(S.t * 1.6 + k * 0.9) * (1 + k * 0.5);
-      ctx.translate(off, 0);
-      ctx.transform(1, 0, 0, -1, 0, 0);
-      ctx.translate(ox, oy); ctx.rotate(ship.a);
-      blit(ctx, SP.ship);
-      ctx.restore();
+    ctx.translate(ox, -oy); ctx.scale(1, -1);
+    // 喫水線（局所 y ≒ -T）から上を、薄く・揺らして映す
+    const wl = -(oy + 2), top = Math.max(sp.y0, wl - 190), sh = 9;
+    let n = 0;
+    for (let y = wl; y > top; y -= sh, n++) {
+      const y0 = Math.max(top, y - sh);
+      const d = (wl - y0) / 190;
+      ctx.globalAlpha = 0.22 * ra * (1 - d);
+      const off = Math.sin(S.t * 1.6 + n * 0.9) * (0.6 + n * 0.45);
+      const syp = (y0 - sp.y0) * k, shp = (y - y0) * k;
+      if (shp < 1 || syp < 0) continue;
+      ctx.drawImage(sp.c, 0, syp, sp.c.width, Math.min(shp, sp.c.height - syp), sp.x0 + off, y0, sp.w, y - y0);
     }
     ctx.restore();
     ctx.globalAlpha = 1;
@@ -1998,7 +2038,7 @@
     for (const m of mists) {
       if (m.life < 0) continue;
       const t = m.life / m.max;
-      const a = Math.min(1, m.life * 1.5) * (1 - t) * 0.28;
+      const a = Math.min(1, m.life * 1.5) * (1 - t) * 0.36;
       if (a < 0.01) continue;
       ctx.globalAlpha = a;
       ctx.drawImage(SP.mist, m.x - m.r, m.y - m.r, m.r * 2, m.r * 2);
@@ -2027,11 +2067,12 @@
       if (b.ft > 0) a *= Math.max(0, 1 - b.ft / 1.6) * 0.9;
       return a;
     };
-    for (const b of blobs) {
-      if (b.delay > 0 || b.surf || b.r < 10) continue;
+    for (let i = 0; i < blobs.length; i += 2) {
+      const b = blobs[i];
+      if (b.delay > 0 || b.surf || b.r < 14) continue;
       const a = blobAlpha(b);
-      if (a < 0.05) continue;
-      ctx.globalAlpha = a * 0.55;
+      if (a < 0.2) continue;
+      ctx.globalAlpha = a * 0.7;
       ctx.drawImage(SP.shade, b.x - b.r * 0.75, b.y - b.r * 0.6, b.r * 1.9, b.r * 1.9);
     }
     for (const b of blobs) {
@@ -2242,8 +2283,9 @@
     function src(buf, loop) { const s = ac.createBufferSource(); s.buffer = buf; s.loop = !!loop; return s; }
     function env(g, t0, a, peak, d, end) { g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(peak, t0 + a); g.gain.exponentialRampToValueAtTime(end || 0.0001, t0 + a + d); }
     function nburst(t0, dur, type, f, q, peak, a, f2) {
+      a = a || 0.005;
       const s = src(noise); const fl = ac.createBiquadFilter(); fl.type = type; fl.frequency.setValueAtTime(f, t0); if (f2) fl.frequency.exponentialRampToValueAtTime(f2, t0 + dur); fl.Q.value = q;
-      const g = ac.createGain(); env(g, t0, a || 0.005, peak, dur);
+      const g = ac.createGain(); env(g, t0, a, peak, dur);
       s.connect(fl); fl.connect(g); g.connect(master); s.start(t0, Math.random() * 1.5); s.stop(t0 + dur + a + 0.05);
     }
     function tone(t0, type, f, f2, dur, peak, a) {
@@ -2257,7 +2299,7 @@
       const lfo = ac.createOscillator(); lfo.frequency.value = 0.13; const lg = ac.createGain(); lg.gain.value = 0.03; lfo.connect(lg); lg.connect(g.gain);
       s.connect(fl); fl.connect(g); g.connect(master); s.start(); lfo.start();
     }
-    return {
+    const api = {
       init,
       cut() { if (!ac) return; const t = ac.currentTime; nburst(t, 0.12, 'bandpass', 1800, 1.2, 0.6); tone(t, 'triangle', 260, 90, 0.5, 0.25); tone(t + 0.01, 'sine', 900, 400, 0.15, 0.12); },
       glass() { if (!ac) return; const t = ac.currentTime; nburst(t, 0.25, 'highpass', 3000, 0.7, 0.4); for (let i = 0; i < 7; i++) tone(t + Math.random() * 0.08, 'sine', 2400 + Math.random() * 3800, 0, 0.18 + Math.random() * 0.3, 0.06); nburst(t + 0.02, 0.5, 'lowpass', 2500, 0.7, 0.15, 0.01, 600); },
@@ -2315,6 +2357,10 @@
       suspend() { if (ac && ac.state === 'running') ac.suspend(); },
       resume() { if (ac && ac.state === 'suspended') ac.resume(); },
     };
+    // 音の失敗でゲームが止まらないよう、すべて保護する
+    const safe = {};
+    for (const k in api) safe[k] = function () { try { return api[k].apply(null, arguments); } catch (e) { if (DEBUG) console.warn('snd', k, e); } };
+    return safe;
   })();
   document.addEventListener('visibilitychange', () => { if (document.hidden) Snd.suspend(); else Snd.resume(); });
 
@@ -2327,9 +2373,8 @@
     let dt = (now - last) / 1000; last = now;
     if (dt > 0.1) dt = 0.1;
     if (dt < 0) dt = 0;
-    update(dt);
     const t0 = performance.now();
-    render();
+    try { update(dt); render(); } catch (e) { if (!perf.err) { perf.err = String(e && e.stack || e); console.error(e); } }
     perf.renderMs = perf.renderMs * 0.95 + (performance.now() - t0) * 0.05;
     // 品質の自動調整
     perf.acc += dt; perf.n++;
@@ -2347,9 +2392,10 @@
   window.addEventListener('resize', () => { resize(); });
 
   window.__f75 = {
-    S, ship, cam, perf, paused: false,
+    S, ship, cam, perf, paused: false, PT,
     get counts() { return { blobs: blobs.length, jets: jets.length, drops: drops.length, mists: mists.length, foams: foams.length, confetti: confetti.length, balloons: balloons.length }; },
     cut: doCut,
+    w2s, zoom: () => Z0 * cam.z,
     step(sec, dt) { dt = dt || 1 / 60; const n = Math.round(sec / dt); for (let i = 0; i < n; i++) update(dt); render(); },
     render,
     pause() { this.paused = true; },
