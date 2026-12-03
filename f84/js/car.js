@@ -636,7 +636,7 @@
     ctx.restore();
     // 木々のシルエット (地平線の上に頭を出す)
     const off = ((car.x * 0.6) % 150 + 150) % 150;
-    ctx.fillStyle = 'rgba(14,40,28,0.42)';
+    ctx.fillStyle = 'rgba(20,52,48,0.30)';
     ctx.beginPath();
     for (let i = -3; i < 6; i++) {
       const bx = i * 150 - off + 20;

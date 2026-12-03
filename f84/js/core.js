@@ -69,7 +69,8 @@
     canvas.height = Math.round(H * rs);
     canvas.style.width = W + 'px';
     canvas.style.height = H + 'px';
-    G.scale = Math.min(W / 1024, H / 700);
+    // 横長は 1024x700 が入るように、縦長は車が画面幅の 6 割ほどになるように
+    G.scale = Math.max(Math.min(W / 1024, H / 700), Math.min(W / 700, H / 1100));
     G.pxPerUnit = rs * G.scale * 1.1; // 最大ズーム込みのスプライト解像度
     for (const f of G.resizeHooks) f();
   };

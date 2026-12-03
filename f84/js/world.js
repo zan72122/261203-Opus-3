@@ -354,7 +354,7 @@
     ctx.fillStyle = '#1f6fd0'; ctx.fillRect(E - 90, 116, X - E + 180, 22);
     ctx.fillStyle = '#4fb6ff';
     ctx.beginPath(); ctx.moveTo(E - 90, 116);
-    for (let x = E - 90; x <= X + 90; x += 40) ctx.quadraticCurveTo(x + 10, 104, x + 20, 116), ctx.quadraticCurveTo(x + 30, 128, x + 40, 116);
+    for (let x = E - 90; x <= X + 50; x += 40) ctx.quadraticCurveTo(x + 10, 104, x + 20, 116), ctx.quadraticCurveTo(x + 30, 128, x + 40, 116);
     ctx.lineTo(X + 90, 122); ctx.lineTo(E - 90, 122); ctx.fill();
     // 虹のライン
     const rb = ['#ff5a5a', '#ffa23a', '#ffe04a', '#4fd06b', '#3fa8ff', '#9a6bff'];

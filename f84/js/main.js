@@ -82,9 +82,9 @@
     if (car.sweep >= 0) { car.sweep += dt / 0.9; if (car.sweep > 1) car.sweep = -1; }
     if (ph === 'wash' && S.revealed) {
       // 出口のラインでキラキラ
-      if (Math.random() < dt * 14) {
-        const lx = X - car.x + G.rand(0, 30), tp = C.topAt(lx), bt = C.botAt(lx);
-        if (tp < 50) F.sparkle(car.x + lx, GY + G.rand(tp, bt), G.rand(12, 30));
+      if (Math.random() < dt * 6) {
+        const lx = X - car.x + G.rand(75, 120), tp = C.topAt(lx), bt = C.botAt(lx);
+        if (tp < 50) F.sparkle(car.x + lx, GY + G.rand(tp, bt), G.rand(10, 22));
       }
     }
     if (ph === 'exit' || ph === 'finale') {
@@ -111,7 +111,7 @@
 
     // カメラ
     let cx, cz, cy = 372;
-    if (ph === 'title' || ph === 'approach') { cx = Math.max(300, car.x + 300); cz = 0.82; }
+    if (ph === 'title' || ph === 'approach') { cz = 0.82; cx = Math.max(halfW(cz) - 330, Math.min(car.x + 300, car.x - 300 + halfW(cz))); }
     else if (ph === 'wash') { cx = car.x + 90; cz = 1.0; }
     else { cx = car.x + 20; cz = ph === 'finale' ? 1.07 : 1.0; cy = 384; }
     G.cam.x = G.damp(G.cam.x, cx, 1.6, dt);
@@ -130,8 +130,10 @@
       rev: S.boost
     });
   }
+  function halfW(z) { return G.W / 2 / (G.scale * z); }
   function snapCam() {
-    G.cam.x = Math.max(300, car.x + 300); G.cam.zoom = 0.82; G.cam.y = 372;
+    G.cam.zoom = 0.82; G.cam.y = 372;
+    G.cam.x = Math.max(halfW(0.82) - 330, Math.min(car.x + 300, car.x - 300 + halfW(0.82)));
   }
 
   function updateFoam(dt) {
