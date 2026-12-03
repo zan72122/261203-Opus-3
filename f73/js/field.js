@@ -160,6 +160,13 @@
     }
     hero.sort((a, b) => b.z - a.z);
   })();
+  // a dense curtain of lower stems in the shade under the ears (world anchored, one path per tone)
+  const curtain = [[], [], []];
+  (function () {
+    const r = F.rng(515);
+    for (let i = 0; i < 900; i++) curtain[i % 3].push([-17.6 + r() * 8.8, 0.3 + r() * 0.9, 0.35 + r() * 0.3, (r() - 0.5) * 0.1]);
+  })();
+  const CURT_C = ['rgb(176,134,62)', 'rgb(146,108,48)', 'rgb(198,160,84)'];
   FD.drawHero = function (ctx, t, alpha) {
     if (alpha <= 0) return;
     const l0 = FD.lanes[0];
@@ -173,11 +180,29 @@
       const yg = cam.yH + (cam.y * cam.f) / Math.max(0.6, zr);
       if (yg < cam.H) {
         const g = ctx.createLinearGradient(0, yg - 40, 0, cam.H);
-        g.addColorStop(0, 'rgba(110,80,36,0)');
-        g.addColorStop(0.15, 'rgb(104,76,36)');
-        g.addColorStop(1, 'rgb(62,46,24)');
+        g.addColorStop(0, 'rgba(150,112,52,0)');
+        g.addColorStop(0.15, 'rgb(136,102,48)');
+        g.addColorStop(0.6, 'rgb(112,84,40)');
+        g.addColorStop(1, 'rgb(92,70,34)');
         ctx.fillStyle = g;
         ctx.fillRect(0, yg - 40, cam.W, cam.H - yg + 40);
+        const l0c = FD.lanes[0];
+        for (let c = 0; c < 3; c++) {
+          ctx.strokeStyle = CURT_C[c];
+          ctx.lineWidth = Math.max(1, (0.0045 * cam.f) / 1.6);
+          ctx.beginPath();
+          for (const q of curtain[c]) {
+            if (l0c.cb > l0c.ca && q[0] >= l0c.ca && q[0] <= l0c.cb) continue;
+            const dz = q[1] - cam.z;
+            const s = cam.f / dz;
+            const bx = cam.cx + (q[0] - cam.x) * s;
+            if (bx < -20 || bx > cam.W + 20) continue;
+            const by = cam.yH + cam.y * s;
+            ctx.moveTo(bx, by);
+            ctx.lineTo(bx + q[3] * q[2] * s, by - q[2] * s);
+          }
+          ctx.stroke();
+        }
       }
     }
     for (const st of hero) {

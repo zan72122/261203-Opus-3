@@ -29,7 +29,8 @@
     cam.W = W;
     cam.H = H;
     cam.cx = W / 2;
-    cam.f = Math.min(H * 0.95, W * 0.78);
+    cam.f0 = Math.min(H * 0.95, W * 0.78);
+    cam.f = cam.f0;
     cam.portrait = H > W * 1.05;
   }
   window.addEventListener('resize', resize);
@@ -137,7 +138,13 @@
 
   // ---------------- camera ----------------
   const introPose = { x: -13.2, y: 1.16, z: WL.Z0 - 1.7, yh: 0.46 };
-  const endPose = { x: -7, y: 15, z: WL.Z0 - 37, yh: 0.42 };
+  const STOP = { x: WL.X0 - REAR - 6, z: FD.lanes[3].zc - 9.5 };
+  // final wide shot: the parked combine sits about a third in from the left, near the setting sun
+  function endPose() {
+    const p = cam.portrait ? { y: 13, z: WL.Z0 - 30, yh: 0.5 } : { y: 15, z: WL.Z0 - 37, yh: 0.42 };
+    p.x = STOP.x + (0.2 * cam.W * (STOP.z - p.z)) / cam.f0;
+    return p;
+  }
   const camS = { x: 0, y: 0, z: 0, yh: 0.38 };
   function followTarget() {
     const lane = path[G.seg].lane;
@@ -174,14 +181,18 @@
     let y = F.lerp(introPose.y, camS.y, k);
     let z = F.lerp(introPose.z, camS.z, k);
     let yh = F.lerp(introPose.yh, camS.yh, k);
+    // in portrait the close-up is zoomed in so the field edge fills the screen
+    let zm = F.lerp(cam.portrait ? 1.5 : 1, 1, k);
     // ending: pull back & up
     if (G.phase === 'ending' || G.phase === 'done') {
       const e = F.sstep(1.5, 12, G.endT);
-      x = F.lerp(x, endPose.x, e);
-      y = F.lerp(y, endPose.y, e);
-      z = F.lerp(z, endPose.z, e);
-      yh = F.lerp(yh, endPose.yh, e);
+      const ep = endPose();
+      x = F.lerp(x, ep.x, e);
+      y = F.lerp(y, ep.y, e);
+      z = F.lerp(z, ep.z, e);
+      yh = F.lerp(yh, ep.yh, e);
     }
+    cam.f = cam.f0 * zm;
     // breathing sway at title
     if (G.phase === 'title') {
       x += Math.sin(G.clock * 0.3) * 0.15;

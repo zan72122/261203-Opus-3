@@ -331,13 +331,21 @@
     F.groundRect(ctx, -1000, 1000, WL.Z0 - 4.7, WL.Z0 - 4.3, 0.003, tint([150, 146, 100]));
     // verge between road and field
     F.groundRect(ctx, -1000, 1000, WL.Z0 - 2.4, WL.Z0, 0, tint([86, 116, 50]));
-    // near grass below the road
+    // near meadow below the road, with soft mowing stripes running away from us
     F.groundRect(ctx, -1000, 1000, WL.Z0 - 40, WL.Z0 - 6.5, 0, tint([92, 124, 54]));
+    const dzF = WL.Z0 - 6.5 - cam.z;
+    if (dzF > 1) {
+      const half = ((cam.W / 2 + 40) * dzF) / cam.f, BW = 2.4;
+      const zn = Math.max(WL.Z0 - 40, cam.z + 0.5);
+      for (let x = Math.floor((cam.x - half) / (2 * BW)) * 2 * BW; x < cam.x + half; x += 2 * BW) {
+        F.groundRect(ctx, x, x + BW, zn, WL.Z0 - 6.5, 0.001, 'rgba(120,150,70,0.38)');
+      }
+    }
   };
 
   // gravel texture strips on the front road
   const roadRows = [];
-  for (let z = WL.Z0 - 6.3; z < WL.Z0 - 2.5; z += 0.42) roadRows.push(z);
+  for (let z = WL.Z0 - 6.35; z < WL.Z0 - 2.5; z += 0.21) roadRows.push(z);
   S.drawRoad = function (ctx) {
     const G = F.tex.GRAVEL;
     for (let i = roadRows.length - 1; i >= 0; i--) {
@@ -349,7 +357,7 @@
   const vergeRows = [];
   for (let z = WL.Z0 - 2.2; z < WL.Z0 - 0.1; z += 0.35) vergeRows.push(z);
   const nearRows = [];
-  for (let z = WL.Z0 - 6.9; z > WL.Z0 - 22; z -= 0.45) nearRows.push(z);
+  for (let z = WL.Z0 - 6.8; z > WL.Z0 - 22; z -= z > WL.Z0 - 12 ? 0.3 : 0.45) nearRows.push(z);
   S.drawVergeGrass = function (ctx, which) {
     const G = F.tex.GRASS;
     if (which === 'near' && cam.y > 8) return;

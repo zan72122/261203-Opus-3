@@ -236,11 +236,14 @@
     const c = F.canvas(W, H);
     const g = c.getContext('2d');
     const R = F.rng(seed);
-    g.fillStyle = 'rgb(62,88,38)';
-    g.fillRect(0, H - 8, W, 8);
+    const bg = g.createLinearGradient(0, H, 0, H - 12);
+    bg.addColorStop(0, 'rgba(80,110,46,1)');
+    bg.addColorStop(1, 'rgba(80,110,46,0)');
+    g.fillStyle = bg;
+    g.fillRect(0, H - 12, W, 12);
     for (let i = 0; i < 2200; i++) {
       const x = R() * W;
-      const h = (0.08 + R() * R() * 0.45) * PPM;
+      const h = (0.1 + R() * 0.28 + R() * R() * 0.16) * PPM;
       const a = (R() - 0.5) * 0.8;
       const k = 0.7 + R() * 0.5;
       g.strokeStyle = 'rgb(' + ((88 * k) | 0) + ',' + ((128 * k) | 0) + ',' + ((52 * k) | 0) + ')';
