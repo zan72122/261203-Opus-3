@@ -21,11 +21,11 @@
 
   // 磁石：x,y = 真下の液面の位置、zb = 液面から磁石の底までの高さ
   const H_MAG = 0.13;
-  const Z_START = 0.98,
-    Z_REST = 0.98,
+  const Z_START = 0.93,
+    Z_REST = 0.96,
     Z_LOW = 0.42,
     Z_AUTO = 0.47;
-  const mag = { x: 0.36, y: 0.3, zb: Z_START, zt: Z_START + H_MAG, hx: 0.24, hy: 0.065, rr: 0.021, vx: 0, vy: 0 };
+  const mag = { x: 0.34, y: 0.18, zb: Z_START, zt: Z_START + H_MAG, hx: 0.24, hy: 0.065, rr: 0.021, vx: 0, vy: 0 };
   const target = { x: mag.x, y: mag.y };
   let zRest = Z_START;
 

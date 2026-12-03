@@ -501,13 +501,18 @@
       WV = this.WV,
       inside = this.inside;
     const c = 0.7;
-    const sub = Math.max(1, Math.ceil((dt * c * this.INV) / 0.68));
+    // 安定条件（粘り気つき）: 8·(2·vis + (c·h/dx)²) ≤ 4 → c·h/dx ≤ 0.45 なら vis=0.12 で余裕あり
+    const sub = Math.max(1, Math.ceil((dt * c * this.INV) / 0.45));
     const h = dt / sub;
     const k = c * c * this.INV * this.INV * h;
     const damp = Math.exp(-2.8 * h);
     // 粘り気：細かい波ほど早く消える（ギザギザの波紋を防ぐ）
+    // （前のステップの速度 V0 から計算する。上書きしながら計算すると、
+    //   斜めに進む細かい波だけが少しずつ増幅されてしまう）
     const vis = 0.12;
+    const V0 = this.WV0 || (this.WV0 = new Float32Array(WV.length));
     for (let s = 0; s < sub; s++) {
+      V0.set(WV);
       for (let j = 1; j < N - 1; j++) {
         const row = j * N;
         for (let i = 1; i < N - 1; i++) {
@@ -515,8 +520,8 @@
           if (!inside[q]) continue;
           const w = W[q];
           const lap = W[q - 1] + W[q + 1] + W[q - N] + W[q + N] - 4 * w;
-          const v = WV[q];
-          const lv = WV[q - 1] + WV[q + 1] + WV[q - N] + WV[q + N] - 4 * v;
+          const v = V0[q];
+          const lv = V0[q - 1] + V0[q + 1] + V0[q - N] + V0[q + N] - 4 * v;
           WV[q] = (v + lap * k + lv * vis) * damp;
         }
       }
