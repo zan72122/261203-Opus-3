@@ -77,10 +77,10 @@
     comp.threshold.value = -16; comp.knee.value = 12; comp.ratio.value = 4;
     comp.attack.value = 0.01; comp.release.value = 0.25;
     comp.connect(ctx.destination);
-    out = ctx.createGain(); out.gain.value = 0.75; out.connect(comp);
+    out = ctx.createGain(); out.gain.value = 0.7; out.connect(comp);
     rev = ctx.createConvolver(); rev.buffer = makeImpulse(2.6);
     const rg = ctx.createGain(); rg.gain.value = 0.42; rev.connect(rg); rg.connect(out);
-    pink = makePink(4); white = makeWhite(2);
+    pink = makePink(4); white = makeWhite(2); clapBuf = makeApplause(6);
 
     // 観客のざわめき（3層）
     const layers = [
@@ -210,24 +210,42 @@
     o.start(t); o.stop(t + 0.25);
   };
 
-  // 拍手（短いノイズ粒をたくさん）
+  // 拍手: 最初に一度だけ「たくさんの拍手」を波形として作っておき、再生はノード3つで済ませる（重くならない）
+  let clapBuf = null;
+  function makeApplause(sec) {
+    const sr = ctx.sampleRate, len = Math.floor(sr * sec);
+    const buf = ctx.createBuffer(2, len, sr);
+    const L = buf.getChannelData(0), R = buf.getChannelData(1);
+    const n = Math.floor(sec * 90);
+    for (let k = 0; k < n; k++) {
+      const start = Math.floor(Math.random() * (len - sr * 0.06));
+      const dl = Math.floor(sr * (0.01 + Math.random() * 0.018));
+      const amp = 0.35 + Math.random() * 0.65;
+      const pan = Math.random();
+      const a1 = 0.45 + Math.random() * 0.35, a2 = 0.05 + Math.random() * 0.08;
+      let lp1 = 0, lp2 = 0;
+      for (let i = 0; i < dl; i++) {
+        const w = Math.random() * 2 - 1;
+        lp1 += a1 * (w - lp1); lp2 += a2 * (w - lp2);
+        const v = (lp1 - lp2) * amp * Math.exp(-i / (dl * 0.28));
+        L[start + i] += v * (1 - pan * 0.6); R[start + i] += v * (0.4 + pan * 0.6);
+      }
+    }
+    return buf;
+  }
   AU.applause = function (dur, dens) {
     if (!ctx) return;
-    const t0 = ctx.currentTime + 0.02;
-    const n = Math.min(260, Math.floor(dur * dens));
-    for (let i = 0; i < n; i++) {
-      const u = Math.random();
-      const t = t0 + u * dur;
-      const env = Math.min(1, u * 6) * (1 - u * 0.75);
-      const s = ctx.createBufferSource(); s.buffer = white;
-      const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 900 + Math.random() * 1800; f.Q.value = 1.1;
-      const g = ctx.createGain();
-      const v = (0.03 + Math.random() * 0.05) * env;
-      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + 0.002); g.gain.exponentialRampToValueAtTime(0.0008, t + 0.03);
-      s.connect(f); f.connect(g);
-      route(g, 0.8, 0.5, Math.random() * 1.6 - 0.8);
-      s.start(t, Math.random() * 1.5, 0.05);
-    }
+    if (!clapBuf) clapBuf = makeApplause(6);
+    const t = ctx.currentTime + 0.02;
+    const s = ctx.createBufferSource(); s.buffer = clapBuf; s.loop = true;
+    const f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 500;
+    const g = ctx.createGain();
+    const v = 0.8 * Math.min(1.3, dens / 46);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + 0.25);
+    g.gain.setValueAtTime(v, t + dur * 0.35); g.gain.linearRampToValueAtTime(0, t + dur);
+    s.connect(f); f.connect(g); g.connect(out);
+    const w = ctx.createGain(); w.gain.value = 0.35; g.connect(w); w.connect(rev);
+    s.start(t, Math.random() * 5); s.stop(t + dur + 0.05);
   };
 
   // 場内のファンファーレ（ブラス風）
@@ -278,6 +296,35 @@
       cg.gain.setValueAtTime(0, tc); cg.gain.linearRampToValueAtTime(0.04, tc + 0.002); cg.gain.exponentialRampToValueAtTime(0.001, tc + 0.03);
       s.connect(hf); hf.connect(cg); route(cg, 1, 0.5, pan + Math.random() * 0.4 - 0.2);
       s.start(tc, Math.random(), 0.04);
+    }
+  };
+
+  // 観客の「わーっ」という声（たくさんの声を母音フォルマントで合成）
+  AU.woo = function (dur, vol) {
+    if (!ctx) return;
+    const t0 = ctx.currentTime + 0.02;
+    const n = 14;
+    for (let i = 0; i < n; i++) {
+      const st = t0 + Math.random() * 0.35;
+      const du = dur * (0.6 + Math.random() * 0.4);
+      const f0 = Math.random() < 0.4 ? 260 + Math.random() * 160 : 150 + Math.random() * 90;
+      const o = ctx.createOscillator(); o.type = 'sawtooth';
+      o.frequency.setValueAtTime(f0 * 0.92, st);
+      o.frequency.linearRampToValueAtTime(f0 * 1.12, st + du * 0.3);
+      o.frequency.linearRampToValueAtTime(f0 * 0.85, st + du);
+      const vib = ctx.createOscillator(); vib.frequency.value = 4.5 + Math.random() * 2;
+      const vg = ctx.createGain(); vg.gain.value = f0 * 0.025; vib.connect(vg); vg.connect(o.frequency);
+      const g = ctx.createGain();
+      const v = (vol || 0.03) * 6 * (0.6 + Math.random() * 0.4);
+      g.gain.setValueAtTime(0, st); g.gain.linearRampToValueAtTime(v, st + 0.12);
+      g.gain.setValueAtTime(v, st + du * 0.5); g.gain.linearRampToValueAtTime(0, st + du);
+      // 「あ」の母音: F1≈800Hz, F2≈1250Hz
+      const f1 = ctx.createBiquadFilter(); f1.type = 'bandpass'; f1.frequency.value = 760 + Math.random() * 80; f1.Q.value = 6;
+      const f2 = ctx.createBiquadFilter(); f2.type = 'bandpass'; f2.frequency.value = 1200 + Math.random() * 120; f2.Q.value = 8;
+      const g2 = ctx.createGain(); g2.gain.value = 0.6;
+      o.connect(f1); o.connect(f2); f1.connect(g); f2.connect(g2); g2.connect(g);
+      route(g, 0.9, 0.8, Math.random() * 1.6 - 0.8);
+      o.start(st); vib.start(st); o.stop(st + du + 0.05); vib.stop(st + du + 0.05);
     }
   };
 

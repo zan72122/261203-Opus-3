@@ -438,7 +438,7 @@
 
   function startClimax() {
     phase = 'climax'; phaseT = 0;
-    AU.fanfare(); AU.cheer(1.1); AU.applause(5.5, 46); AU.setCrowd(0.5);
+    AU.fanfare(); AU.cheer(1.1); AU.applause(5.5, 46); AU.setCrowd(0.5); AU.woo(2.6, 0.035);
     AU.cannon(-0.6); later(0.12, function () { AU.cannon(0.6); });
     cannon(-1); cannon(1);
     later(1.4, function () { launchFirework(G.cx - G.sw * 0.3); });
@@ -500,7 +500,7 @@
       else d = (A / 2 - c.nx) / A * 2.0;
       schedule(c, now + 0.2 + d + c.lag, -2);
     }
-    AU.cheer(0.9); AU.applause(5, 50); AU.drum(0.3);
+    AU.cheer(0.9); AU.applause(5, 50); AU.drum(0.3); AU.woo(2.0, 0.028);
     leader.party = 2.5;
     phonesOn = false;
   }
@@ -534,7 +534,7 @@
         if (pic === PICS.length - 1) startLowerAll(null);
         else { nextPicture(PATTERNS[patIdx % PATTERNS.length], null); patIdx++; }
       }
-      if (transEndT > 0 && now > transEndT) { transEndT = -1; AU.cheer(0.4); AU.applause(2.5, 40); }
+      if (transEndT > 0 && now > transEndT) { transEndT = -1; AU.cheer(0.4); AU.applause(2.5, 40); AU.woo(1.4, 0.018); }
     } else if (phase === 'lower') {
       if (numUp <= 0 && active.length === 0 && pending.length === 0) resetToIdle();
     }
@@ -1025,7 +1025,7 @@
       x += wv; src = 0;
     }
     if (phase === 'climax') {
-      g.globalAlpha = 0.25 + 0.25 * Math.sin(now * 12);
+      g.globalAlpha = 0.14 + 0.08 * Math.sin(now * 4);
       g.fillStyle = '#fff'; g.fillRect(x0, y, x1 - x0, ledH);
       g.globalAlpha = 1;
     }
@@ -1215,7 +1215,7 @@
         g.drawImage(glowSpr, p[0] - z / 2, p[1] - z / 2, z, z);
       }
       // ときどきフラッシュ
-      if (rand() < 0.5 && sp.length) {
+      if (rand() < 0.2 && sp.length) {
         const p = sp[(rand() * sp.length) | 0];
         g.globalAlpha = 1;
         g.drawImage(glowSpr, p[0] - s, p[1] - s, s * 2, s * 2);
@@ -1412,6 +1412,7 @@
     AU.update(dt);
     const el = performance.now() - t0;
     stat.n++; stat.sum += el; if (el > stat.max) stat.max = el;
+    if (el > 8 && stat.hist.length < 40) stat.hist.push([+now.toFixed(2), +el.toFixed(1), phase, active.length, pending.length]);
     stat.frames++;
     if (DEBUG) {
       fxx.fillStyle = 'rgba(0,0,0,0.6)'; fxx.fillRect(0, 0, 360 * DPR / 2, 40 * DPR / 2);
