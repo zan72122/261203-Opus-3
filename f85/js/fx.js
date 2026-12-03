@@ -276,18 +276,20 @@
     for (const rd of Gm.reeds) {
       const a = U.smooth(rd.d, rd.d + 2, age);
       if (a <= 0) continue;
-      g.strokeStyle = `rgba(82,104,52,${a.toFixed(3)})`;
-      g.lineWidth = 1.3;
+      g.strokeStyle = `rgba(74,98,44,${a.toFixed(3)})`;
+      g.lineWidth = 1.8;
+      g.lineCap = 'round';
       g.beginPath();
       for (let k = 0; k < rd.n; k++) {
-        const an = rd.s + k * 2.4, l = 4 + ((k * 5) % 4);
+        const an = rd.s + k * 2.4, l = 6 + ((k * 5) % 5);
         g.moveTo(rd.x, rd.y); g.lineTo(rd.x + Math.cos(an) * l * a, rd.y + Math.sin(an) * l * a);
       }
       g.stroke();
-      g.fillStyle = `rgba(110,72,40,${a.toFixed(3)})`;
+      if (full) continue; // 遠近の地面では穂を描かない（点に見えるため）
+      g.fillStyle = `rgba(96,64,36,${a.toFixed(3)})`;
       for (let k = 0; k < rd.n; k += 2) {
-        const an = rd.s + k * 2.4, l = 4 + ((k * 5) % 4);
-        g.beginPath(); g.arc(rd.x + Math.cos(an) * l * a, rd.y + Math.sin(an) * l * a, 1.3, 0, 6.283); g.fill();
+        const an = rd.s + k * 2.4, l = 6 + ((k * 5) % 5);
+        g.beginPath(); g.ellipse(rd.x + Math.cos(an) * l * a, rd.y + Math.sin(an) * l * a, 1.8, 1.1, an, 0, 6.283); g.fill();
       }
     }
   };
