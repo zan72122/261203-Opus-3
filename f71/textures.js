@@ -779,6 +779,187 @@ window.TX = (function () {
     return finish(c, W, H, polys.concat(flags), { sparkles: sparkles, glows: glows });
   }
 
+  // ---------- 差し替え用の背景幕（イタズラで降りてくる） ----------
+  // 海
+  function seaBackdrop(ppm) {
+    const W = 10, H = 7.4, c = mk(W * ppm, H * ppm), g = mctx(c, ppm), R = rng(31), HZ = 3.0;
+    g.fillStyle = LG(g, 0, H, 0, HZ, [[0, '#3f9ee0'], [0.6, '#8fd0f2'], [1, '#e3f7ff']]);
+    g.fillRect(0, HZ, W, H - HZ);
+    g.fillStyle = RG(g, 7.7, 5.7, 0, 7.7, 5.7, 2.4, [[0, 'rgba(255,250,210,0.95)'], [0.25, 'rgba(255,240,170,0.45)'], [1, 'rgba(255,240,170,0)']]);
+    g.fillRect(0, HZ, W, H - HZ);
+    g.fillStyle = '#fff6c8'; g.beginPath(); g.arc(7.7, 5.7, 0.5, 0, TAU); g.fill();
+    for (let i = 0; i < 6; i++) cloud(g, R, 0.4 + R() * 9.2, 4.7 + R() * 2.3, 0.5 + R() * 0.6);
+    // かもめ
+    g.strokeStyle = '#3c4a5c'; g.lineWidth = 0.035;
+    for (let i = 0; i < 7; i++) {
+      const x = 0.6 + R() * 6.5, y = 4.3 + R() * 2.6, s = 0.12 + R() * 0.14;
+      g.beginPath(); g.moveTo(x - s, y + s * 0.4); g.quadraticCurveTo(x - s * 0.5, y + s * 0.7, x, y); g.quadraticCurveTo(x + s * 0.5, y + s * 0.7, x + s, y + s * 0.4); g.stroke();
+    }
+    // 海
+    g.fillStyle = LG(g, 0, HZ, 0, 0, [[0, '#5bc0e6'], [0.35, '#2a8fc4'], [1, '#11507e']]);
+    g.fillRect(0, 0, W, HZ);
+    g.fillStyle = 'rgba(255,255,255,0.55)'; g.fillRect(0, HZ - 0.03, W, 0.05);
+    // 島とヤシ
+    g.fillStyle = '#f3dc9c'; g.beginPath(); g.ellipse(8.4, HZ - 0.02, 1.1, 0.28, 0, PI, 0, true); g.fill();
+    g.strokeStyle = '#8a5a2b'; g.lineWidth = 0.09;
+    g.beginPath(); g.moveTo(8.3, HZ + 0.1); g.quadraticCurveTo(8.15, HZ + 0.9, 8.45, HZ + 1.6); g.stroke();
+    g.fillStyle = '#2f8f47';
+    for (let i = 0; i < 6; i++) {
+      const a = -0.4 + i * (PI + 0.8) / 5;
+      g.save(); g.translate(8.45, HZ + 1.6); g.rotate(a); g.beginPath(); g.ellipse(0.42, 0, 0.45, 0.1, 0.25, 0, TAU); g.fill(); g.restore();
+    }
+    // ヨット
+    g.fillStyle = '#c0392b'; g.beginPath(); g.moveTo(1.6, HZ + 0.05); g.lineTo(2.6, HZ + 0.05); g.lineTo(2.4, HZ - 0.12); g.lineTo(1.75, HZ - 0.12); g.closePath(); g.fill();
+    g.fillStyle = '#ffffff'; g.beginPath(); g.moveTo(2.12, HZ + 0.12); g.lineTo(2.12, HZ + 1.25); g.lineTo(1.65, HZ + 0.15); g.closePath(); g.fill();
+    g.fillStyle = '#ffd34d'; g.beginPath(); g.moveTo(2.2, HZ + 0.12); g.lineTo(2.2, HZ + 1.0); g.lineTo(2.62, HZ + 0.15); g.closePath(); g.fill();
+    // 波（手前ほど大きい）
+    for (let row = 0; row < 14; row++) {
+      const y = HZ - 0.15 - row * row * 0.016 - row * 0.05, s = 0.12 + row * 0.05;
+      if (y < 0.05) break;
+      g.strokeStyle = 'rgba(255,255,255,' + (0.35 + row * 0.03).toFixed(2) + ')'; g.lineWidth = 0.02 + row * 0.006;
+      for (let x = (row % 2) * s * 1.3 + R() * s; x < W; x += s * 2.6 + R() * s) {
+        g.beginPath(); g.arc(x, y - s * 0.6, s * 0.7, PI * 0.25, PI * 0.75); g.stroke();
+      }
+    }
+    // 光のきらめき
+    g.fillStyle = 'rgba(255,255,230,0.8)';
+    for (let i = 0; i < 90; i++) { const x = 6.2 + (R() - 0.5) * 3.2 * (1 + R()), y = HZ - 0.1 - R() * 1.8; g.fillRect(x, y, 0.06 + R() * 0.12, 0.018); }
+    grain(g, R, 0, 0, W, H, 1600, 0.12, 0.05);
+    return finish(c, W, H, [[[0, 0], [W, 0], [W, H], [0, H]]]);
+  }
+  // 雪山
+  function snowBackdrop(ppm) {
+    const W = 10, H = 7.4, c = mk(W * ppm, H * ppm), g = mctx(c, ppm), R = rng(41);
+    g.fillStyle = LG(g, 0, H, 0, 2.2, [[0, '#8fb0d6'], [0.6, '#c6d8ec'], [1, '#eef4fa']]);
+    g.fillRect(0, 0, W, H);
+    // 遠くの山
+    const mount = (x, w, h, col, sh) => {
+      g.fillStyle = col; g.beginPath(); g.moveTo(x - w, 2.2); g.lineTo(x, 2.2 + h); g.lineTo(x + w, 2.2); g.closePath(); g.fill();
+      g.fillStyle = sh; g.beginPath(); g.moveTo(x, 2.2 + h); g.lineTo(x + w, 2.2); g.lineTo(x + w * 0.15, 2.2); g.closePath(); g.fill();
+      g.fillStyle = '#ffffff'; g.beginPath(); g.moveTo(x - w * 0.32, 2.2 + h * 0.68); g.lineTo(x, 2.2 + h);
+      g.lineTo(x + w * 0.32, 2.2 + h * 0.68); g.lineTo(x + w * 0.16, 2.2 + h * 0.74); g.lineTo(x, 2.2 + h * 0.64); g.lineTo(x - w * 0.15, 2.2 + h * 0.73); g.closePath(); g.fill();
+    };
+    mount(2.0, 2.6, 3.2, '#9fb3cc', 'rgba(60,80,120,0.25)');
+    mount(7.6, 3.0, 3.9, '#a8bbd2', 'rgba(60,80,120,0.25)');
+    mount(4.9, 2.2, 2.4, '#b8c8dc', 'rgba(60,80,120,0.2)');
+    // 雪原
+    g.fillStyle = LG(g, 0, 2.4, 0, 0, [[0, '#f4f8fc'], [1, '#dfe8f2']]);
+    g.beginPath(); g.moveTo(0, 0); g.lineTo(0, 2.25);
+    for (let x = 0; x <= W + 0.01; x += 0.25) g.lineTo(x, 2.25 + 0.12 * Math.sin(x * 1.3) + 0.06 * Math.sin(x * 3.7));
+    g.lineTo(W, 0); g.closePath(); g.fill();
+    // もみの木
+    const tree = (x, y, s) => {
+      g.fillStyle = '#6b4a2b'; g.fillRect(x - 0.06 * s, y, 0.12 * s, 0.3 * s);
+      for (let i = 0; i < 3; i++) {
+        const yy = y + 0.25 * s + i * 0.42 * s, w = (0.55 - i * 0.13) * s;
+        g.fillStyle = '#245c40'; g.beginPath(); g.moveTo(x - w, yy); g.lineTo(x, yy + 0.62 * s); g.lineTo(x + w, yy); g.closePath(); g.fill();
+        g.fillStyle = '#ffffff'; g.beginPath(); g.moveTo(x - w * 0.55, yy + 0.27 * s); g.lineTo(x, yy + 0.62 * s); g.lineTo(x + w * 0.55, yy + 0.27 * s);
+        g.quadraticCurveTo(x, yy + 0.4 * s, x - w * 0.55, yy + 0.27 * s); g.fill();
+      }
+    };
+    const tx = [0.5, 1.3, 3.2, 3.9, 6.0, 8.6, 9.4];
+    for (let i = 0; i < tx.length; i++) tree(tx[i], 2.0 + (i % 2) * 0.15, 0.9 + R() * 0.5);
+    // 小屋
+    g.fillStyle = '#9a5a35'; g.fillRect(5.0, 1.8, 1.1, 0.75);
+    g.fillStyle = '#ffd77a'; g.fillRect(5.2, 2.0, 0.28, 0.28); g.fillRect(5.65, 2.0, 0.28, 0.28);
+    g.fillStyle = '#ffffff'; g.beginPath(); g.moveTo(4.85, 2.5); g.lineTo(5.55, 3.05); g.lineTo(6.25, 2.5); g.closePath(); g.fill();
+    g.fillStyle = '#7b4428'; g.fillRect(5.85, 2.75, 0.14, 0.4); g.fillStyle = '#ffffff'; g.fillRect(5.83, 3.13, 0.18, 0.06);
+    // 雪だるま
+    const sx = 7.6;
+    g.fillStyle = '#ffffff';
+    for (const b of [[0.62, 0.62], [0.45, 1.55], [0.32, 2.2]]) { g.beginPath(); g.arc(sx, b[1], b[0], 0, TAU); g.fill(); }
+    g.fillStyle = 'rgba(120,150,200,0.25)';
+    for (const b of [[0.62, 0.62], [0.45, 1.55], [0.32, 2.2]]) { g.beginPath(); g.arc(sx + b[0] * 0.25, b[1] - b[0] * 0.2, b[0] * 0.8, -0.6, 1.2); g.fill(); }
+    g.fillStyle = '#222'; g.beginPath(); g.arc(sx - 0.11, 2.28, 0.04, 0, TAU); g.arc(sx + 0.11, 2.28, 0.04, 0, TAU); g.fill();
+    g.fillStyle = '#f07a1a'; g.beginPath(); g.moveTo(sx, 2.2); g.lineTo(sx + 0.32, 2.15); g.lineTo(sx, 2.13); g.closePath(); g.fill();
+    g.strokeStyle = '#222'; g.lineWidth = 0.03; g.beginPath(); g.arc(sx, 2.17, 0.12, PI * 1.2, PI * 1.8); g.stroke();
+    g.fillStyle = '#d6303a'; g.fillRect(sx - 0.36, 1.88, 0.72, 0.13); g.fillRect(sx + 0.12, 1.55, 0.13, 0.35);
+    g.fillStyle = '#2a2a3a'; g.fillRect(sx - 0.3, 2.47, 0.6, 0.06); g.fillRect(sx - 0.2, 2.5, 0.4, 0.38);
+    for (const y of [1.7, 1.45, 1.2]) { g.fillStyle = '#333'; g.beginPath(); g.arc(sx, y, 0.04, 0, TAU); g.fill(); }
+    // 舞う雪（描いたもの）
+    for (let i = 0; i < 260; i++) {
+      g.fillStyle = 'rgba(255,255,255,' + (0.5 + R() * 0.5).toFixed(2) + ')';
+      g.beginPath(); g.arc(R() * W, 1.5 + R() * (H - 1.5), 0.015 + R() * 0.035, 0, TAU); g.fill();
+    }
+    grain(g, R, 0, 0, W, H, 1400, 0.12, 0.04);
+    return finish(c, W, H, [[[0, 0], [W, 0], [W, H], [0, H]]]);
+  }
+  // お菓子の国
+  function candyBackdrop(ppm) {
+    const W = 10, H = 7.4, c = mk(W * ppm, H * ppm), g = mctx(c, ppm), R = rng(51);
+    g.fillStyle = LG(g, 0, H, 0, 2.0, [[0, '#f59ac4'], [0.55, '#ffc6dc'], [1, '#ffe9c8']]);
+    g.fillRect(0, 0, W, H);
+    // にじ
+    const rc = ['#ff7b7b', '#ffb36b', '#ffe66b', '#8be08b', '#7bc4ff', '#b48bff'];
+    g.lineWidth = 0.16;
+    for (let i = 0; i < rc.length; i++) { g.strokeStyle = rc[i]; g.globalAlpha = 0.55; g.beginPath(); g.arc(5, 1.2, 4.6 - i * 0.16, 0.12, PI - 0.12); g.stroke(); }
+    g.globalAlpha = 1;
+    // わたあめの雲
+    for (let i = 0; i < 6; i++) {
+      const x = 0.6 + R() * 8.8, y = 4.8 + R() * 2.2, s = 0.35 + R() * 0.3, col = R() < 0.5 ? '255,220,240' : '215,235,255';
+      for (let j = 0; j < 6; j++) {
+        const px = x + (R() - 0.5) * 1.5 * s * 2, py = y + (R() - 0.4) * 0.5 * s * 2, r = (0.3 + R() * 0.3) * s * 1.6;
+        g.fillStyle = RG(g, px - r * 0.3, py + r * 0.3, 0, px, py, r, [[0, 'rgba(' + col + ',1)'], [0.7, 'rgba(' + col + ',0.85)'], [1, 'rgba(' + col + ',0)']]);
+        g.beginPath(); g.arc(px, py, r, 0, TAU); g.fill();
+      }
+    }
+    // ドーナツのお日さま
+    const dx = 8.2, dy = 6.2;
+    g.fillStyle = '#e6a85c'; g.beginPath(); g.arc(dx, dy, 0.62, 0, TAU); g.arc(dx, dy, 0.22, 0, TAU, true); g.fill('evenodd');
+    g.fillStyle = '#ff8fc0'; g.beginPath();
+    for (let i = 0; i <= 24; i++) { const a = i / 24 * TAU, r = 0.56 + 0.04 * Math.sin(i * 2.7); g.lineTo(dx + Math.cos(a) * r, dy + Math.sin(a) * r); }
+    g.closePath(); g.arc(dx, dy, 0.27, 0, TAU, true); g.fill('evenodd');
+    for (let i = 0; i < 18; i++) {
+      const a = R() * TAU, r = 0.32 + R() * 0.2;
+      g.fillStyle = ['#ffffff', '#7bc4ff', '#ffe66b', '#8be08b'][i % 4];
+      g.save(); g.translate(dx + Math.cos(a) * r, dy + Math.sin(a) * r); g.rotate(R() * PI); g.fillRect(-0.04, -0.012, 0.08, 0.024); g.restore();
+    }
+    // ケーキの丘
+    const hill = (x0, x1, y, col, ice) => {
+      g.fillStyle = col; g.fillRect(x0, 0, x1 - x0, y);
+      g.fillStyle = ice; g.beginPath(); g.moveTo(x0, y + 0.12); g.lineTo(x1, y + 0.12); g.lineTo(x1, y - 0.12);
+      for (let x = x1; x >= x0; x -= 0.18) { const d = 0.1 + 0.18 * Math.abs(Math.sin(x * 5.3)); g.quadraticCurveTo(x - 0.05, y - 0.12 - d, x - 0.09, y - 0.12); }
+      g.closePath(); g.fill();
+    };
+    hill(-0.2, 3.6, 2.6, '#c98a5a', '#fff4f8');
+    hill(6.3, 10.2, 2.9, '#f2c6de', '#ffffff');
+    hill(2.8, 7.2, 2.2, '#9c6b4a', '#ffd1e6');
+    for (const ch of [[1.6, 2.85], [8.3, 3.15], [5.0, 2.45]]) {
+      g.fillStyle = '#e0283c'; g.beginPath(); g.arc(ch[0], ch[1], 0.17, 0, TAU); g.fill();
+      g.fillStyle = 'rgba(255,255,255,0.6)'; g.beginPath(); g.arc(ch[0] - 0.05, ch[1] + 0.05, 0.05, 0, TAU); g.fill();
+      g.strokeStyle = '#3c7a2c'; g.lineWidth = 0.03; g.beginPath(); g.moveTo(ch[0], ch[1] + 0.15); g.quadraticCurveTo(ch[0] + 0.1, ch[1] + 0.4, ch[0] + 0.25, ch[1] + 0.45); g.stroke();
+    }
+    // ぺろぺろキャンディの木
+    const lolly = (x, y, r, a, b) => {
+      g.fillStyle = '#fff6ea'; g.fillRect(x - 0.04, 0.6, 0.08, y - 0.6);
+      g.fillStyle = a; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
+      g.strokeStyle = b; g.lineWidth = r * 0.22; g.beginPath();
+      for (let i = 0; i <= 40; i++) { const t = i / 40, ang = t * 3 * TAU, rr = r * 0.9 * t; if (i === 0) g.moveTo(x, y); else g.lineTo(x + Math.cos(ang) * rr, y + Math.sin(ang) * rr); }
+      g.stroke();
+      g.fillStyle = 'rgba(255,255,255,0.4)'; g.beginPath(); g.arc(x - r * 0.35, y + r * 0.35, r * 0.2, 0, TAU); g.fill();
+    };
+    lolly(0.9, 4.0, 0.55, '#ff7bb0', '#ffffff');
+    lolly(3.3, 3.5, 0.45, '#7bc4ff', '#ffffff');
+    lolly(6.6, 4.2, 0.6, '#ffe066', '#ff7b7b');
+    lolly(9.3, 3.8, 0.5, '#8be08b', '#ffffff');
+    // ステッキ
+    for (const sx of [2.2, 7.8]) {
+      g.save(); g.lineCap = 'butt'; g.lineWidth = 0.16;
+      g.strokeStyle = '#ffffff'; g.beginPath(); g.moveTo(sx, 0.4); g.lineTo(sx, 2.7); g.arc(sx + 0.3, 2.7, 0.3, PI, 0, true); g.stroke();
+      g.strokeStyle = '#e0283c'; g.setLineDash([0.14, 0.14]); g.beginPath(); g.moveTo(sx, 0.4); g.lineTo(sx, 2.7); g.arc(sx + 0.3, 2.7, 0.3, PI, 0, true); g.stroke();
+      g.restore();
+    }
+    // グミ
+    const gum = ['#ff5b7f', '#ffb43b', '#58c96a', '#5aa8ff', '#b07bff'];
+    for (let i = 0; i < 16; i++) {
+      const x = R() * W, y = 0.3 + R() * 1.3, r = 0.12 + R() * 0.1;
+      g.fillStyle = gum[i % gum.length]; g.beginPath(); g.ellipse(x, y, r, r * 0.85, 0, 0, TAU); g.fill();
+      g.fillStyle = 'rgba(255,255,255,0.45)'; g.beginPath(); g.arc(x - r * 0.3, y + r * 0.3, r * 0.25, 0, TAU); g.fill();
+    }
+    grain(g, R, 0, 0, W, H, 1200, 0.12, 0.04);
+    return finish(c, W, H, [[[0, 0], [W, 0], [W, H], [0, H]]]);
+  }
+
   // ---------- 幕（緞帳の片側） ----------
   function curtain(w, h) {
     const c = mk(w, h), g = c.getContext('2d'), R = rng(5);
@@ -855,6 +1036,9 @@ window.TX = (function () {
   return {
     build: function (ppm) {
       return { street: streetBackdrop(ppm), night: nightBackdrop(ppm), houseA: houseA(ppm), houseB: houseB(ppm), palace: palace(ppm) };
+    },
+    paint: function (name, ppm) {
+      return name === 'sea' ? seaBackdrop(ppm) : name === 'snow' ? snowBackdrop(ppm) : candyBackdrop(ppm);
     },
     curtainMips: curtainMips, velvet: velvet, sprites: sprites, rng: rng, mk: mk
   };
