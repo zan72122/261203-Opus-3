@@ -293,13 +293,14 @@
     } else {
       PV.render(ctx, G, st, time, tau);
     }
-    // 重さの見張り（重いときは解像度を下げる）
-    perf.acc += fdt; perf.n++;
-    if (perf.acc > 2) {
-      const avg = perf.acc / perf.n;
-      F85.fps = 1 / avg;
-      if (avg > 1 / 42 && G.q > 0.6) { G.q = Math.max(0.6, G.q - 0.15); perf.slow++; if (!Q.has('noadapt')) resize(); }
-      perf.acc = 0; perf.n = 0;
+    // 重さの見張り：1フレームの処理時間が長いときだけ解像度を下げる
+    const work = performance.now() - now;
+    perf.acc += fdt; perf.n++; perf.work = (perf.work || 0) + work;
+    if (perf.acc > 2.5) {
+      const avg = perf.acc / perf.n, wk = perf.work / perf.n;
+      F85.fps = 1 / avg; F85.workMs = wk;
+      if (wk > 15 && G.q > 0.6 && !Q.has('noadapt')) { G.q = Math.max(0.6, G.q - 0.15); perf.slow++; resize(); }
+      perf.acc = 0; perf.n = 0; perf.work = 0;
     }
     requestAnimationFrame(frame);
   }

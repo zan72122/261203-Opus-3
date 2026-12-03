@@ -14,7 +14,7 @@
   const cam = { x: 0, y: 0, h: 1, th: Math.PI / 2, f: 1 };
   const V = { Wi: 0, Hi: 0, ri: 1 };
   let start = null;
-  let detail = null, gl = null, gctx = null, tuftSpr = null;
+  let detail = null, gl = null, gctx = null, tuftSpr = null, rl = null, rctx = null, cacheOK = false;
   const tufts = [];
   const TUFT_N = 5;
   const birds = [], ripples = [];
@@ -62,9 +62,12 @@
     const rt = U.rng(515);
     const E = W.CAM_END;
     W.update(1);
-    for (let k = 0; k < 3000 && tufts.length < 1100; k++) {
-      const y = E.y - 15 - Math.pow(rt(), 0.8) * 170;
+    const tn = U.makeNoise(77, 64);
+    for (let k = 0; k < 6000 && tufts.length < 900; k++) {
+      const y = E.y - 12 - Math.pow(rt(), 0.8) * 170;
       const x = E.x + (rt() * 2 - 1) * (40 + (E.y - y) * 0.75);
+      const dens = tn(x / 9, y / 9);
+      if (rt() > Math.pow(dens, 3) * 2.2) continue;
       if (W.distTo(W.cur, x, y, 2) < W.W0 / 2 + 6) continue;
       tufts.push({ x, y, v: (rt() * TUFT_N) | 0, s: 0.35 + rt() * 0.6 });
     }
@@ -99,7 +102,7 @@
     }
   }
 
-  PV.reset = function () { start = null; birds.length = 0; ripples.length = 0; };
+  PV.reset = function () { start = null; birds.length = 0; ripples.length = 0; cacheOK = false; };
 
   PV.resize = function (G) {
     V.ri = Math.min(G.dpr, 860 / G.h);
@@ -109,6 +112,9 @@
     grassFG = makeGrass(V.Wi, Math.round(V.Hi * 0.2));
     gl = U.canvas(V.Wi, V.Hi);
     gctx = gl.getContext('2d');
+    rl = U.canvas(V.Wi, V.Hi);
+    rctx = rl.getContext('2d');
+    cacheOK = false;
     start = null;
   };
 
@@ -185,8 +191,14 @@
     }
     // 映る鳥
     drawBirds(g, time, hr, true);
-    // 映る木
-    if (th < 1.25) drawTrees(g, time, true);
+    // 映る木（止まったら絵をとっておく）
+    const still = u >= 1;
+    if (!still || !cacheOK) {
+      rctx.setTransform(1, 0, 0, 1, 0, 0);
+      rctx.clearRect(0, 0, Wi, Hi);
+      if (th < 1.25) drawTrees(rctx, time, true);
+    }
+    g.drawImage(rl, 0, 0);
     // 水の色（真上ほど水の色、斜めほど空が映る）
     if (rs < Hi) {
       const gr = g.createLinearGradient(0, rs, 0, Hi);
@@ -201,6 +213,24 @@
       g.fillRect(0, rs, Wi, Hi - rs);
     }
     // 3) 地面（湖の所は透明なので、下の空が見える）
+    if (!still || !cacheOK) buildGround(time, hr, rs, f, th, h, ct, sn, Wi, Hi, u);
+    g.drawImage(gl, 0, 0);
+    // 4) 波紋・鳥
+    drawRipples(g, time);
+    drawBirds(g, time, hr, false);
+    // 6) 手前の草
+    const fgA = U.smooth(0.55, 0.95, u);
+    if (fgA > 0 && grassFG) {
+      const sway = Math.sin(time * 0.9) * 3;
+      g.globalAlpha = fgA;
+      g.drawImage(grassFG, sway - 6, Hi - grassFG.height + (1 - fgA) * 40, Wi + 12, grassFG.height);
+      g.globalAlpha = 1;
+    }
+    cacheOK = still;
+    finish(ctx, G, st, time, tau, u);
+  };
+
+  function buildGround(time, hr, rs, f, th, h, ct, sn, Wi, Hi, u) {
     const gg = gctx;
     gg.setTransform(1, 0, 0, 1, 0, 0);
     gg.globalCompositeOperation = 'source-over';
@@ -252,22 +282,17 @@
       gg.globalAlpha = 1;
       gg.globalCompositeOperation = 'source-over';
     }
-    g.drawImage(gl, 0, 0);
-    // 4) かすみ
-    fog(g, hr, f, th, h, Hi, Wi);
-    // 5) 木・鳥・波紋
-    drawRipples(g, time);
-    drawTrees(g, time, false);
-    if (th < 0.6) drawTufts(g, time, 1 - U.smooth(0.3, 0.6, th));
-    drawBirds(g, time, hr, false);
-    // 6) 手前の草
-    const fgA = U.smooth(0.55, 0.95, u);
-    if (fgA > 0 && grassFG) {
-      const sway = Math.sin(time * 0.9) * 3;
-      g.globalAlpha = fgA;
-      g.drawImage(grassFG, sway - 6, Hi - grassFG.height + (1 - fgA) * 40, Wi + 12, grassFG.height);
-      g.globalAlpha = 1;
-    }
+    // かすみ（陸の上だけ）
+    gg.globalCompositeOperation = 'source-atop';
+    fog(gg, hr, f, th, h, Hi, Wi);
+    gg.globalCompositeOperation = 'source-over';
+    // 木と草むら
+    drawTrees(gg, time, false);
+    if (th < 0.6) drawTufts(gg, time, 1 - U.smooth(0.3, 0.6, th));
+    void u;
+  }
+
+  function finish(ctx, G, st, time, tau, u) {
     // 画面へ
     const fade = U.smooth(0, 0.05, u);
     if (fade < 1) TD.render(ctx, st, F85.sim, time);
@@ -327,8 +352,35 @@
     }
     order.sort((a, b) => b[0] - a[0]);
     const sg = refl ? -1 : 1;
-    for (const [, t] of order) {
+    for (const [z, t] of order) {
       const sw = Math.sin(time * 1.3 + t.x * 0.05) * 0.35;
+      // 遠くて小さい木は球ひとつで
+      const rm = (t.sp[0].r * cam.f) / z;
+      if (rm < 2.6 && t.sp.length > 1) {
+        let mx = 0, my = 0, mz = 0, mr = 0;
+        for (const s of t.sp) { mx += s.dx; my += s.dy; mz += s.z; mr = Math.max(mr, s.r); }
+        const n = t.sp.length;
+        proj(t.x + mx / n, t.y + my / n, sg * (mz / n), pr);
+        const r = (mr * 1.5 * cam.f) / pr[2];
+        if (r < 0.4) continue;
+        g.globalAlpha = refl ? 0.75 : 1;
+        g.drawImage(side > 0.5 ? P.treeSide[t.sp[0].v] : P.treeTop[t.sp[0].v], pr[0] - r, pr[1] - r, r * 2, r * 2);
+        g.globalAlpha = 1;
+        continue;
+      }
+      // ポプラは横から見ると細長い一本の形
+      if (t.kind === 'poplar' && side > 0.05) {
+        const top = t.top, s0 = t.sp[0];
+        proj(t.x, t.y, sg * t.trunk * 0.6, pr);
+        proj(t.x, t.y, sg * top, pr2);
+        const hgt = Math.abs(pr[1] - pr2[1]);
+        const wd = (s0.r * 2.1 * cam.f) / pr[2];
+        g.globalAlpha = (refl ? 0.75 : 1) * side;
+        if (refl) { g.save(); g.translate(pr[0], pr2[1]); g.scale(1, -1); g.drawImage(P.poplar[s0.v], -wd / 2, 0, wd, hgt); g.restore(); }
+        else g.drawImage(P.poplar[s0.v], pr[0] - wd / 2 + sw * 0, pr2[1], wd, hgt);
+        g.globalAlpha = 1;
+        if (side > 0.95) continue;
+      }
       // 幹
       if (side > 0.05 && t.trunk > 0) {
         proj(t.x, t.y, 0, pr);
@@ -349,7 +401,7 @@
           g.globalAlpha = (refl ? 0.75 : 1) * (side > 0 ? 1 : 1);
           g.drawImage(P.treeTop[s.v], pr[0] - r, pr[1] - r, r * 2, r * 2);
         }
-        if (side > 0) {
+        if (side > 0 && t.kind !== 'poplar') {
           g.globalAlpha = (refl ? 0.75 : 1) * side;
           if (refl) { g.save(); g.translate(pr[0], pr[1]); g.scale(1, -1); g.drawImage(P.treeSide[s.v], -r, -r, r * 2, r * 2); g.restore(); }
           else g.drawImage(P.treeSide[s.v], pr[0] - r, pr[1] - r, r * 2, r * 2);

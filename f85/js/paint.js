@@ -211,7 +211,34 @@
     }
   }
 
+  // ポプラ（横から見た細長い木）
+  function poplarSprite(hex, seed) {
+    const Wd = 40, Ht = 128, c = U.canvas(Wd, Ht), g = c.getContext('2d');
+    const img = g.createImageData(Wd, Ht), d = img.data;
+    const base = U.hex(hex);
+    const nz = U.makeNoise(seed, 32), nz2 = U.makeNoise(seed + 3, 32);
+    for (let y = 0; y < Ht; y++) {
+      const t = y / Ht; // 0=上
+      const half = 0.5 * Math.sin(Math.min(1, t * 1.15) * Math.PI * 0.92) * (0.75 + 0.25 * t);
+      for (let x = 0; x < Wd; x++) {
+        const px = (x + 0.5) / Wd - 0.5;
+        const edge = half * (0.85 + 0.3 * nz(t * 12, 3.1 + px));
+        const r = Math.abs(px) / Math.max(0.01, edge);
+        if (r > 1.05) continue;
+        const cl = nz2(x * 0.5, y * 0.35);
+        let sh = 0.55 + 0.45 * (-px * 1.2 + 0.4) + 0.25 * (cl - 0.5);
+        sh *= 0.9 + 0.2 * (1 - t);
+        const i = (y * Wd + x) * 4;
+        d[i] = base[0] * sh; d[i + 1] = base[1] * sh; d[i + 2] = base[2] * sh * 0.95;
+        d[i + 3] = 255 * U.smooth(1.05, 0.9, r);
+      }
+    }
+    g.putImageData(img, 0, 0);
+    return c;
+  }
+
   P.init = function () {
+    P.poplar = TREE_COLS.map((h, i) => poplarSprite(h, 700 + i));
     P.grass = grassTile();
     P.treeTop = TREE_COLS.map((h, i) => sphereSprite(h, [-0.55, 0.45, 0.75], 300 + i));
     P.treeSide = TREE_COLS.map((h, i) => sphereSprite(h, [-0.25, -0.75, 0.65], 300 + i));
