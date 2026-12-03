@@ -156,9 +156,10 @@
   }
 
   function layout() {
-    W = Math.max(1, window.innerWidth);
-    H = Math.max(1, window.innerHeight);
-    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    const nW = Math.max(1, window.innerWidth), nH = Math.max(1, window.innerHeight);
+    const nD = Math.min(window.devicePixelRatio || 1, 2);
+    if (nW === W && nH === H && nD === DPR) return; // 変わっていなければ何もしない
+    W = nW; H = nH; DPR = nD;
     const mn = Math.min(W, H);
     const m = Math.round(clamp(mn * 0.032, 10, 40));
     sheet.x = m; sheet.y = m;
@@ -178,17 +179,40 @@
     drawGloss();
   }
 
+  let lastAngle = null;
+  function orientAngle() {
+    if (typeof window.orientation === 'number') return window.orientation;
+    if (window.screen && screen.orientation && typeof screen.orientation.angle === 'number') return screen.orientation.angle;
+    return null;
+  }
+
   function setupGrid() {
     const cell = Math.max(3, Math.sqrt((sheet.w * sheet.h) / 72000));
     const ngw = Math.max(16, Math.round(sheet.w / cell));
     const ngh = Math.max(16, Math.round(sheet.h / cell));
-    const old = U ? { U, gw, gh } : null;
+    const old = U ? { U, gw, gh, cw, ch, w: gw * cw, h: gh * ch } : null;
+    const angle = orientAngle();
+    let turn = 0; // 端末を回した角度（反時計回り +90）
+    if (old && angle !== null && lastAngle !== null) turn = ((angle - lastAngle) % 360 + 540) % 360 - 180;
+    lastAngle = angle;
     gw = ngw; gh = ngh;
     cw = sheet.w / gw; ch = sheet.h / gh;
     U = new Float32Array(gw * gh);
     U2 = new Float32Array(gw * gh);
-    if (old) {
-      // 回転・リサイズしても今の模様を引き継ぐ
+    if (old && (turn === 90 || turn === -90 || turn === 180 || turn === -180)) {
+      // 端末を回した：模様はガラスの上の同じ場所に残る（画面の中では回って見える）
+      for (let y = 0; y < gh; y++) {
+        const ry = (y + 0.5) * ch - sheet.h / 2;
+        for (let x = 0; x < gw; x++) {
+          const rx = (x + 0.5) * cw - sheet.w / 2;
+          let ox, oy;
+          if (turn === 90) { ox = -ry; oy = rx; } else if (turn === -90) { ox = ry; oy = -rx; } else { ox = -rx; oy = -ry; }
+          const gxo = Math.floor((ox + old.w / 2) / old.cw), gyo = Math.floor((oy + old.h / 2) / old.ch);
+          if (gxo >= 0 && gyo >= 0 && gxo < old.gw && gyo < old.gh) U[y * gw + x] = old.U[gyo * old.gw + gxo];
+        }
+      }
+    } else if (old) {
+      // ウィンドウの大きさが変わっただけ：引き伸ばして引き継ぐ
       for (let y = 0; y < gh; y++) {
         const oy = Math.min(old.gh - 1, Math.floor((y + 0.5) * old.gh / gh));
         for (let x = 0; x < gw; x++) {
@@ -223,7 +247,9 @@
     img32 = new Uint32Array(img.data.buffer);
     box = { x0: 0, y0: 0, x1: gw - 1, y1: gh - 1 };
     renderRegion(0, 0, gw - 1, gh - 1);
+    // グリッド座標で焼いた手形・息は作り直せないので捨てる（指の余韻は css px なのでそのまま）
     hands.length = 0;
+    breaths.length = 0;
   }
 
   // ------------------------------------------------------------------
@@ -1070,6 +1096,8 @@
     resizeQueued = true;
     requestAnimationFrame(() => { resizeQueued = false; layout(); });
   });
+  // iOS は回転直後の resize で古い大きさを返すことがあるので、少し待ってもう一度
+  window.addEventListener('orientationchange', () => setTimeout(layout, 400));
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) audio.suspend();
     lastT = performance.now();
