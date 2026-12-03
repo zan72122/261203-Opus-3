@@ -88,6 +88,7 @@
       ly: 0,
       la: 0,
       zPrev: Z_START,
+      zVel: 0,
       jolt: 0,
     };
   }
@@ -443,9 +444,13 @@
       if (m === M1 && M1.state === 'held') M1.state = 'parked';
       // さっと上へはらう → 磁石を勢いよく引き上げる（ぴょん）
       const h = P.hist;
-      let up = 0;
-      if (h.length >= 2) up = h[0].y - h[h.length - 1].y;
-      if (P.vy < -0.75 && up > 45) yank(m);
+      let up = 0,
+        hs = 0;
+      if (h.length >= 2) {
+        up = h[0].y - h[h.length - 1].y;
+        hs = up / Math.max(16, h[h.length - 1].t - h[0].t);
+      }
+      if ((P.vy < -0.6 || hs > 0.5) && up > 45 && dur < 1.5) yank(m);
       else if (isTap) {
         if (P.zone === 'dish') dishTap(m);
         else if (P.zone === 'mag') magTap(m);
@@ -471,33 +476,43 @@
   document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
 
   // ---------- 操作ごとの効き方 ----------
-  // 皿をトンとたたく：磁石がそこへ行き、ひとつ下がる。リズムよくたたくとダンス
+  // 皿をトンとたたく：磁石がそこへ行き、ひとつ下がる。
+  // 速い連打 → 急に近づく（でこぼこ・やりすぎ）。山があるときは、たたくたびにはずむ。リズムよくたたくとダンス
   function dishTap(m) {
+    const gap = tapTimes.length ? time - tapTimes[tapTimes.length - 1] : 9;
     tapTimes.push(time);
     if (tapTimes.length > 6) tapTimes.shift();
     const n = tapTimes.length;
     let rhythm = false;
-    if (n >= 4) {
-      const iv = [tapTimes[n - 1] - tapTimes[n - 2], tapTimes[n - 2] - tapTimes[n - 3], tapTimes[n - 3] - tapTimes[n - 4]];
-      const mn = Math.min.apply(null, iv),
-        mx = Math.max.apply(null, iv);
+    if (n >= 3) {
+      const iv = [tapTimes[n - 1] - tapTimes[n - 2], tapTimes[n - 2] - tapTimes[n - 3]];
+      const mn = Math.min(iv[0], iv[1]),
+        mx = Math.max(iv[0], iv[1]);
       rhythm = mn > 0.26 && mx < 1.0 && mx / mn < 1.55;
     }
-    if (rhythm && sim.erupted >= 8 && !m.stuck) {
-      // 下げずに、はずませる
-      m.zA += 0.03;
+    const formed = sim.erupted >= 8 && m.zb < 0.66 && !m.stuck;
+    let notch;
+    if (gap < 0.25) {
+      notch = 0.07;
+      beatCount = 0;
+    } else if (formed) {
+      // はずませる
       m.bobV -= 1.25;
-      beatCount++;
-      snd('beat', beatIdx++);
-      const s = scr(m.x, m.y, m.zt);
-      FX.note(s.x + 30, s.y - 10, (beatIdx * 47) % 360);
-      if (beatCount >= 4) outcome('dance', s.x, s.y, 10);
+      notch = rhythm ? 0 : 0.02;
+      if (rhythm) {
+        beatCount++;
+        snd('beat', beatIdx++);
+        const s = scr(m.x, m.y, m.zt);
+        FX.note(s.x + 30, s.y - 10, (beatIdx * 47) % 360);
+        if (beatCount >= 4) outcome('dance', s.x, s.y, 10);
+      } else beatCount = 0;
     } else {
-      if (!rhythm) beatCount = 0;
-      m.zA -= 0.075;
-      const floor = m.stuck > 0.05 ? 0.45 : 0.2;
-      if (m.zA < floor) m.zA = floor;
+      notch = 0.06;
+      beatCount = 0;
     }
+    m.zA -= notch;
+    const floor = m.stuck > 0.05 ? 0.45 : 0.2;
+    if (m.zA < floor) m.zA = floor;
   }
   // 磁石をトンとたたく：くるっと回る（2回で半回転／はなす、3回以上でぐるぐる）。
   // 液や玉がくっついているときは、たたき落とす
@@ -868,6 +883,7 @@
     // 下がる速さ（急に近づけたか）
     const dz = (m.zPrev - m.zb) / dt;
     m.zPrev = m.zb;
+    m.zVel += (-dz - m.zVel) * (1 - Math.exp(-dt / 0.25));
     m.descV += (Math.max(0, dz) - m.descV) * (1 - Math.exp(-dt / 0.4));
     m.jolt = Math.max(0, m.jolt - dt);
     // 液がくっついている間は磁石が弱まる（液がじゃまをする）
@@ -1046,10 +1062,13 @@
   // 山の出来ばえ：止まって1秒ほどたったら星で知らせる（大成功★★★／ふつう★★／いまいち★）
   function evaluate(dt) {
     const m = M0;
-    const moving = Math.hypot(m.vx, m.vy) > 0.08 || m.descV > 0.03 || m.pressing || Math.abs(m.om) > 0.3 || m.yank > 0;
+    const moving = Math.hypot(m.vx, m.vy) > 0.08 || Math.abs(m.zVel) > 0.03 || m.pressing || Math.abs(m.om) > 0.3 || m.yank > 0;
     const si = srcIndexOf(m);
     const nEr = si >= 0 ? sim.src[si].nEr : 0;
-    if (ev.done && (Math.hypot(m.x - ev.x, m.y - ev.y) > 0.25 || Math.abs(m.zb - ev.zb) > 0.06 || nEr < 2)) ev.done = false;
+    if (ev.done && (Math.hypot(m.x - ev.x, m.y - ev.y) > 0.25 || Math.abs(m.zb - ev.zb) > 0.06 || nEr < 2)) {
+      ev.done = false;
+      ev.stable = 0;
+    }
     if (!autoOn && !moving && m.stuck < 0.05 && nEr >= 3) ev.stable += dt;
     else ev.stable = 0;
     if (ev.done || ev.stable < 1.1) return;
@@ -1077,10 +1096,10 @@
     if (messy / n > 0.3 && n >= 8) {
       id = 'messy';
       stars = 1;
-    } else if (n >= 55 && hAvg >= 0.5 && sim.avail > 0.85) {
+    } else if (n >= 80 && hAvg >= 0.5 && sim.avail > 0.85 && m.zb >= Z_DANGER) {
       id = 'great';
       stars = 3;
-    } else if (n >= 22) {
+    } else if (n >= 45 && sim.avail > 0.7) {
       id = 'good';
       stars = 2;
     } else {
@@ -1128,6 +1147,7 @@
     fctx.imageSmoothingEnabled = true;
     fctx.drawImage(ren.canvas, ren.bx, ren.by, ren.bwCss, ren.bhCss);
     dirty.push([ren.bx, ren.by, ren.bx + ren.bwCss, ren.by + ren.bhCss]);
+    Scene.drawWallFilm(fctx, view, sim.wallVis, sim.NB, time);
     fctx.drawImage(front.canvas, front.x, front.y, front.w, front.h);
     dirty.push([front.x, front.y, front.x + front.w, front.y + front.h]);
     // 磁石（奥から順に）
@@ -1297,6 +1317,28 @@
         balls: sim.balls.length,
         found: Book.count(),
       };
+    },
+    // 確認用：状態をまっさらに戻す
+    resetState: function () {
+      for (const m of mags) {
+        m.stuck = 0;
+        m.stuckEp = false;
+        m.ball = null;
+        m.spin = 0;
+        m.tapN = 0;
+        m.zA = m.zb = Z_REST;
+        m.ptr = null;
+        m.pressing = false;
+      }
+      if (M1.state !== 'tray') returnSpare();
+      sim.wall.fill(0);
+      sim.wallVis.fill(0);
+      while (sim.balls.length) sim.removeBall(sim.balls[0]);
+      wallEp = false;
+      tapTimes.length = 0;
+      beatCount = 0;
+      ptrs.clear();
+      for (const k in lastOut) delete lastOut[k];
     },
     screenOf: function (x, y, z) {
       return { x: view.px(x, y, z), y: view.py(x, y, z) };

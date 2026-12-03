@@ -37,7 +37,6 @@
     this.WV = new Float32Array(NN);
     this.S = new Float32Array(NN);
     this.X = new Float32Array(NN); // 玉・ちぎれた塊のこぶ
-    this.ACT = new Float32Array(NN);
     this.inside = new Uint8Array(NN);
     this.men = new Float32Array(NN);
     this.wfade = new Float32Array(NN); // 壁ぎわでは波を弱める
@@ -62,8 +61,8 @@
         this.men[k] = r < 1 ? 0.014 * Math.exp(-(1 - r) / 0.04) : 0.014;
         this.wfade[k] = r < 1 ? 1 - Math.exp(-(1 - r) / 0.035) : 0;
         this.edgeZ[k] = r > 0.84 ? 1 : 0;
-        const t = sat((r - 0.74) / 0.26);
-        this.wShape[k] = r < 1.02 ? Math.pow(t, 2.2) : 1;
+        const t = sat((r - 0.72) / 0.25);
+        this.wShape[k] = t * t * (3 - 2 * t);
         let a = Math.atan2(y, x);
         if (a < 0) a += Math.PI * 2;
         this.wBin[k] = (a / (Math.PI * 2)) * NB;
@@ -407,17 +406,17 @@
     this.nsrc = ns;
     this.bCenter = bTop;
     // 形づくりに使える液：壁に張り付いたり磁石に吸い取られると減る
-    this.avail = Math.max(0.3, 1 - 2.3 * this.wallFrac - 0.4 * this.loss);
-    this.availB = 0.55 + 0.45 * this.avail;
+    this.avail = Math.max(0.25, 1 - 2.6 * this.wallFrac - 0.45 * this.loss);
+    this.availB = 0.3 + 0.7 * this.avail;
 
     // --- 鉄の玉：磁石の磁場で磁化する・磁場の強いほうへ底をすべる
     this.updateBalls(dt);
 
-    // --- 1) 盛り上がり M と 突起の密度 ACT（遅れて追従する）
-    const kM = 1 - Math.exp(-dt * 3.2);
-    const kA = 1 - Math.exp(-dt * 4.0);
+    // --- 1) 盛り上がり M（遅れて追従する）。重い計算なので1行おきに交互に更新する
+    this.par = (this.par || 0) ^ 1;
+    const par = this.par;
+    const kM = 1 - Math.exp(-dt * 2 * 3.2);
     const M = this.M,
-      ACT = this.ACT,
       inside = this.inside;
     const src = this.src;
     const balls = this.balls,
@@ -425,24 +424,43 @@
     const av = this.avail,
       avB = this.availB;
     const RB2 = RB * RB;
-    for (let j = 0; j < N; j++) {
-      const yy = xs[j];
-      const row = j * N;
-      for (let i = 0; i < N; i++) {
-        const k = row + i;
-        if (!inside[k]) continue;
-        const xx = xs[i];
-        let b = 0,
-          rch = 0;
-        for (let s = 0; s < ns; s++) {
-          const S = src[s];
-          const ex = xx - S.x,
-            ey = yy - S.y;
-          const dx = ex * S.ca + ey * S.sa,
-            dy = -ex * S.sa + ey * S.ca;
-          const dy2 = dy * dy,
-            dd2 = S.dd2,
-            dd4 = S.dd4;
+    // 源のパラメータを型付き配列に並べる（内側のループを速くするため）
+    const SPm = this.SPm || (this.SPm = new Float64Array(3 * 8));
+    let anyReach = false;
+    for (let s = 0; s < ns; s++) {
+      const S = src[s],
+        o = s * 8;
+      SPm[o] = S.x;
+      SPm[o + 1] = S.y;
+      SPm[o + 2] = S.ca;
+      SPm[o + 3] = S.sa;
+      SPm[o + 4] = S.dd2;
+      SPm[o + 5] = S.dd4;
+      SPm[o + 6] = S.k;
+      SPm[o + 7] = S.reach;
+      if (S.reach > 0) anyReach = true;
+    }
+    if (ns === 1 && !anyReach && nb === 0) {
+      // いちばんよくある場合（磁石1本だけ）の速い道
+      const x0 = SPm[0],
+        y0 = SPm[1],
+        ca = SPm[2],
+        sa = SPm[3],
+        dd2 = SPm[4],
+        dd4 = SPm[5],
+        kk = SPm[6] * avB;
+      for (let j = par; j < N; j += 2) {
+        const ey = xs[j] - y0;
+        const eyc = ey * ca,
+          eys = ey * sa;
+        const row = j * N;
+        for (let i = 0; i < N; i++) {
+          const k = row + i;
+          if (!inside[k]) continue;
+          const ex = xs[i] - x0;
+          const dx = ex * ca + eys,
+            dy = eyc - ex * sa;
+          const dy2 = dy * dy;
           let rho2 = dx * dx + dy2;
           let r2 = dd2 + rho2;
           let bs = Math.sqrt(dd4 + rho2) / (r2 * r2);
@@ -454,22 +472,63 @@
           rho2 = e * e + dy2;
           r2 = dd2 + rho2;
           bs += Math.sqrt(dd4 + rho2) / (r2 * r2);
-          b += S.k * bs;
-          if (S.reach > 0) {
+          const b = kk * bs;
+          let sb = b * 0.6667;
+          sb = sb > 1 ? 1 : sb;
+          const u = 0.25 * b * b * sb * sb;
+          const mt = ((0.24 * u) / (1 + u)) * av;
+          M[k] += (mt - M[k]) * kM;
+        }
+      }
+    } else
+    for (let j = par; j < N; j += 2) {
+      const yy = xs[j];
+      const row = j * N;
+      for (let i = 0; i < N; i++) {
+        const k = row + i;
+        if (!inside[k]) continue;
+        const xx = xs[i];
+        let b = 0,
+          rch = 0;
+        for (let s = 0, o = 0; s < ns; s++, o += 8) {
+          const ex = xx - SPm[o],
+            ey = yy - SPm[o + 1];
+          const ca = SPm[o + 2],
+            sa = SPm[o + 3];
+          const dx = ex * ca + ey * sa,
+            dy = ey * ca - ex * sa;
+          const dy2 = dy * dy,
+            dd2 = SPm[o + 4],
+            dd4 = SPm[o + 5];
+          let rho2 = dx * dx + dy2;
+          let r2 = dd2 + rho2;
+          let bs = Math.sqrt(dd4 + rho2) / (r2 * r2);
+          let e = dx - L;
+          rho2 = e * e + dy2;
+          r2 = dd2 + rho2;
+          bs += Math.sqrt(dd4 + rho2) / (r2 * r2);
+          e = dx + L;
+          rho2 = e * e + dy2;
+          r2 = dd2 + rho2;
+          bs += Math.sqrt(dd4 + rho2) / (r2 * r2);
+          b += SPm[o + 6] * bs;
+          if (anyReach && SPm[o + 7] > 0) {
             // 近づけすぎ：磁石へ向かって液が背伸びする
             const ax = dx > L ? dx - L : dx < -L ? dx + L : 0;
             const q = (ax * ax + dy2) * 55;
-            if (q < 6) rch += S.reach * Math.exp(-q);
+            if (q < 6) rch += SPm[o + 7] * Math.exp(-q);
           }
         }
-        for (let n = 0; n < nb; n++) {
-          const B = balls[n];
-          const ex = xx - B.x,
-            ey = yy - B.y;
-          const r2 = ex * ex + ey * ey;
-          if (r2 < 0.1) {
-            const t = RB2 / (r2 + RB2);
-            b += B.bm * t * Math.sqrt(t);
+        if (nb > 0) {
+          for (let n = 0; n < nb; n++) {
+            const B = balls[n];
+            const ex = xx - B.x,
+              ey = yy - B.y;
+            const r2 = ex * ex + ey * ey;
+            if (r2 < 0.1) {
+              const t = RB2 / (r2 + RB2);
+              b += B.bm * t * Math.sqrt(t);
+            }
           }
         }
         b *= avB;
@@ -479,9 +538,6 @@
         const u = 0.25 * b * b * sb * sb;
         const mt = ((0.24 * u) / (1 + u)) * av + rch * 0.12;
         M[k] += (mt - M[k]) * kM;
-        let at = (b - 0.75) * 0.8;
-        at = at < 0 ? 0 : at > 1 ? 1 : at;
-        ACT[k] += (at - ACT[k]) * kA;
       }
     }
 
@@ -622,7 +678,7 @@
       for (let n = 0; n < 10; n++) {
         const ang = this.rand() * Math.PI * 2;
         const rr = RD * (0.2 + this.rand() * 1.3);
-        this.trySeed(B.x + Math.cos(ang) * rr, B.y + Math.sin(ang) * rr);
+        this.trySeed(B.x + Math.cos(ang) * rr, B.y + Math.sin(ang) * rr, 0.55);
       }
     }
 
@@ -666,7 +722,8 @@
       b *= avB;
       bb[i] = b;
       dom[i] = bi;
-      sp[i] = this.SP0 * (1 - 0.14 * sat((b - 1) / 2));
+      // 玉の上の突起は小さく、びっしり（はりねずみ）
+      sp[i] = bi < 0 ? this.SP0 * 0.55 : this.SP0 * (1 - 0.14 * sat((b - 1) / 2));
     }
 
     // (c) 押し合い（近すぎる突起は離れ、六角形に並ぶ）
@@ -800,13 +857,14 @@
       if (abrupt < 0.06) hm[i] += (1 - hm[i]) * dt * 0.13;
       let aT;
       if (er[i]) {
-        aT = (0.16 + 0.84 * Math.pow(sat((b - BOFF) / (bTopRef - BOFF)), 0.8)) * hm[i] * (0.45 + 0.55 * this.avail);
+        aT = (0.16 + 0.84 * Math.pow(sat((b - BOFF) / (bTopRef - BOFF)), 0.8)) * hm[i] * Math.pow(this.avail, 1.5);
         // 近づけすぎ：磁石の真下の突起が背伸びして震える
         if (reach > 0.01) {
           aT *= 1 + 1.1 * reach;
           this.av[i] += (this.rand() - 0.5) * reach * 40 * dt;
         }
         if (ti > 0) aT *= 0.6 + 0.4 * Math.sin(this.t * 9 + this.ph[i]) * 0.5;
+        if (di < 0) aT *= 0.75;
         nEr++;
         if (di >= 0) src[di].nEr++;
       } else {
@@ -952,12 +1010,12 @@
     this.agitation = ag;
   };
 
-  Sim.prototype.trySeed = function (cx, cy) {
+  Sim.prototype.trySeed = function (cx, cy, small) {
     const rr2 = cx * cx + cy * cy;
     if (rr2 > 0.9 * 0.9) return;
     const b = this.fieldAt(cx, cy);
     if (b < this.BSH) return;
-    const spl = this.SP0 * (1 - 0.14 * sat((b - 1) / 2));
+    const spl = small ? this.SP0 * small : this.SP0 * (1 - 0.14 * sat((b - 1) / 2));
     const lim2 = spl * 0.86 * (spl * 0.86);
     const px = this.px,
       py = this.py;
@@ -1246,6 +1304,24 @@
     const slx = this.slDx * sl,
       sly = this.slDy * sl;
     const doSl = sl > 1e-5 || sl < -1e-5;
+    const hadX = this.hadX;
+    if (!anyWall && !doSl && !hadX) {
+      // 何もないときの速い道
+      for (let q = 0; q < H.length; q++) {
+        if (inside[q]) {
+          const ms = M[q] + S[q];
+          sum += ms;
+          const pq = M[q] + W[q] * wfade[q] + men[q];
+          P[q] = pq;
+          const hq = pq + S[q] - vc;
+          H[q] = hq;
+          if (hq > hmax) hmax = hq;
+        } else {
+          P[q] = edge;
+          H[q] = edge - vc;
+        }
+      }
+    } else
     for (let j = 0; j < N; j++) {
       const row = j * N;
       const y = xs[j];
@@ -1271,8 +1347,17 @@
           H[q] = hq;
           if (hq > hmax) hmax = hq;
         } else {
-          P[q] = edge;
-          H[q] = edge - vc;
+          let pq = edge;
+          if (anyWall && this.rr[q] < 1.06) {
+            const bf = wBin[q] - 0.5;
+            let b0 = Math.floor(bf);
+            const fr = bf - b0;
+            b0 = (b0 + NB) % NB;
+            const b1 = (b0 + 1) % NB;
+            pq += (wallVis[b0] + (wallVis[b1] - wallVis[b0]) * fr) * 0.115;
+          }
+          P[q] = pq;
+          H[q] = pq - vc;
         }
       }
     }
@@ -1302,7 +1387,7 @@
         HG[o + 1] = gx;
         HG[o + 2] = gy;
         // 描画の細かさの目印：平らなところは奥行きを1行おきに間引いてよい
-        HG[o + 3] = edgeZ[q] || S[q] > 0.0006 || X[q] > 0.0006 || (gx < 0 ? -gx : gx) + (gy < 0 ? -gy : gy) > 0.05 ? 1 : 0;
+        HG[o + 3] = edgeZ[q] || S[q] > 0.0006 || (gx < 0 ? -gx : gx) + (gy < 0 ? -gy : gy) > 0.05 || (hadX && X[q] > 0.0006) ? 1 : 0;
       }
     }
     // 端の行・列（高さだけ）

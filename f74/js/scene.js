@@ -325,7 +325,7 @@
     }
     // ぶら下がった液や玉のぶん下へ
     const s = v.s(m.y);
-    const hang = (m.stuck || 0) * 0.1 + (m.ball ? 0.16 : 0);
+    const hang = (m.stuck || 0) * 0.16 + (m.ball ? 0.16 : 0);
     y1 += hang * v.cosT * s;
     return [x0, y0, x1, y1];
   }
@@ -353,20 +353,21 @@
       return [v.px(x, y, z), v.py(x, y, z)];
     };
     const n = 7;
-    for (const row of [0.45, -0.45]) {
+    for (const row of [0.35, -0.8]) {
       for (let k = 0; k < n; k++) {
         const u = (k + 0.5) / n;
-        const lx = (u * 2 - 1) * m.hx * 0.92;
+        const lx = (u * 2 - 1) * m.hx * 0.9;
         const ly = row * m.hy;
-        const mid = 1 - Math.abs(u * 2 - 1) * 0.45;
+        const mid = 1 - Math.abs(u * 2 - 1) * 0.5;
         const hsh = 0.75 + 0.5 * Math.abs(Math.sin(k * 12.9898 + row * 78.233));
-        const len = st * (0.03 + 0.055 * mid * hsh);
-        const rb = 0.028 + 0.012 * st;
-        const a = W(lx - rb, ly, zb + 0.004),
-          b = W(lx + rb, ly, zb + 0.004);
-        const tip = W(lx + lagx + wob, ly + lagy, zb - len);
-        const c1 = W(lx - rb * 0.35, ly, zb - len * 0.45),
-          c2 = W(lx + rb * 0.35, ly, zb - len * 0.45);
+        const len = st * (0.05 + 0.075 * mid * hsh);
+        const rb = 0.03 + 0.012 * st;
+        const zb0 = zb - 0.025 * st;
+        const a = W(lx - rb, ly, zb0 + 0.004),
+          b = W(lx + rb, ly, zb0 + 0.004);
+        const tip = W(lx + lagx + wob * (1 + k * 0.2), ly + lagy, zb0 - len);
+        const c1 = W(lx - rb * 0.3, ly, zb0 - len * 0.4),
+          c2 = W(lx + rb * 0.3, ly, zb0 - len * 0.4);
         ctx.beginPath();
         ctx.moveTo(a[0], a[1]);
         ctx.quadraticCurveTo(c1[0], c1[1], tip[0], tip[1]);
@@ -376,21 +377,92 @@
         ctx.fill();
       }
     }
-    // 底一面の液の層
-    const p0 = W(-m.hx * 0.98, -m.hy, zb + 0.003),
-      p1 = W(m.hx * 0.98, -m.hy, zb + 0.003);
-    const p2 = W(m.hx * 0.9, -m.hy * 0.8, zb - 0.02 * st),
-      p3 = W(-m.hx * 0.9, -m.hy * 0.8, zb - 0.02 * st);
-    ctx.beginPath();
-    ctx.moveTo(p0[0], p0[1]);
-    ctx.lineTo(p1[0], p1[1]);
-    ctx.quadraticCurveTo(p1[0], p2[1], p2[0], p2[1]);
-    ctx.lineTo(p3[0], p3[1]);
-    ctx.quadraticCurveTo(p0[0], p3[1], p0[0], p0[1]);
-    ctx.closePath();
-    ctx.fillStyle = blackGloss(ctx, p0[0], p1[0], 1);
-    ctx.fill();
   }
+
+  // 手前の壁に張り付いた液（ガラス越しに見える黒い膜）。奥の壁は液面の高さ場で描く。
+  function drawWallFilm(ctx, v, vis, NB, t) {
+    let any = false;
+    for (let k = 0; k < NB; k++) if (vis[k] > 0.03) any = true;
+    if (!any) return null;
+    let x0 = 1e9,
+      x1 = -1e9,
+      y0 = 1e9,
+      y1 = -1e9;
+    let k = 0;
+    const amt = (a) => {
+      let f = (a / (Math.PI * 2)) * NB - 0.5;
+      let b0 = Math.floor(f);
+      const fr = f - b0;
+      b0 = (b0 + NB) % NB;
+      return vis[b0] + (vis[(b0 + 1) % NB] - vis[b0]) * fr;
+    };
+    // 手前半分（角度 π..2π）を細かくたどり、膜のある区間ごとに塗る
+    const A0 = Math.PI + 0.02,
+      A1 = Math.PI * 2 - 0.02;
+    const steps = 160;
+    let run = [];
+    const flush = () => {
+      if (run.length < 2) {
+        run = [];
+        return;
+      }
+      ctx.beginPath();
+      for (let i = 0; i < run.length; i++) {
+        const r = run[i];
+        const X = v.px(r[0], r[1], r[2]),
+          Y = v.py(r[0], r[1], r[2]);
+        if (i === 0) ctx.moveTo(X, Y);
+        else ctx.lineTo(X, Y);
+        if (X < x0) x0 = X;
+        if (X > x1) x1 = X;
+        if (Y < y0) y0 = Y;
+      }
+      for (let i = run.length - 1; i >= 0; i--) {
+        const r = run[i];
+        const X = v.px(r[0], r[1], 0.0),
+          Y = v.py(r[0], r[1], 0.0);
+        ctx.lineTo(X, Y);
+        if (Y > y1) y1 = Y;
+      }
+      ctx.closePath();
+      // 薄い膜は茶色く透けて見える（磁性流体の薄い膜の色）。下ほど厚くて黒い。
+      const Yb = v.py(0, -1, 0),
+        Yt = v.py(0, -1, 0.11);
+      const g = ctx.createLinearGradient(0, Yb, 0, Yt);
+      g.addColorStop(0, 'rgba(14,12,10,0.95)');
+      g.addColorStop(0.45, 'rgba(48,32,20,0.9)');
+      g.addColorStop(0.85, 'rgba(120,82,48,0.7)');
+      g.addColorStop(1, 'rgba(150,108,66,0.55)');
+      ctx.fillStyle = g;
+      ctx.fill();
+      // 上のふちのつや
+      ctx.beginPath();
+      for (let i = 0; i < run.length; i++) {
+        const r = run[i];
+        const X = v.px(r[0], r[1], r[2] - 0.006),
+          Y = v.py(r[0], r[1], r[2] - 0.006);
+        if (i === 0) ctx.moveTo(X, Y);
+        else ctx.lineTo(X, Y);
+      }
+      ctx.lineWidth = Math.max(1, v.S * 0.003);
+      ctx.strokeStyle = 'rgba(230,220,205,0.5)';
+      ctx.stroke();
+      run = [];
+    };
+    for (let i = 0; i <= steps; i++) {
+      const a = A0 + ((A1 - A0) * i) / steps;
+      const w = amt(a);
+      if (w > 0.03) {
+        // ふちは少し波うち、ところどころ垂れている
+        const z = 0.006 + w * (0.1 + 0.012 * Math.sin(a * 41) + 0.008 * Math.sin(a * 17 + 1.3));
+        run.push([Math.cos(a) * 1.005, Math.sin(a) * 1.005, z]);
+      } else flush();
+      void k;
+    }
+    flush();
+    return x1 > x0 ? [x0 - 3, y0 - 3, x1 + 3, y1 + 3] : null;
+  }
+
   // 鉄の玉（画面座標・半径 r）。coat: 0=銀色, 1=黒い液をまとった
   function drawBall(ctx, X, Y, r, coat, spikes) {
     if (spikes > 0) {
@@ -504,6 +576,27 @@
         ctx.fillStyle = 'rgba(28,30,34,' + dark.toFixed(3) + ')';
         ctx.fill();
       }
+      // 液がくっついていると、面の下のほうまで黒い液が這い上がる
+      if (m.stuck > 0.01) {
+        const st = m.stuck;
+        ctx.beginPath();
+        const nn = 8;
+        for (let k = 0; k <= nn; k++) {
+          const u = k / nn;
+          const x = a[0] + (b[0] - a[0]) * u,
+            y = a[1] + (b[1] - a[1]) * u;
+          const z = zb + 0.03 * st * (0.55 + 0.45 * Math.sin(k * 2.3 + (t || 0) * 2 + f));
+          const X = v.px(x, y, z),
+            Y = v.py(x, y, z);
+          if (k === 0) ctx.moveTo(X, Y);
+          else ctx.lineTo(X, Y);
+        }
+        ctx.lineTo(v.px(b[0], b[1], zb - 0.002), v.py(b[0], b[1], zb - 0.002));
+        ctx.lineTo(v.px(a[0], a[1], zb - 0.002), v.py(a[0], a[1], zb - 0.002));
+        ctx.closePath();
+        ctx.fillStyle = blackGloss(ctx, Math.min(xl, xr), Math.max(xl, xr) + 1, 0.97);
+        ctx.fill();
+      }
       if (facing > bestF) {
         bestF = facing;
         bestFace = [a, b];
@@ -582,6 +675,7 @@
     buildFront: buildFront,
     drawMagnet: drawMagnet,
     magnetBox: magnetBox,
+    drawWallFilm: drawWallFilm,
     drawBall: drawBall,
     blackGloss: blackGloss,
     R_OUT: R_OUT,
