@@ -33,6 +33,7 @@
     this.ACT = new Float32Array(NN);
     this.inside = new Uint8Array(NN);
     this.men = new Float32Array(NN);
+    this.wfade = new Float32Array(NN); // 壁ぎわでは波を弱める
     this.xs = new Float32Array(N);
     for (let i = 0; i < N; i++) this.xs[i] = -this.EXT + i * this.CELL;
     let cnt = 0;
@@ -46,7 +47,8 @@
         this.inside[k] = r < 1.0 && i > 1 && j > 1 && i < N - 2 && j < N - 2 ? 1 : 0;
         if (this.inside[k]) cnt++;
         // ガラスの縁で液がわずかに這い上がる（メニスカス）
-        this.men[k] = r < 1 ? 0.012 * Math.exp(-(1 - r) / 0.03) : 0.012;
+        this.men[k] = r < 1 ? 0.014 * Math.exp(-(1 - r) / 0.04) : 0.014;
+        this.wfade[k] = r < 1 ? 1 - Math.exp(-(1 - r) / 0.035) : 0;
       }
     }
     this.insideCount = cnt;
@@ -84,7 +86,7 @@
 
     // パラメータ
     this.SP0 = 0.088; // 突起の間隔（皿の半径=1）
-    this.HS = 0.2; // 突起の最大高さ
+    this.HS = 0.15; // 突起の最大高さ
     this.L = 0.16; // 棒磁石の長さ方向に並べた双極子の間隔
     this.DDLOW = 0.42 + 0.065; // 磁石が一番近づいたときの双極子までの距離
     this.BK = 1;
@@ -100,6 +102,7 @@
     this.agitation = 0; // ざわざわ量（音や演出用）
     this.erupted = 0; // 立っている突起の数
     this.events = 0; // 立ち上がりイベント数（音用）
+    this.collapses = 0; // 崩れたイベント数（音用）
   }
 
   Sim.prototype.rand = function () {
@@ -183,7 +186,7 @@
     this.py[i] = y;
     this.vx[i] = 0;
     this.vy[i] = 0;
-    this.a[i] = 0.004;
+    this.a[i] = 0;
     this.ph[i] = this.rand() * Math.PI * 2;
     this.om[i] = 5 + this.rand() * 5;
     this.er[i] = 0;
@@ -238,10 +241,10 @@
         bs += Math.sqrt(dd4 + rho2) / (r2 * r2);
         const b = BK3 * bs;
         // 磁気の圧力で液が磁石のほうへ盛り上がる（弱い磁場ではほとんど平ら）
-        let sb = b * 0.8333;
+        let sb = b * 0.6667;
         sb = sb > 1 ? 1 : sb;
         const u = 0.25 * b * b * sb * sb;
-        const mt = (0.2 * u) / (1 + u);
+        const mt = (0.24 * u) / (1 + u);
         M[k] += (mt - M[k]) * kM;
         let at = (b - 0.75) * 0.8;
         at = at < 0 ? 0 : at > 1 ? 1 : at;
@@ -406,18 +409,19 @@
         this.drop(nx, ny, -0.0035, 0.03);
       } else if (er[i] && b < BOFF) {
         er[i] = 0;
+        this.collapses++;
         this.drop(nx, ny, 0.005 * Math.min(1, a[i] * 1.5), 0.03);
       }
       let aT;
       if (er[i]) {
-        aT = 0.22 + 0.78 * Math.pow(sat((b - BOFF) / (bTop - BOFF)), 0.7);
+        aT = 0.16 + 0.84 * Math.pow(sat((b - BOFF) / (bTop - BOFF)), 0.8);
         nEr++;
-      } else if (b > BSH) {
-        const lvl = sat((b - BSH) / (BC - BSH));
-        aT = 0.022 * lvl * (0.45 + 0.55 * Math.sin(this.ph[i] + t * this.om[i]));
-        if (aT < 0) aT = 0;
-        agit += lvl;
-      } else aT = 0;
+      } else {
+        // 臨界の手前では高さゼロの見えない「芽」。並び方だけ先に整えておき、
+        // 臨界を超えた瞬間にその場所から一斉に立ち上がる。
+        aT = 0;
+        if (b > BSH) agit += 1;
+      }
       // 高さはばねのように追いかける（立ち上がりで少し行き過ぎて、ぴょこっと揺れる）
       const ai = a[i];
       const kk = er[i] ? 150 : 90,
@@ -442,7 +446,7 @@
       this.ty[i] += this.tvy[i] * dt;
       void kT;
 
-      if (aT === 0 && a[i] < 0.003 && Math.abs(this.av[i]) < 0.05) this.removeSpike(i);
+      if (aT === 0 && b < BSH * 0.9 && a[i] < 0.003 && Math.abs(this.av[i]) < 0.05) this.removeSpike(i);
     }
     this.erupted = nEr;
     // 突起がある範囲（レンダラの「隣の突起に映り込みが遮られる」計算に使う）
@@ -473,7 +477,7 @@
     if (b0 > BSH) {
       const q = Math.pow(b0 / BSH, 2 / 3) - 1;
       const rs = dd * Math.sqrt(Math.max(0, q)) + 0.03;
-      let nDrops = this.agitation * 70 * dt + (nEr > 0 ? 6 * dt : 0);
+      let nDrops = this.agitation * 30 * dt + (nEr > 0 ? 5 * dt : 0);
       while (nDrops > 0) {
         if (nDrops < 1 && this.rand() > nDrops) break;
         nDrops -= 1;
@@ -482,7 +486,8 @@
         const x = mx + Math.cos(ang) * (rr + L),
           y = my + Math.sin(ang) * rr;
         if (x * x + y * y > 0.9) continue;
-        this.drop(x, y, (this.rand() - 0.5) * 0.0016, 0.022 + this.rand() * 0.014);
+        // 大きくゆるやかなうねり（小さな丸い粒にならないように）
+        this.drop(x, y, (this.rand() - 0.5) * 0.0024, 0.07 + this.rand() * 0.05);
       }
     }
     void agit;
@@ -493,11 +498,13 @@
       W = this.W,
       WV = this.WV,
       inside = this.inside;
-    const c = 0.85;
-    const sub = Math.max(1, Math.ceil((dt * c * this.INV) / 0.6));
+    const c = 0.7;
+    const sub = Math.max(1, Math.ceil((dt * c * this.INV) / 0.68));
     const h = dt / sub;
     const k = c * c * this.INV * this.INV * h;
-    const damp = Math.exp(-2.2 * h);
+    const damp = Math.exp(-2.8 * h);
+    // 粘り気：細かい波ほど早く消える（ギザギザの波紋を防ぐ）
+    const vis = 0.12;
     for (let s = 0; s < sub; s++) {
       for (let j = 1; j < N - 1; j++) {
         const row = j * N;
@@ -506,7 +513,9 @@
           if (!inside[q]) continue;
           const w = W[q];
           const lap = W[q - 1] + W[q + 1] + W[q - N] + W[q + N] - 4 * w;
-          WV[q] = (WV[q] + lap * k) * damp;
+          const v = WV[q];
+          const lv = WV[q - 1] + WV[q + 1] + WV[q - N] + WV[q + N] - 4 * v;
+          WV[q] = (v + lap * k + lv * vis) * damp;
         }
       }
       for (let q = 0; q < W.length; q++) {
@@ -588,16 +597,17 @@
       W = this.W,
       P = this.P,
       men = this.men,
+      wfade = this.wfade,
       inside = this.inside;
     const vc = this.vol;
     let sum = 0,
       hmax = 0;
-    const edge = 0.012;
+    const edge = 0.014;
     for (let q = 0; q < H.length; q++) {
       if (inside[q]) {
         const ms = M[q] + S[q];
         sum += ms;
-        const pq = M[q] + W[q] + men[q];
+        const pq = M[q] + W[q] * wfade[q] + men[q];
         P[q] = pq;
         const hq = pq + S[q] - vc;
         H[q] = hq;
@@ -617,7 +627,6 @@
       GY = this.GY,
       SGX = this.SGX,
       SGY = this.SGY,
-      ACT = this.ACT,
       HG = this.HG;
     const h2 = 0.5 * this.INV;
     for (let j = 1; j < N - 1; j++) {
@@ -632,7 +641,8 @@
         HG[o] = H[q];
         HG[o + 1] = gx;
         HG[o + 2] = gy;
-        HG[o + 3] = ACT[q];
+        // 描画の細かさの目印：平らなところは奥行きを1行おきに間引いてよい
+        HG[o + 3] = S[q] > 0.0006 || (gx < 0 ? -gx : gx) + (gy < 0 ? -gy : gy) > 0.05 ? 1 : 0;
       }
     }
     // 端の行・列（高さだけ）

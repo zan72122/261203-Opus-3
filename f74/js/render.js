@@ -175,7 +175,9 @@
         pg = 0,
         pb = 0;
       let started = false;
-      for (let j = 0; j < nY; j++) {
+      let jn = 0;
+      for (let j = 0; j < nY; j = jn) {
+        jn = j + 1;
         const hw = rHW[j];
         if (X <= -hw || X >= hw) {
           if (started) break;
@@ -193,6 +195,8 @@
         const h0 = a00 + (a10 - a00) * fx;
         const h = h0 + (a01 + (a11 - a01) * fx - h0) * fy;
         const sy = rBase[j] - h * rZs[j];
+        // 平らで何もないところは1行とばす（色は前後の間を補間で埋まる）
+        if (HG[k + 3] < 0.5 && HG[k + N4 + 3] < 0.5) jn = j + 2;
         if (sy >= hz) {
           pv = false;
           continue;
@@ -295,9 +299,12 @@
               if (face === 0) r2x = -rx;
               else r2y = -ryy;
               const e2 = envLookup(env, ES, ESh, ESm, r2x, r2y, rz);
-              er = env[e2] * 0.6;
-              eg = env[e2 + 1] * 0.6;
-              eb = env[e2 + 2] * 0.58;
+              // 上のふちほど明るい（面取りが光る）
+              const zf = (h + t0 * rz - mzb) / (mzt - mzb);
+              const kk = 0.18 + 0.3 * zf * zf;
+              er = env[e2] * kk;
+              eg = env[e2 + 1] * kk;
+              eb = env[e2 + 2] * kk * 0.97;
             }
           } else {
             // 木の棒
@@ -349,7 +356,7 @@
             eg = env[e + 1];
             eb = env[e + 2];
             // 天井の蛍光灯・照明パネル（くっきりした映り込み）
-            if (ryy > 0.3) {
+            if (ryy > 0.3 && x * x + y * y < 0.9) {
               const iy = 1 / ryy;
               const te = rz * iy,
                 ta = rx * iy;

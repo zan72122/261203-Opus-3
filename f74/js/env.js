@@ -26,7 +26,7 @@
     // 部屋はやや暗め。奥の壁の低いところだけ少し明るい。
     const back = 0.5 + 0.5 * Math.cos((az * Math.PI) / 180);
     const low = 1 - sstep(4, 40, el);
-    const base = 0.025 + 0.085 * back * back * low + 0.035 * sstep(35, 85, el);
+    const base = 0.025 + 0.085 * back * back * low + 0.035 * sstep(35, 85, el) + 0.3 * sstep(62, 80, el);
     let r = base * 1.04,
       g = base * 1.0,
       b = base * 0.95;
@@ -69,13 +69,13 @@
       b += k * 0.76;
     }
 
-    // カメラ背後の白い壁（手前を向いた斜面にやわらかい反射）
-    const front = box(Math.abs(az), 118, 181, 8) * box(el, 2, 40, 6);
+    // カメラの後ろにある大きな窓（突起の手前の斜面がやわらかく光り、一本一本が見分けられる）
+    const front = box(Math.abs(az), 132, 181, 9) * box(el, 8, 52, 7);
     if (front > 0) {
-      const k = front * 0.5;
-      r += k;
-      g += k;
-      b += k * 0.98;
+      const k = front * (0.55 + 1.1 * sstep(8, 52, el));
+      r += k * 0.95;
+      g += k * 0.99;
+      b += k * 1.06;
     }
 
     out[0] = r;
@@ -131,12 +131,12 @@
   const SHARP = {
     tubes: [
       // [e中心, e半幅, a左, a右, 明るさ]
-      [Math.tan((37.6 * Math.PI) / 180), 0.0045, -0.17, 0.12, 2.6],
-      [Math.tan((39.8 * Math.PI) / 180), 0.0045, -0.11, 0.17, 2.6],
-      [Math.tan((42.2 * Math.PI) / 180), 0.0048, -0.16, 0.09, 2.4],
+      [Math.tan((37.6 * Math.PI) / 180), 0.0032, -0.17, 0.12, 3.6],
+      [Math.tan((39.8 * Math.PI) / 180), 0.0032, -0.11, 0.17, 3.6],
+      [Math.tan((42.2 * Math.PI) / 180), 0.0034, -0.16, 0.09, 3.3],
     ],
     panel: [0.856, 0.876, -0.078, -0.046, 3.0],
-    soft: 0.0016,
+    soft: 0.0012,
   };
 
   F74.Env = {
