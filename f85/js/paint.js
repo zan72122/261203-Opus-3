@@ -10,14 +10,15 @@
     const N = 256;
     const c = U.canvas(N, N), g = c.getContext('2d');
     const img = g.createImageData(N, N), d = img.data;
-    const n1 = U.makeNoise(11, 64), n2 = U.makeNoise(12, 32), n3 = U.makeNoise(13, 128);
-    const dark = U.hex('#46642a'), mid = U.hex('#5f7f37'), lite = U.hex('#86a04c'), dry = U.hex('#9a9a58');
+    const n1 = U.makeNoise(11, 16), n2 = U.makeNoise(12, 32), n3 = U.makeNoise(13, 128), n4 = U.makeNoise(14, 8);
+    const dark = U.hex('#4a6131'), mid = U.hex('#647a3f'), lite = U.hex('#879a55'), dry = U.hex('#a19c68');
     for (let y = 0; y < N; y++) {
       for (let x = 0; x < N; x++) {
         const a = n1((x / N) * 16, (y / N) * 16) * 0.5 + n2((x / N) * 32, (y / N) * 32) * 0.3 + n3((x / N) * 128, (y / N) * 128) * 0.35;
-        let col = a < 0.55 ? U.mixc(dark, mid, a / 0.55) : U.mixc(mid, lite, (a - 0.55) / 0.6);
-        const dd = n2((x / N) * 8 + 3.1, (y / N) * 8 + 1.7);
-        if (dd > 0.62) col = U.mixc(col, dry, (dd - 0.62) * 1.4);
+        const aa = 0.5 + (a - 0.55) * 0.75;
+        let col = aa < 0.5 ? U.mixc(dark, mid, aa / 0.5) : U.mixc(mid, lite, (aa - 0.5) / 0.5);
+        const dd = n4((x / N) * 8, (y / N) * 8);
+        col = U.mixc(col, dry, Math.max(0, dd - 0.5) * 0.25);
         const i = (y * N + x) * 4;
         d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = 255;
       }
@@ -41,7 +42,7 @@
         const px = (x + 0.5) / N * 2 - 1, py = (y + 0.5) / N * 2 - 1;
         const r = Math.hypot(px, py);
         const ang = Math.atan2(py, px);
-        const edge = 0.86 + 0.1 * nz(Math.cos(ang) * 3 + 5, Math.sin(ang) * 3 + 5) + 0.05 * nz2(px * 9, py * 9);
+        const edge = 0.8 + 0.16 * nz(Math.cos(ang) * 3 + 5, Math.sin(ang) * 3 + 5) + 0.08 * nz2(px * 7, py * 7);
         if (r > edge + 0.04) continue;
         const rr = Math.min(0.999, r / edge);
         const nzv = Math.sqrt(1 - rr * rr);
@@ -103,17 +104,45 @@
     // 積雲：高度一定の雲を投影して描く
     const r = U.rng(4242);
     const clouds = [];
-    for (let k = 0; k < 70; k++) {
-      const dist = 0.35 + Math.pow(r(), 1.6) * 14; // 雲の高さを1とした水平距離
-      clouds.push({ dist, u: r() * PW, sz: 0.45 + r() * 0.7, seed: (r() * 1e6) | 0 });
+    for (let k = 0; k < 46; k++) {
+      const dist = 0.5 + Math.pow(r(), 0.9) * 13; // 雲の高さを1とした水平距離
+      clouds.push({ dist, u: r() * PW, sz: 0.55 + r() * 0.8, seed: (r() * 1e6) | 0 });
     }
     clouds.sort((a, b) => b.dist - a.dist);
+    const tmpC = U.canvas(512, 256), tg = tmpC.getContext('2d');
     for (const cl of clouds) {
       const el = Math.atan(1 / cl.dist);
       const y0 = PH * (1 - el / (Math.PI / 2));
       const scale = (P.PK / Math.hypot(1, cl.dist)) * cl.sz; // 世界1単位→px
       const squash = 0.35 + 0.65 * Math.sin(el);
-      drawCumulus(g, cl.u, y0, scale, squash, cl.seed, PW, U.smooth(0.25, 1.0, el));
+      // 小さく描いてから拡大すると、ふちがやわらかくなる
+      const bw = scale * 5.2, bh = scale * 2.4 * squash + 4;
+      const ds = Math.min(0.42, 510 / bw, 254 / bh);
+      const cw = Math.min(512, Math.ceil(bw * ds)), ch = Math.min(256, Math.ceil(bh * ds));
+      tg.setTransform(1, 0, 0, 1, 0, 0);
+      tg.clearRect(0, 0, cw + 2, ch + 2);
+      tg.setTransform(ds, 0, 0, ds, 0, 0);
+      drawCumulus(tg, bw / 2, bh - scale * 0.5 * squash - 2, scale, squash, cl.seed, 1e9, U.smooth(0.25, 1.0, el));
+      for (const off of [-PW, 0, PW]) {
+        const x = cl.u + off - bw / 2;
+        if (x + bw < 0 || x > PW) continue;
+        g.drawImage(tmpC, 0, 0, cw, ch, x, y0 - bh + scale * 0.5 * squash + 2, bw, bh);
+      }
+    }
+    // 地平近くの薄いすじ雲
+    for (let k = 0; k < 14; k++) {
+      const el = (1.5 + r() * 7) * Math.PI / 180;
+      const y = PH * (1 - el / (Math.PI / 2));
+      const x = r() * PW, ww = 120 + r() * 260, hh = 3 + r() * 5;
+      for (const off of [-PW, 0, PW]) {
+        const gr = g.createRadialGradient(x + off, y, 0, x + off, y, ww);
+        gr.addColorStop(0, 'rgba(250,250,255,0.35)');
+        gr.addColorStop(1, 'rgba(250,250,255,0)');
+        g.fillStyle = gr;
+        g.save(); g.translate(x + off, y); g.scale(1, hh / ww); g.translate(-(x + off), -y);
+        g.beginPath(); g.arc(x + off, y, ww, 0, Math.PI * 2); g.fill();
+        g.restore();
+      }
     }
     // 遠い山なみと森の帯（地平線）
     const rm = U.rng(77);
@@ -140,40 +169,45 @@
     return c;
   }
 
+  // ふわっとした積雲：やわらかい玉をたくさん重ねる（上は白く、下は青灰色）
   function drawCumulus(g, u, y0, sc, squash, seed, PW, lit) {
     const r = U.rng(seed);
-    const w = 3.2 * sc, hgt = 1.3 * sc;
+    const w = (2.2 + r() * 2.2) * sc, hgt = (0.7 + r() * 0.9) * sc;
     const puffs = [];
-    const m = 9 + ((r() * 8) | 0);
+    const m = 26 + ((r() * 18) | 0);
     for (let k = 0; k < m; k++) {
-      const t = (k / (m - 1)) - 0.5;
-      const px = t * w + (r() - 0.5) * w * 0.15;
-      const top = (1 - Math.abs(t) * 1.6) * hgt * (0.6 + r() * 0.6);
-      const rad = (0.28 + r() * 0.3) * sc * (1 - Math.abs(t) * 0.7);
-      puffs.push([px, -Math.max(0, top) * squash, rad]);
+      const t = r() * 2 - 1;
+      const env = Math.sqrt(Math.max(0, 1 - t * t));
+      const py = -Math.pow(r(), 0.8) * hgt * env;
+      const rad = (0.12 + r() * 0.17) * sc * (0.55 + 0.45 * env);
+      puffs.push([t * w * 0.5, py, rad]);
     }
+    puffs.sort((a, b) => a[1] - b[1]);
     for (const off of [-PW, 0, PW]) {
       const cx = u + off;
-      if (cx + w < 0 || cx - w > PW) continue;
-      // 影側（下）
-      for (const [px, py, rad] of puffs) {
-        const x = cx + px, y = y0 + py * 0.6 + rad * 0.25 * squash;
-        g.fillStyle = `rgba(${150 + 40 * lit | 0},${165 + 35 * lit | 0},${190 + 25 * lit | 0},0.55)`;
-        g.beginPath(); g.ellipse(x, y, rad, rad * squash, 0, 0, Math.PI * 2); g.fill();
+      if (cx + w < -50 || cx - w > PW + 50) continue;
+      // 雲底の影
+      for (let k = puffs.length - 1; k >= 0; k--) {
+        const [px, py, rad] = puffs[k];
+        const x = cx + px, y = y0 + py * squash + rad * 0.35 * squash;
+        const gr = g.createRadialGradient(x, y, 0, x, y, rad * 1.1);
+        gr.addColorStop(0, `rgba(${150 + 30 * lit | 0},${162 + 28 * lit | 0},${186 + 20 * lit | 0},0.55)`);
+        gr.addColorStop(1, 'rgba(160,172,195,0)');
+        g.fillStyle = gr;
+        g.beginPath(); g.ellipse(x, y, rad * 1.1, rad * 1.1 * squash, 0, 0, Math.PI * 2); g.fill();
       }
-      // 光の当たる上側
+      // 光の当たるふくらみ
       for (const [px, py, rad] of puffs) {
-        const x = cx + px, y = y0 + py - rad * 0.12 * squash;
-        const gr = g.createRadialGradient(x - rad * 0.2, y - rad * 0.35 * squash, rad * 0.1, x, y, rad);
-        gr.addColorStop(0, 'rgba(255,255,255,0.95)');
-        gr.addColorStop(0.7, 'rgba(244,247,252,0.85)');
-        gr.addColorStop(1, 'rgba(225,233,245,0)');
+        const x = cx + px, y = y0 + py * squash - rad * 0.15 * squash;
+        const hgtN = U.clamp(-py / (hgt + 1e-6), 0, 1);
+        const wv = 225 + 30 * hgtN;
+        const gr = g.createRadialGradient(x - rad * 0.15, y - rad * 0.3 * squash, 0, x, y, rad);
+        gr.addColorStop(0, `rgba(${wv | 0},${wv | 0},${Math.min(255, wv + 6) | 0},0.9)`);
+        gr.addColorStop(0.6, `rgba(${wv - 12 | 0},${wv - 8 | 0},${wv | 0},0.55)`);
+        gr.addColorStop(1, `rgba(${wv - 25 | 0},${wv - 18 | 0},${wv - 5 | 0},0)`);
         g.fillStyle = gr;
         g.beginPath(); g.ellipse(x, y, rad, rad * squash, 0, 0, Math.PI * 2); g.fill();
       }
-      // 平らな雲底
-      g.fillStyle = 'rgba(170,185,205,0.35)';
-      g.beginPath(); g.ellipse(cx, y0 + 0.12 * sc * squash, w * 0.42, 0.12 * sc * squash, 0, 0, Math.PI * 2); g.fill();
     }
   }
 
@@ -236,6 +270,15 @@
       for (const p of paths) strokePath(g, p, 0, p.n - 1, 3);
     }
     g.globalAlpha = 1;
+    const pat2 = g.createPattern(P.grass, 'repeat');
+    if (pat2.setTransform) {
+      pat2.setTransform(new DOMMatrix().rotate(37).scale(1.37));
+      g.globalAlpha = 0.33;
+      g.strokeStyle = pat2;
+      g.lineWidth = 660;
+      for (const p of paths) strokePath(g, p, 0, p.n - 1, 3);
+      g.globalAlpha = 1;
+    }
     // 大きなムラ
     const r = U.rng(9);
     const b = W.base;

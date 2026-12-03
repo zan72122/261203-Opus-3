@@ -9,7 +9,7 @@
     edge: U.hex('#8a8862'), sh: U.hex('#5e7a62'), dp: U.hex('#35564f'),
     medge: U.hex('#9c8a62'), msh: U.hex('#8a7752'), mdp: U.hex('#6f5f43'),
     ledge: U.hex('#5e7a64'), lsh: U.hex('#3f6070'), ldp: U.hex('#27445a'),
-    sand: U.hex('#c9b68c'), veg: U.hex('#6f8a46'), mud: U.hex('#5d5238'), wet: U.hex('#34402a'),
+    sand: U.hex('#c9b68c'), silt: U.hex('#9d9670'), veg: U.hex('#6b8442'), mud: U.hex('#5d5238'), wet: U.hex('#34402a'),
     flood: U.hex('#8d7c55'),
   };
   Rv.C = C;
@@ -111,6 +111,21 @@
 
   Rv.width = (st) => W.W0 + W.WFLOOD * st.W;
 
+  // さざなみタイル（明暗のまだら・透明）
+  Rv.initPattern = function (g) {
+    const N = 128, c = U.canvas(N, N), x = c.getContext('2d');
+    const img = x.createImageData(N, N), d = img.data;
+    const n1 = U.makeNoise(41, 16), n2 = U.makeNoise(42, 32);
+    for (let y = 0; y < N; y++) for (let i = 0; i < N; i++) {
+      const v = n1((i / N) * 16, (y / N) * 16) * 0.6 + n2((i / N) * 32, (y / N) * 32) * 0.4;
+      const k = (y * N + i) * 4;
+      const l = v > 0.5 ? 255 : 0;
+      d[k] = l; d[k + 1] = l; d[k + 2] = l; d[k + 3] = Math.min(255, Math.abs(v - 0.5) * 2 * 70);
+    }
+    x.putImageData(img, 0, 0);
+    Rv.wpat = g.createPattern(c, 'repeat');
+  };
+
   // 帯（川の各層）を作る：f=川幅に掛ける係数, ex=足す幅, deep=深み側へずらす
   function layer(name, w, bw, c, f, ex, deep) {
     const key = name + '|' + w.toFixed(2) + '|' + bw.toFixed(2) + '|' + c.toFixed(3);
@@ -119,6 +134,20 @@
     const p = W.cur, S = W.S;
     const ox = deep ? G.ox : null, oy = deep ? G.oy : null;
     const hl = (i) => (w * f * W.kl[i] + ex) / 2, hr = (i) => (w * f * W.kr[i] + ex) / 2;
+    if (name === 'full') {
+      L = { F: ribbon(p, 0, p.n - 1, hl, hr) };
+      G.cache.set(key, L);
+      return L;
+    }
+    if (name === 'post') {
+      const R = W.getPostRoute(), nU = W.iU, nS = W.S.n;
+      const map = (i) => (i <= nU ? i : i < nU + nS - 1 ? -1 : i - nU - nS + 1 + W.iD);
+      const fl = (i) => { const j = map(i); return j < 0 ? w / 2 : (w * W.kl[j]) / 2; };
+      const fr = (i) => { const j = map(i); return j < 0 ? w / 2 : (w * W.kr[j]) / 2; };
+      L = { P: ribbon(R, 0, R.n - 1, fl, fr) };
+      G.cache.set(key, L);
+      return L;
+    }
     L = { A: ribbon(p, 0, W.iU, hl, hr, ox, oy), B: ribbon(p, W.iD, p.n - 1, hl, hr, ox, oy) };
     if (c > 0.001) {
       const tl = (i) => hl(i) * W.taper(i, c), tr = (i) => hr(i) * W.taper(i, c);
@@ -128,6 +157,8 @@
       const sh = (i) => (bw * f + ex * U.clamp(bw / 20, 0, 1)) / 2 * (0.94 + 0.06 * Math.sin(i * 0.4));
       L.S = ribbon(S, 0, S.n - 1, sh, sh, deep ? G.sx : null, deep ? G.sy : null);
     }
+    L.M = new Path2D(); L.M.addPath(L.A); L.M.addPath(L.B); if (L.S) L.M.addPath(L.S);
+    L.all = new Path2D(); L.all.addPath(L.M); L.all.addPath(L.L);
     if (G.cache.size > 80) G.cache.clear();
     G.cache.set(key, L);
     return L;
@@ -145,10 +176,8 @@
     const fillL = (Ly, style, alpha, lakeStyle) => {
       g.globalAlpha = alpha === undefined ? 1 : alpha;
       g.fillStyle = style;
-      g.fill(Ly.A); g.fill(Ly.B);
-      if (Ly.S) g.fill(Ly.S);
-      if (lakeStyle) g.fillStyle = lakeStyle;
-      g.fill(Ly.L);
+      if (lakeStyle) { g.fill(Ly.M); g.fillStyle = lakeStyle; g.fill(Ly.L); }
+      else g.fill(Ly.all);
       g.globalAlpha = 1;
     };
     // 0) 氾濫：野原にあふれた濁り水
@@ -157,12 +186,16 @@
       for (const [ex, a] of [[22 + 80 * st.W, 0.22], [12 + 44 * st.W, 0.3]]) {
         g.globalAlpha = a * st.W;
         g.lineWidth = w + ex;
-        g.stroke(G.A); g.stroke(G.B); g.stroke(G.L);
+        g.beginPath();
+        const p = W.cur;
+        g.moveTo(p.x[0], p.y[0]);
+        for (let i = 2; i < p.n; i += 2) g.lineTo(p.x[i], p.y[i]);
+        g.stroke();
         if (bw > 0) { g.lineWidth = bw + ex; g.stroke(G.S); }
       }
       g.globalAlpha = 1;
     }
-    // 1) 岸（湿った土と影）
+    // 1) 岸（湿った土）
     fillL(layer('wet', w, bw, c, 1, 10, false), U.css(C.wet), 0.35);
     fillL(layer('mud', w, bw, c, 1, 3, false), U.css(C.mud), 0.55);
     // 2) 砂州
@@ -170,8 +203,8 @@
     g.fill(G.bars);
     // 3) 栓：砂がたまり、やがて草が生える
     if (lakeMode) {
-      const col = U.mixc(C.sand, C.veg, st.veg);
-      g.strokeStyle = U.css(col, Math.min(1, c * 1.6));
+      const col = U.mixc(C.silt, C.veg, st.veg);
+      g.strokeStyle = U.css(col, Math.min(0.9, c * 1.4));
       g.lineWidth = w * 1.05 + 6;
       g.stroke(G.plug); g.stroke(G.plug2);
       if (st.veg > 0) {
@@ -186,37 +219,49 @@
     const m = st.mud, cl = st.calm;
     const re = U.mixc(C.edge, C.medge, m), rs = U.mixc(C.sh, C.msh, m), rd = U.mixc(C.dp, C.mdp, m);
     const le = U.mixc(re, C.ledge, cl), ls = U.mixc(rs, C.lsh, cl), ld = U.mixc(rd, C.ldp, cl);
-    fillL(layer('w0', w, bw, c, 1, 0, false), U.css(re), 1, U.css(le));
-    fillL(layer('w1', w, bw, c, 0.8, 0, false), U.css(rs), 1, U.css(ls));
-    fillL(layer('w2', w, bw, c, 0.5, 0, true), U.css(rd), 0.7, U.css(ld));
-    fillL(layer('w3', w, bw, c, 0.26, 0, true), U.css(rd), 0.5, U.css(ld));
-    const lakeRib = lakeMode ? layer('w0', w, bw, c, 1, 0, false).L : null;
-    // 岸の影：水面を少しずらして重ならない所を暗く
-    {
-      const a = layer('w0', w, bw, c, 1, 0, false);
-      const all = new Path2D();
-      all.addPath(a.A); all.addPath(a.B); all.addPath(a.L); if (a.S) all.addPath(a.S);
-      g.save();
-      g.clip(all);
-      const sh = new Path2D();
-      sh.rect(-4000, -4000, 9000, 9000);
-      sh.addPath(all, new DOMMatrix([1, 0, 0, 1, 2.6, -4]));
-      g.fillStyle = 'rgba(15,28,18,0.32)';
-      g.fill(sh, 'evenodd');
-      const hi = new Path2D();
-      hi.rect(-4000, -4000, 9000, 9000);
-      hi.addPath(all, new DOMMatrix([1, 0, 0, 1, -1.2, 1.8]));
-      g.fillStyle = 'rgba(225,230,200,0.22)';
-      g.fill(hi, 'evenodd');
-      g.restore();
+    const lk = lakeMode;
+    fillL(layer('w0', w, bw, c, 1, 0, false), U.css(re), 1, lk ? U.css(le) : null);
+    fillL(layer('w1', w, bw, c, 0.8, 0, false), U.css(rs), 1, lk ? U.css(ls) : null);
+    fillL(layer('w2', w, bw, c, 0.5, 0, true), U.css(U.mixc(rs, rd, 0.7)), 1, lk ? U.css(U.mixc(ls, ld, 0.7)) : null);
+    fillL(layer('w3', w, bw, c, 0.26, 0, true), U.css(U.mixc(rs, rd, 0.85)), 1, lk ? U.css(U.mixc(ls, ld, 0.88)) : null);
+    const top = layer('w0', w, bw, c, 1, 0, false);
+    const lakeRib = lakeMode ? top.L : null;
+    // 水面のさざなみの質感
+    if (Rv.wpat && !(opt && opt.tex)) {
+      const t = performance.now() / 1000;
+      if (Rv.wpat.setTransform) Rv.wpat.setTransform(new DOMMatrix([0.5, 0, 0, 0.5, (t * 7) % 64, (t * 2) % 64]));
+      g.globalAlpha = 0.28 * (1 - st.mud);
+      g.fillStyle = Rv.wpat;
+      g.fill(lakeMode ? top.M : top.all);
+      if (lakeMode) { g.globalAlpha = 0.5 * (1 - st.calm); g.fill(top.L); }
+      g.globalAlpha = 1;
+    }
+    // 岸の影：水面を少しずらして重ならない所を暗く（形がかんたんな時だけ）
+    const sa = (1 - U.smooth(0, 0.1, st.b)) + U.smooth(0.9, 1, c);
+    if (sa > 0.01) {
+      const groups = lakeMode ? [layer('post', w, 0, 0, 1, 0, false).P, top.L] : [layer('full', w, 0, 0, 1, 0, false).F];
+      for (const grp of groups) {
+        g.save();
+        g.clip(grp);
+        const sh = new Path2D();
+        sh.rect(-4000, -4000, 9000, 9000);
+        sh.addPath(grp, new DOMMatrix([1, 0, 0, 1, 2.6, -4]));
+        g.fillStyle = `rgba(15,28,18,${(0.3 * sa).toFixed(3)})`;
+        g.fill(sh, 'evenodd');
+        const hi = new Path2D();
+        hi.rect(-4000, -4000, 9000, 9000);
+        hi.addPath(grp, new DOMMatrix([1, 0, 0, 1, -1.2, 1.8]));
+        g.fillStyle = `rgba(225,230,200,${(0.16 * sa).toFixed(3)})`;
+        g.fill(hi, 'evenodd');
+        g.restore();
+      }
     }
     // テクスチャ用：水面をくりぬいて空の映り込みを見せる
     if (opt && opt.tex) {
       g.globalCompositeOperation = 'destination-out';
-      const a = layer('w1', w, bw, c, 0.9, 0, false);
       g.fillStyle = '#000';
       g.globalAlpha = 0.4;
-      g.fill(a.A); g.fill(a.B); if (a.S) g.fill(a.S);
+      g.fill(layer('w1', w, bw, c, 0.9, 0, false).M);
       g.globalAlpha = 0.7;
       g.fill(layer('w0', w, bw, c, 1, -1, false).L);
       g.globalAlpha = 1;
@@ -231,8 +276,8 @@
     const S = W.S;
     const t = performance.now() / 1000;
     g.strokeStyle = U.css(U.mixc(C.edge, C.medge, st.mud), Math.min(1, st.riv * 1.4));
-    for (const [off, ph, wd] of [[-9, 0.3, 3.0], [1, 1.7, 4.4], [10, 3.1, 2.4]]) {
-      g.lineWidth = wd * (0.35 + st.riv);
+    for (const [off, ph, wd] of [[-10, 0.3, 4.5], [1, 1.7, 7], [11, 3.1, 4]]) {
+      g.lineWidth = wd * (0.3 + st.riv);
       g.beginPath();
       const i0 = Math.floor(S.n * 0.08), i1 = Math.ceil(S.n * 0.92);
       for (let i = i0; i <= i1; i += 2) {

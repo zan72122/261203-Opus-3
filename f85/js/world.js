@@ -29,7 +29,7 @@
   ];
 
   // 最終カメラ（低い視点）：湖の南側から北を見る
-  W.CAM_END = { x: 800, y: 1130, h: 34, th: 0.17 };
+  W.CAM_END = { x: 790, y: 1010, h: 22, th: 0.12 };
 
   function nearestIdx(p, pt) {
     let bi = 0, bd = 1e18;
@@ -189,16 +189,16 @@
       const t = { x, y, sp: [], kind };
       const v = (r() * 6) | 0;
       if (kind === 'poplar') {
-        const rr = 5 + r() * 1.5, h = 5 + r() * 2;
-        for (let k = 0; k < 4; k++) t.sp.push({ dx: (r() - 0.5) * 1.5, dy: (r() - 0.5) * 1.5, z: h + rr * 0.8 + k * rr * 1.25, r: rr * (1 - k * 0.12), v });
+        const rr = 4.6 + r() * 1.5, h = 4 + r() * 2;
+        for (let k = 0; k < 6; k++) t.sp.push({ dx: (r() - 0.5) * 1.2, dy: (r() - 0.5) * 1.2, z: h + rr * 0.8 + k * rr * 0.72, r: rr * (1 - k * 0.11), v });
         t.trunk = h + rr;
       } else {
-        const rr = 7 + r() * 5, h = 5 + r() * 4;
-        t.sp.push({ dx: 0, dy: 0, z: h + rr * 0.85, r: rr, v });
-        const m = 2 + ((r() * 3) | 0);
+        const rr = 6 + r() * 7, h = 4 + r() * 5;
+        t.sp.push({ dx: 0, dy: 0, z: h + rr * 0.85, r: rr * 0.85, v });
+        const m = 4 + ((r() * 4) | 0);
         for (let k = 0; k < m; k++) {
-          const a = r() * Math.PI * 2;
-          t.sp.push({ dx: Math.cos(a) * rr * 0.55, dy: Math.sin(a) * rr * 0.55, z: h + rr * (0.5 + r() * 0.7), r: rr * (0.55 + r() * 0.2), v: (v + (r() < 0.5 ? 1 : 0)) % 6 });
+          const a = r() * Math.PI * 2, d = rr * (0.45 + r() * 0.4);
+          t.sp.push({ dx: Math.cos(a) * d, dy: Math.sin(a) * d, z: h + rr * (0.45 + r() * 0.9), r: rr * (0.45 + r() * 0.25), v: (v + (r() < 0.5 ? 1 : 0)) % 6 });
         }
         t.trunk = h + rr * 0.5;
       }

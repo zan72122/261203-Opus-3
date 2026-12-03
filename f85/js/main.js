@@ -40,7 +40,7 @@
     st.b = sm(T.BREACH[0], T.BREACH[1], tau);
     st.c = sm(T.SEAL[0], T.SEAL[1], tau);
     st.calm = sm(T.CALM[0], T.CALM[1], tau);
-    st.veg = sm(T.VEG[0], T.VEG[1], tau) * 0.8;
+    st.veg = sm(T.SEAL[1] - 3, T.VEG[1], tau) * 0.85;
     st.mud = sm(8, 20, tau) * (1 - sm(36, 50, tau));
     const rainAuto = sm(T.RAIN0, T.RAIN0 + 5, tau) * (1 - sm(T.CLEAR[0] - 1, T.CLEAR[0] + 3, tau));
     let cl = 0;
@@ -114,7 +114,7 @@
     const pre = W.cur, L = pre.s[pre.n - 1];
     const sU = pre.s[W.iU], sD = pre.s[W.iD];
     const post = st.b > 0 ? W.getPostRoute() : null;
-    const v0 = 16 + 48 * st.W;
+    const v0 = 16 + 55 * st.W;
     for (const q of sim.parts) {
       const prev = q.d;
       let f = 1;
@@ -319,6 +319,7 @@
   // ---------- 起動 ----------
   P.init();
   W.build();
+  Rv.initPattern(ctx);
   initParticles();
   resize();
   if (F85.PV) F85.PV.init();

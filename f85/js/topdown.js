@@ -101,8 +101,8 @@
     }
     x0 -= 60; y0 -= 60; x1 += 60; y1 += 60;
     const drift = (time * 6) % P.PW;
-    const sw = 900, sh = 320;
-    ctx.globalAlpha = 0.55 * st.calm;
+    const sw = 520, sh = 420;
+    ctx.globalAlpha = 0.6 * st.calm;
     const sx = drift;
     if (sx + sw <= P.PW) ctx.drawImage(P.pano, sx, 0, sw, sh, x0, y0, x1 - x0, y1 - y0);
     else {
@@ -123,8 +123,8 @@
     ctx.lineCap = 'round';
     const pre = W.cur;
     const post = sim.postOn ? W.getPostRoute() : null;
-    ctx.lineWidth = 1.1;
-    ctx.strokeStyle = st.mud > 0.4 ? 'rgba(225,210,175,0.22)' : 'rgba(205,222,215,0.16)';
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = `rgba(${st.mud > 0.4 ? '228,214,180' : '205,222,215'},${(0.09 + 0.16 * st.W).toFixed(3)})`;
     ctx.beginPath();
     for (const q of sim.parts) {
       if (q.a <= 0.02) continue;
@@ -133,7 +133,7 @@
       const i = tmp.i;
       const hw = (q.post && i > W.iU && i < W.iU + W.S.n ? w * 0.5 : w * 0.5) * q.lat;
       const x = tmp.x + route.nx[i] * hw, y = tmp.y + route.ny[i] * hw;
-      const L = q.len;
+      const L = q.len * 2.2;
       ctx.moveTo(x - tmp.tx * L, y - tmp.ty * L);
       ctx.lineTo(x, y);
     }
@@ -172,19 +172,28 @@
 
   function drawTrail(ctx, st, tr) {
     const p = W.cur;
-    const s0 = p.s[W.iU] + W.SEAL + 30, s1 = p.s[W.iD] - W.SEAL - 30;
-    for (let j = 0; j < 14; j++) {
-      const u = tr - j * 0.025;
-      if (u < 0 || u > 1) continue;
-      U.at(p, s0 + (s1 - s0) * u, tmp);
-      const a = (1 - j / 14) * Math.min(1, (1.4 - tr) * 3);
-      const r = 26 * (1 - j / 20);
-      const gr = ctx.createRadialGradient(tmp.x, tmp.y, 0, tmp.x, tmp.y, r);
-      gr.addColorStop(0, `rgba(255,255,235,${(0.75 * a).toFixed(3)})`);
-      gr.addColorStop(1, 'rgba(255,255,235,0)');
-      ctx.fillStyle = gr;
-      ctx.fillRect(tmp.x - r, tmp.y - r, r * 2, r * 2);
+    const s0 = p.s[W.iU] + W.SEAL + 60, s1 = p.s[W.iD] - W.SEAL - 60;
+    const fade = Math.min(1, (1.4 - tr) * 2.5) * Math.min(1, tr * 4);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+    for (let j = 0; j < 24; j++) {
+      const u0 = tr - j * 0.012, u1 = u0 + 0.014;
+      if (u1 < 0 || u0 > 1) continue;
+      const a = (1 - j / 24) * fade;
+      ctx.beginPath();
+      for (let k = 0; k <= 3; k++) {
+        U.at(p, s0 + (s1 - s0) * U.clamp(u0 + (u1 - u0) * (k / 3), 0, 1), tmp);
+        if (k === 0) ctx.moveTo(tmp.x, tmp.y); else ctx.lineTo(tmp.x, tmp.y);
+      }
+      ctx.strokeStyle = `rgba(255,250,225,${(0.06 * a).toFixed(3)})`;
+      ctx.lineWidth = 30;
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(255,255,240,${(0.1 * a).toFixed(3)})`;
+      ctx.lineWidth = 10;
+      ctx.stroke();
     }
+    ctx.restore();
   }
 
   function drawTrees(ctx, time) {
