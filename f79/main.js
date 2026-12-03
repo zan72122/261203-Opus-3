@@ -44,6 +44,7 @@ const LX = PX1 - PX0;
 // movable floor: depth below the deck at the left (x=PX0) and right (x=PX1) jack.  Stops on a grid.
 const LEVELS = [0.025, 0.42, 0.815, 1.21, 1.605, 2.0, 2.395, 2.79];
 const F_TOP = LEVELS[0], F_BOT = LEVELS[LEVELS.length - 1];
+const F_RAMP = -0.75;       // while tilting up, the leading (right) end may lift out of the pool: a slide
 const GUT_RATE = 0.15;      // what the overflow gutter swallows (m of pool depth / s)
 const HOSE_RATE = 0.085;    // per strength unit
 const DRAIN_RATE = 0.11;
@@ -533,6 +534,12 @@ const pool = {
 function setFloor() { pool.fb = (pool.Fr - pool.Fl) / LX; pool.fa = pool.Fl - pool.fb * PX0; }
 function floorAt(x) { return pool.fa + pool.fb * x; }
 // water surface depth below the deck for the current volume (negative = too much water)
+function volumeAt(L) {
+  const Fl = pool.Fl, Fr = pool.Fr, lo = Math.min(Fl, Fr), hi = Math.max(Fl, Fr);
+  if (L <= lo) return (Fl + Fr) / 2 - L;
+  if (L >= hi) return 0;
+  return (hi - L) * (hi - L) / (2 * Math.max(1e-6, hi - lo));
+}
 function solveLevel() {
   const Fl = pool.Fl, Fr = pool.Fr, lo = Math.min(Fl, Fr), hi = Math.max(Fl, Fr), mean = (Fl + Fr) / 2;
   if (pool.V >= mean - lo) return mean - pool.V;
@@ -1302,7 +1309,7 @@ const ducks = [];
 const DUCK_MAX = 6;
 let ducksHome = DUCK_MAX;
 function newDuck() {
-  return { kind: 'duck', x: 0, z: 0, y: 0, vx: 0, vz: 0, vy: 0, r: 0.16, draft: 0.05, rest: 0.0, lift: 0.0, face: 1, tilt: 0,
+  return { kind: 'duck', x: 0, z: 0, y: 0, vx: 0, vz: 0, vy: 0, r: 0.19, draft: 0.05, rest: 0.0, lift: 0.0, face: 1, tilt: 0,
     state: 'air', t: 0, wy: 0, ph: Math.random() * TAU, dunk: 0, beached: false, slideV: 0, hop: 0 };
 }
 const bob = { x: DRX + 0.35, z: DRZ - 0.15, y: 0, vx: 0, vz: 0, pop: 0 };
@@ -1453,7 +1460,7 @@ function drawRing(g, o) {
 }
 function drawDuck(g, o) {
   const p = proj(o.x, o.y, o.z); if (p[2] < 0.3) return;
-  const s = cam.f * 0.3 / p[2];
+  const s = cam.f * 0.36 / p[2];
   const hop = o.hop > 0 ? Math.sin(o.hop / 0.4 * Math.PI) * s * 0.4 : 0;
   g.save(); g.translate(p[0], p[1]);
   g.fillStyle = o.state === 'swim' && !o.beached ? 'rgba(10,45,75,0.22)' : 'rgba(30,40,45,0.2)';
@@ -1615,9 +1622,10 @@ function cmdMove(dir) {
   const quick = mach.taps.length && now - mach.taps[mach.taps.length - 1] < 0.5;
   mach.taps.push(now);
   if (tapCount() >= 9) { stallMachine(); return; }          // hammering the button: the motor overheats
-  if (dir < 0 ? Math.min(pool.Tl, pool.Tr) <= F_TOP + 0.01 : Math.max(pool.Tl, pool.Tr) >= F_BOT - 0.01) { strain(1.15); return; }
+  if (dir < 0 ? Math.max(pool.Tl, pool.Tr) <= F_TOP + 0.01 : Math.min(pool.Tl, pool.Tr) >= F_BOT - 0.01) { strain(1.15); return; }
   mach.sp = quick ? Math.min(0.34, Math.max(mach.sp, 0.14) + 0.06) : 0.12;
-  const t = dir < 0 ? levelUp(Math.min(pool.Tl, pool.Tr)) : levelDown(Math.max(pool.Tl, pool.Tr));
+  // a leaning floor straightens out toward the next stop
+  const t = dir < 0 ? levelUp(Math.max(pool.Tl, pool.Tr)) : levelDown(Math.min(pool.Tl, pool.Tr));
   pool.Tl = pool.Tr = t; noteDir(dir);
   approach.cmds++;
 }
@@ -1627,8 +1635,9 @@ function holdEnd() {
   const dir = mach.hold; mach.hold = 0;
   if (mach.stall) return;
   // finish at the next stop in the direction of travel
-  if (dir < 0) pool.Tl = pool.Tr = Math.max(F_TOP, levelUp(pool.Fr + 0.031));
-  else pool.Tl = pool.Tr = Math.min(F_BOT, levelDown(pool.Fl - 0.031));
+  const m = meanFloor();
+  if (dir < 0) pool.Tl = pool.Tr = Math.max(F_TOP, levelUp(m + 0.031));
+  else pool.Tl = pool.Tr = Math.min(F_BOT, levelDown(m - 0.031));
 }
 function cmdStop() {
   userCmd(); mach.press.stop = 0.3; mach.used.stop++;
@@ -1691,23 +1700,23 @@ function updateMachine(dt) {
   }
   if (mach.hold && !mach.stall) {
     mach.holdT += dt;
-    pool.Tl = pool.Tr = mach.hold < 0 ? F_TOP : F_BOT;
-    mach.sp = Math.min(0.3, 0.14 + mach.holdT * 0.06);
-    const atLim = mach.hold < 0 ? Math.max(pool.Fr, pool.Fl) <= F_TOP + 0.005 : Math.min(pool.Fl, pool.Fr) >= F_BOT - 0.005;
+    if (mach.hold < 0) { pool.Tl = F_TOP; pool.Tr = F_RAMP; } else pool.Tl = pool.Tr = F_BOT;
+    mach.sp = Math.min(0.36, 0.16 + mach.holdT * 0.08);
+    const atLim = mach.hold < 0 ? pool.Fr <= F_RAMP + 0.005 && pool.Fl <= F_TOP + 0.005 : Math.min(pool.Fl, pool.Fr) >= F_BOT - 0.005;
     if (atLim) { mach.strain += dt * 1.6; mach.shake = Math.max(mach.shake, 0.1); if (Math.random() < dt * 4) puffs.push(newPuff(0.4)); if (mach.strain >= 3) stallMachine(); }
   }
   const lag = mach.hold ? 1.3 : st.autoOn ? 0.16 : 0.34;
   const sp = mach.sp;
   let wantR = 0, wantL = 0;
   const dR = pool.Tr - pool.Fr, dL = pool.Tl - pool.Fl;
-  if (Math.abs(dR) > 1e-4) wantR = Math.sign(dR) * Math.min(sp, Math.abs(dR) * 2.2 + 0.015);
+  if (Math.abs(dR) > 1e-4) wantR = Math.sign(dR) * Math.min(sp * (mach.hold < 0 ? 1.3 : 1), Math.abs(dR) * 2.2 + 0.015);
   if (Math.abs(dL) > 1e-4) wantL = Math.sign(dL) * Math.min(sp, Math.abs(dL) * 2.2 + 0.015);
   if (wantL < 0 && wantR < 0 && pool.Fl - pool.Fr < lag) wantL = 0;   // up: right jack first
   if (wantR > 0 && wantL > 0 && pool.Fl - pool.Fr < lag) wantR = 0;   // down: left jack first
   const kv = Math.min(1, dt * 4);
   pool.vr += (wantR - pool.vr) * kv; pool.vl += (wantL - pool.vl) * kv;
-  const mv = (F, T, v) => { let n = F + v * dt; if ((v > 0 && n > T && F <= T) || (v < 0 && n < T && F >= T)) n = T; return clamp(n, F_TOP, F_BOT); };
-  pool.Fr = mv(pool.Fr, pool.Tr, pool.vr); pool.Fl = mv(pool.Fl, pool.Tl, pool.vl);
+  const mv = (F, T, v, lo) => { let n = F + v * dt; if ((v > 0 && n > T && F <= T) || (v < 0 && n < T && F >= T)) n = T; return clamp(n, lo, F_BOT); };
+  pool.Fr = mv(pool.Fr, pool.Tr, pool.vr, F_RAMP); pool.Fl = mv(pool.Fl, pool.Tl, pool.vl, F_TOP);
   // the nut that popped out
   const b = mach.bolt;
   if (b) {
@@ -1745,12 +1754,14 @@ function updateWater(dt) {
   // drain
   if (pool.plug && pool.V > 0) pool.V = Math.max(0, pool.V - DRAIN_RATE * dt);
   // level: too much water goes into the gutter, and over the deck when the gutter can't keep up
-  let Ls = solveLevel(), spill = 0;
-  if (Ls < 0) {
-    const excess = -Ls; pool.V -= excess; Ls = 0;
+  let spill = 0;
+  const capV = volumeAt(0);
+  if (pool.V > capV) {
+    const excess = pool.V - capV; pool.V = capV;
     const cap = GUT_RATE * dt * smooth(0.2, 0.5, meanFloor());
     spill = Math.max(0, excess - cap);
   }
+  const Ls = Math.max(0, solveLevel());
   pool.Ls = Ls;
   if (spill > 0) addSpill(spill, 'rise');
   pool.spillRate += ((dt > 0 ? spill / dt : 0) - pool.spillRate) * Math.min(1, dt * 3);
@@ -1862,8 +1873,8 @@ function growPuddle(where, px, pz) {
     return;
   }
   const cand = puddles.filter(p => p.side === side && p.tr < 0.8);
-  if (cand.length && (Math.random() < 0.55 || puddles.length >= 24)) { const p = cand[(Math.random() * cand.length) | 0]; p.tr = Math.min(0.85, p.tr + 0.06); return; }
-  if (puddles.length >= 24) return;
+  if (cand.length && (Math.random() < 0.6 || puddles.length >= 14)) { const p = cand[(Math.random() * cand.length) | 0]; p.tr = Math.min(0.95, p.tr + 0.06); return; }
+  if (puddles.length >= 14) return;
   const q = deckSpot(side); if (!q) return;
   puddles.push(makePuddle(q[0], q[1], side));
 }
@@ -1929,7 +1940,7 @@ function basketTap() {
   if (dry) {
     // a dry high end: drop the duck at the top of the slide
     const hiRight = pool.Fr < pool.Fl;
-    const xw = PX0 + (pool.Ls - pool.fa - pool.fb * PX0) / (pool.fb * LX) * LX;  // where the floor meets the water
+    const xw = clamp((pool.Ls - pool.fa) / pool.fb, PX0, PX1);  // where the floor meets the water
     tx = hiRight ? clamp(xw + 1.5 + Math.random() * 2.5, xw + 0.6, PX1 - 0.6) : clamp(xw - 1.5 - Math.random() * 2.5, PX0 + 0.6, xw - 0.6);
     tz = 1.8 + Math.random() * 4;
   } else {
@@ -2142,7 +2153,7 @@ function drawSection(g) {
   g.beginPath(); g.moveTo(x0 - 1.0 * u, yTop); g.lineTo(x0, yTop); g.lineTo(x0, yBot); g.lineTo(x1, yBot); g.lineTo(x1, yTop); g.lineTo(x1 + 1.0 * u, yTop); g.stroke();
   // the movable floor
   g.strokeStyle = '#f4f7f7'; g.lineWidth = 0.9 * u; g.lineCap = 'round';
-  g.beginPath(); g.moveTo(XX(PX0) + 0.4 * u, DY(pool.Fl)); g.lineTo(XX(PX1) - 0.4 * u, DY(pool.Fr)); g.stroke();
+  g.beginPath(); g.moveTo(XX(PX0) + 0.4 * u, DY(Math.max(-0.5, pool.Fl))); g.lineTo(XX(PX1) - 0.4 * u, DY(Math.max(-0.5, pool.Fr))); g.stroke();
   // little float on the water
   if (pool.V > 0.004) {
     const fx = XX(PX0 + LX * 0.62);
@@ -2368,6 +2379,53 @@ function drawWhirl(g) {
     g.strokeStyle = `rgba(235,250,255,${(0.32 * w).toFixed(3)})`; g.lineWidth = 2; g.stroke();
   }
   g.restore();
+}
+// the end of the movable floor lifted out of the pool (a tiled slide)
+function drawRamp(g) {
+  if (Math.min(pool.Fl, pool.Fr) >= -0.004 || Math.abs(pool.fb) < 1e-5) return;
+  const fb = pool.fb, fa = pool.fa;
+  const x0 = clamp(-fa / fb, PX0, PX1), xe = fb < 0 ? PX1 : PX0, ye = -floorAt(xe);
+  const yAt = (x) => Math.max(0, -(fa + fb * x));
+  const lit = 0.72 + 0.28 * st.sunI;
+  const c = (r, g2, b) => `rgb(${Math.round(r * lit)},${Math.round(g2 * lit)},${Math.round(b * lit)})`;
+  // near edge of the plate (stainless), seen from the front
+  {
+    const pts = [];
+    for (let i = 0; i <= 8; i++) { const x = x0 + (xe - x0) * i / 8; pts.push([x, yAt(x), PZ0]); }
+    for (let i = 8; i >= 0; i--) { const x = x0 + (xe - x0) * i / 8; pts.push([x, Math.max(0, yAt(x) - 0.22), PZ0]); }
+    fillPoly3(g, pts, c(150, 160, 166));
+  }
+  // top face: wet near the water, dry higher up
+  const top = [[x0, 0, PZ0], [xe, ye, PZ0], [xe, ye, PZ1], [x0, 0, PZ1]];
+  const sp = projPoly(top); if (sp.length < 3) return;
+  const a = proj(x0, 0, 5), b = proj(xe, ye, 5);
+  const gr = g.createLinearGradient(a[0], a[1], b[0], b[1]);
+  gr.addColorStop(0, c(128, 178, 192)); gr.addColorStop(0.35, c(178, 214, 222)); gr.addColorStop(1, c(204, 230, 234));
+  pathPoly(g, sp); g.fillStyle = gr; g.fill();
+  g.save(); pathPoly(g, sp); g.clip();
+  const line = (p, q, col, w) => { const P = proj(p[0], p[1], p[2]), Q = proj(q[0], q[1], q[2]); if (P[2] < 0.2 || Q[2] < 0.2) return; g.strokeStyle = col; g.lineWidth = Math.max(0.6, cam.f * w / Math.min(P[2], Q[2])); g.beginPath(); g.moveTo(P[0], P[1]); g.lineTo(Q[0], Q[1]); g.stroke(); };
+  const xa = Math.min(x0, xe), xb = Math.max(x0, xe);
+  // tile grout (0.5 m) + panel seams (2 m × 2.5 m)
+  for (let x = Math.ceil(xa * 2) / 2; x < xb; x += 0.5) line([x, yAt(x), PZ0], [x, yAt(x), PZ1], (Math.abs(((x - PX0) / 2) % 1) < 0.01) ? 'rgba(70,95,105,0.45)' : 'rgba(120,150,160,0.28)', 0.012);
+  for (let z = 0.5; z < PZ1; z += 0.5) line([x0, 0, z], [xe, ye, z], (z % 2.5 < 0.01) ? 'rgba(70,95,105,0.45)' : 'rgba(120,150,160,0.28)', 0.012);
+  // lane lines with T ends
+  for (let i = 0; i < 4; i++) {
+    const z = LANE0 + i * LANE_P, la = Math.max(xa, PX0 + 2), lb = Math.min(xb, PX1 - 2);
+    if (lb > la) fillPoly3(g, [[la, yAt(la) + 0.002, z - LANE_HW], [lb, yAt(lb) + 0.002, z - LANE_HW], [lb, yAt(lb) + 0.002, z + LANE_HW], [la, yAt(la) + 0.002, z + LANE_HW]], 'rgba(22,44,104,0.85)');
+    const xt = PX1 - 2;
+    if (xt > xa && xt < xb) fillPoly3(g, [[xt - 0.125, yAt(xt) + 0.003, z - 0.5], [xt + 0.125, yAt(xt) + 0.003, z - 0.5], [xt + 0.125, yAt(xt) + 0.003, z + 0.5], [xt - 0.125, yAt(xt) + 0.003, z + 0.5]], 'rgba(22,44,104,0.85)');
+  }
+  // water running down the slide
+  g.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 22; i++) {
+    const z = 0.3 + ((i * 0.618) % 1) * 9.4, ph = (now * 0.6 + i * 0.37) % 1, x = xe + (x0 - xe) * ph;
+    line([x, yAt(x) + 0.004, z], [x + (x0 - xe) * 0.06, yAt(x + (x0 - xe) * 0.06) + 0.004, z], `rgba(220,245,255,${(0.35 * Math.sin(ph * Math.PI)).toFixed(3)})`, 0.02);
+  }
+  g.restore();
+  // stainless trim along the raised end
+  g.strokeStyle = 'rgba(235,240,242,0.9)'; g.lineWidth = 1.5;
+  const t1 = proj(xe, ye, PZ0), t2 = proj(xe, ye, PZ1), n1 = proj(x0, 0, PZ0);
+  g.beginPath(); g.moveTo(n1[0], n1[1]); g.lineTo(t1[0], t1[1]); g.lineTo(t2[0], t2[1]); g.stroke();
 }
 // sparkles in the world (glints) and on screen (sparks), steam puffs
 const glints = [], sparks = [], puffs = [];
@@ -2828,8 +2886,9 @@ function frame(tms) {
   ctx.drawImage(fgL, 0, 0);
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   drawSpillSheet(ctx);
+  drawRamp(ctx);
   // things inside the pool (clipped to the opening when the water is low)
-  const clip = pool.Ls > 0.1 || Math.min(pool.Fl, pool.Fr) > 0.6 && pool.V < 0.02;
+  const clip = (pool.Ls > 0.1 || pool.V < 0.02) && Math.min(pool.Fl, pool.Fr) > 0;
   ctx.save();
   if (clip && UI.hole.length > 2) { pathPoly(ctx, UI.hole); ctx.clip(); }
   drawBubbles(ctx, dt);
