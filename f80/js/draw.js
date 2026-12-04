@@ -338,26 +338,48 @@
     ctx.beginPath();
     ctx.arc(bxx, gz, 0.118, 0, Math.PI * 2);
     ctx.fill();
-    // lamp socket
+    // lamp socket (temperature lamp)
     ctx.fillStyle = '#9aa4ae';
     ctx.beginPath();
-    ctx.arc(0.12, gz + 0.06, 0.04, 0, Math.PI * 2);
+    ctx.arc(0.12, gz + 0.03, 0.075, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#4b535c';
+    ctx.beginPath();
+    ctx.arc(0.12, gz + 0.03, 0.062, 0, Math.PI * 2);
     ctx.fill();
     D.reset(ctx);
   };
 
   // dynamic panel parts: button (pressed 0..1, glow 0..1), gauge needle (0..1), lamp (0..1)
-  D.drawPanel = function (ctx, cam, btnPress, btnGlow, gauge, lamp, t) {
+  // lamp: null (off) or [r,g,b] 0..255 with brightness lampA
+  D.drawPanel = function (ctx, cam, btnPress, btnGlow, gauge, lamp, t, lampA) {
     const y0 = G.baseY0 - 0.002;
     D.onXZ(ctx, cam, y0);
     const gz = G.panelZ;
-    // lamp
-    const lg = ctx.createRadialGradient(0.12, gz + 0.06, 0.003, 0.12, gz + 0.06, 0.034);
-    lg.addColorStop(0, lamp > 0.05 ? '#fff4c0' : '#8a6a3a');
-    lg.addColorStop(1, lamp > 0.05 ? 'rgba(255,140,30,' + (0.6 + 0.4 * lamp) + ')' : '#4a3a26');
+    // temperature lamp
+    const lx = 0.12, lz = gz + 0.03;
+    const la = lamp ? (lampA === undefined ? 1 : lampA) : 0;
+    if (la > 0.02) {
+      const hg = ctx.createRadialGradient(lx, lz, 0.03, lx, lz, 0.2);
+      hg.addColorStop(0, css(lamp, 1, 0.45 * la));
+      hg.addColorStop(1, css(lamp, 1, 0));
+      ctx.fillStyle = hg;
+      ctx.beginPath();
+      ctx.arc(lx, lz, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const lg = ctx.createRadialGradient(lx - 0.015, lz + 0.02, 0.004, lx, lz, 0.058);
+    if (la > 0.02) {
+      lg.addColorStop(0, 'rgba(255,255,245,' + (0.4 + 0.6 * la) + ')');
+      lg.addColorStop(0.45, css(lamp, 0.6 + 0.5 * la));
+      lg.addColorStop(1, css(lamp, 0.35 + 0.3 * la));
+    } else {
+      lg.addColorStop(0, '#9a8f80');
+      lg.addColorStop(1, '#3e3a34');
+    }
     ctx.fillStyle = lg;
     ctx.beginPath();
-    ctx.arc(0.12, gz + 0.06, 0.032, 0, Math.PI * 2);
+    ctx.arc(lx, lz, 0.056, 0, Math.PI * 2);
     ctx.fill();
     // gauge needle
     const gx = G.gaugeX;
@@ -441,6 +463,7 @@
     for (const sx of [-1, 1]) box(ctx, cam, sx * px - 0.06, sx * px + 0.06, py - 0.05, py + 0.05, G.postTop - 0.02, G.postTop + 0.07, [60, 64, 70]);
   };
 
+  D.KNOBS = [[-1.05, -0.68], [1.05, -0.68], [-1.05, 0.0], [1.05, 0.0], [0, -0.68], [-0.5, 0.64], [0.5, 0.64]];
   // ------------------------------------------------------------------ clamp frame (dynamic)
   D.drawFrame = function (ctx, cam, fz, opt) {
     opt = opt || {};
@@ -498,9 +521,21 @@
     const e0 = cam.p(-X0, Y0, z1), e1 = cam.p(X0, Y0, z1);
     ctx.beginPath(); ctx.moveTo(e0[0], e0[1]); ctx.lineTo(e1[0], e1[1]); ctx.stroke();
     // clamp knobs at corners + mid
-    const knobs = [[-1.05, -0.68], [1.05, -0.68], [-1.05, 0.0], [1.05, 0.0], [0, -0.68], [-0.5, 0.64], [0.5, 0.64]];
-    for (const k of knobs) {
-      cylZ(ctx, cam, k[0], k[1], z1, z1 + 0.025, 0.028, [40, 42, 46]);
+    const knobs = D.KNOBS;
+    const lift = opt.knobLift || 0;
+    for (let i = 0; i < knobs.length; i++) {
+      if (i === opt.missing) {
+        // empty socket
+        const p = cam.p(knobs[i][0], knobs[i][1], z1 + 0.001);
+        ctx.fillStyle = 'rgba(30,32,36,0.55)';
+        ctx.beginPath();
+        ctx.ellipse(p[0], p[1], 0.014 * cam.s, 0.014 * cam.s * cam.sp, 0, 0, Math.PI * 2);
+        ctx.fill();
+        continue;
+      }
+      const k = knobs[i];
+      const zz = z1 + lift * (0.05 + 0.02 * ((i * 7) % 3));
+      cylZ(ctx, cam, k[0], k[1], zz, zz + 0.025, 0.028, [40, 42, 46]);
     }
     // handles at the front
     for (const sx of [-G.handleX, G.handleX]) {
@@ -793,6 +828,134 @@
     ctx.strokeStyle = 'rgba(255,255,255,0.9)';
     ctx.lineWidth = 1.2;
     ctx.beginPath(); ctx.moveTo(e0[0], e0[1]); ctx.lineTo(e1[0], e1[1]); ctx.stroke();
+  };
+
+  // a clamp knob that popped off, lying on its side (world position, roll angle)
+  D.looseKnob = function (ctx, cam, x, y, z, roll, k) {
+    k = k || 1;
+    const p = cam.p(x, y, z + 0.028 * k);
+    const r = 0.028 * cam.s * k, len = 0.03 * cam.s * k;
+    ctx.save();
+    ctx.translate(p[0], p[1]);
+    ctx.rotate(roll || 0);
+    ctx.fillStyle = 'rgba(40,25,10,0.25)';
+    ctx.beginPath();
+    ctx.ellipse(0, r * 0.9, len * 1.2, r * 0.35, 0, 0, Math.PI * 2);
+    ctx.fill();
+    const g = ctx.createLinearGradient(0, -r, 0, r);
+    g.addColorStop(0, '#6a6e76');
+    g.addColorStop(0.35, '#2e3136');
+    g.addColorStop(1, '#141518');
+    ctx.fillStyle = g;
+    ctx.fillRect(-len, -r, len * 2, r * 2);
+    ctx.fillStyle = '#3a3d43';
+    ctx.beginPath();
+    ctx.ellipse(len, 0, r * 0.38, r, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  };
+  // recycle bin (camS world): wob = wobble 0..1, fill = how many crumpled balls inside
+  D.drawBin = function (ctx, cam, x, y, wob, balls, t) {
+    const rx = 0.3, h = 0.42;
+    const sk = Math.sin(t * 22) * 0.05 * wob;
+    const b0 = cam.p(x, y, 0), b1 = cam.p(x + sk, y, h);
+    const Rx = rx * cam.s, Ry = rx * cam.s * cam.sp;
+    ctx.save();
+    // shadow
+    ctx.fillStyle = 'rgba(60,40,20,0.18)';
+    ctx.beginPath();
+    ctx.ellipse(b0[0] + Rx * 0.15, b0[1] + Ry * 0.1, Rx * 1.15, Ry * 1.1, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // inside (back wall)
+    ctx.fillStyle = '#2f7a4f';
+    ctx.beginPath();
+    ctx.ellipse(b1[0], b1[1], Rx * 1.08, Ry * 1.08, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // balls inside
+    for (let i = 0; i < balls.length; i++) {
+      const bl = balls[i];
+      const bx = b1[0] + (((i * 37) % 7) - 3) * Rx * 0.14, by = b1[1] + Ry * 0.15 - Math.min(i, 5) * Ry * 0.06;
+      ctx.fillStyle = bl;
+      ctx.beginPath();
+      ctx.arc(bx, by, Rx * 0.32, Math.PI, 0);
+      ctx.fill();
+    }
+    // body
+    const g = ctx.createLinearGradient(b0[0] - Rx, 0, b0[0] + Rx, 0);
+    g.addColorStop(0, '#3e9a63');
+    g.addColorStop(0.3, '#6cc48e');
+    g.addColorStop(1, '#2e7a4c');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(b1[0] - Rx * 1.08, b1[1]);
+    ctx.lineTo(b0[0] - Rx * 0.9, b0[1]);
+    ctx.ellipse(b0[0], b0[1], Rx * 0.9, Ry * 0.9, 0, Math.PI, 0, true);
+    ctx.lineTo(b1[0] + Rx * 1.08, b1[1]);
+    ctx.ellipse(b1[0], b1[1], Rx * 1.08, Ry * 1.08, 0, 0, Math.PI, false);
+    ctx.fill();
+    // rim
+    ctx.strokeStyle = '#8fd8aa';
+    ctx.lineWidth = Math.max(2, cam.s * 0.03);
+    ctx.beginPath();
+    ctx.ellipse(b1[0], b1[1], Rx * 1.08, Ry * 1.08, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    // round-arrows badge (no text)
+    const c = [(b0[0] + b1[0]) / 2, (b0[1] + b1[1]) / 2 + Ry * 0.3];
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = Math.max(1.5, Rx * 0.09);
+    ctx.lineCap = 'round';
+    for (let k = 0; k < 3; k++) {
+      const a0 = (k / 3) * Math.PI * 2 + 0.3;
+      ctx.beginPath();
+      ctx.arc(c[0], c[1], Rx * 0.32, a0, a0 + 1.5);
+      ctx.stroke();
+      const ax = c[0] + Math.cos(a0 + 1.5) * Rx * 0.32, ay = c[1] + Math.sin(a0 + 1.5) * Rx * 0.32;
+      const ta = a0 + 1.5 + Math.PI / 2;
+      ctx.beginPath();
+      ctx.moveTo(ax + Math.cos(ta - 0.5) * Rx * 0.12, ay + Math.sin(ta - 0.5) * Rx * 0.12);
+      ctx.lineTo(ax, ay);
+      ctx.lineTo(ax + Math.cos(ta + 2.3) * Rx * 0.12, ay + Math.sin(ta + 2.3) * Rx * 0.12);
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
+  // crumpled ball of plastic (screen position, radius px, colour object)
+  D.crumpled = function (ctx, x, y, r, color, seed) {
+    if (r < 1) return;
+    const T = color.target;
+    const n = 11;
+    const pts = [];
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2;
+      const rr = r * (0.78 + 0.3 * U.hash(k + seed, 3.1));
+      pts.push([x + Math.cos(a) * rr, y + Math.sin(a) * rr * 0.9]);
+    }
+    ctx.save();
+    ctx.fillStyle = 'rgba(40,30,20,0.2)';
+    ctx.beginPath();
+    ctx.ellipse(x + r * 0.15, y + r * 0.85, r * 0.9, r * 0.3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    pts.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+    ctx.closePath();
+    const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.35, r * 0.1, x, y, r * 1.1);
+    g.addColorStop(0, css([T[0] * 255 * 0.6 + 100, T[1] * 255 * 0.6 + 100, T[2] * 255 * 0.6 + 100]));
+    g.addColorStop(1, css([T[0] * 200, T[1] * 200, T[2] * 200]));
+    ctx.fillStyle = g;
+    ctx.fill();
+    // creases
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.lineWidth = Math.max(1, r * 0.06);
+    ctx.lineJoin = 'round';
+    for (let k = 0; k < 5; k++) {
+      const a = U.hash(k, seed) * Math.PI * 2, l = r * (0.4 + 0.4 * U.hash(seed, k));
+      ctx.beginPath();
+      ctx.moveTo(x + Math.cos(a) * r * 0.1, y + Math.sin(a) * r * 0.1);
+      ctx.lineTo(x + Math.cos(a + 0.4) * l * 0.6, y + Math.sin(a + 0.4) * l * 0.6);
+      ctx.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l);
+      ctx.stroke();
+    }
+    ctx.restore();
   };
 
   // sparkles
