@@ -257,35 +257,56 @@
   const N = [0, 0, 0];
   const colTmp = [0, 0, 0];
 
-  function xformPart(inst, part) {
+  // local -> world, with optional header rotation (part.hdr) and body pitch (inst.pitch)
+  // header assembly rotates about the feeder-house pivot; pitch rotates the whole machine about the front axle
+  const HPX = 0.9, HPY = 1.45;
+  function loc2w(inst, lx, ly, lz, hdr, out) {
+    const st = inst.st;
+    if (hdr && st && st.hdrA) {
+      const a = st.hdrA, ca = Math.cos(a), sa = Math.sin(a);
+      const dx = lx - HPX, dy = ly - HPY;
+      lx = HPX + dx * ca - dy * sa;
+      ly = HPY + dx * sa + dy * ca;
+    }
+    const pt = inst.pitch;
+    if (pt) {
+      const cp = Math.cos(pt), sp = Math.sin(pt);
+      const x2 = lx * cp - ly * sp;
+      ly = lx * sp + ly * cp;
+      lx = x2;
+    }
     const c = Math.cos(inst.th), s = Math.sin(inst.th);
     const K = inst.k || 1;
+    const px = lx * K;
+    out[0] = inst.x + px * c - lz * s;
+    out[1] = (inst.y || 0) + ly * K;
+    out[2] = inst.z + px * s + lz * c;
+    return out;
+  }
+  F.loc2w = loc2w;
+
+  function xformPart(inst, part) {
     const lv = part.v;
     const wv = part.wv || (part.wv = []);
+    const hdr = !!part.hdr;
     let sx = 0, sy = 0, sz = 0;
     for (let k = 0; k < lv.length; k++) {
       const p = lv[k];
       const w = wv[k] || (wv[k] = [0, 0, 0]);
-      const px = p[0] * K;
-      w[0] = inst.x + px * c - p[2] * s;
-      w[1] = inst.y + p[1] * K;
-      w[2] = inst.z + px * s + p[2] * c;
+      loc2w(inst, p[0], p[1], p[2], hdr, w);
       sx += w[0]; sy += w[1]; sz += w[2];
     }
     wv.length = lv.length;
     const n = lv.length || 1;
     part.wc = [sx / n, sy / n, sz / n];
-    if (part.cLocal) part.wc = F.xLocal(inst, part.cLocal, []);
+    if (part.cLocal) part.wc = loc2w(inst, part.cLocal[0], part.cLocal[1], part.cLocal[2], hdr, []);
   }
   F.xLocal = function (inst, p, out) {
-    const c = Math.cos(inst.th), s = Math.sin(inst.th);
-    const K = inst.k || 1;
-    out = out || [0, 0, 0];
-    const px = p[0] * K;
-    out[0] = inst.x + px * c - p[2] * s;
-    out[1] = inst.y + p[1] * K;
-    out[2] = inst.z + px * s + p[2] * c;
-    return out;
+    return loc2w(inst, p[0], p[1], p[2], false, out || [0, 0, 0]);
+  };
+  // same, but for points on the header assembly (follows header lift)
+  F.xLocalH = function (inst, p, out) {
+    return loc2w(inst, p[0], p[1], p[2], true, out || [0, 0, 0]);
   };
 
   function newell(wv, idx, out) {
@@ -303,10 +324,8 @@
   }
 
   const decPts = [];
-  function drawDecals(ctx, inst, face, n) {
+  function drawDecals(ctx, inst, face, n, hdr) {
     const decs = face.dec;
-    const c = Math.cos(inst.th), s = Math.sin(inst.th);
-    const K = inst.k || 1;
     for (let d = 0; d < decs.length; d++) {
       const dec = decs[d];
       if (dec.hide && dec.hide()) continue;
@@ -315,10 +334,7 @@
       for (let k = 0; k < P.length; k++) {
         const p = P[k];
         const w = decPts[k] || (decPts[k] = [0, 0, 0]);
-        const px = p[0] * K;
-        w[0] = inst.x + px * c - p[2] * s;
-        w[1] = inst.y + p[1] * K;
-        w[2] = inst.z + px * s + p[2] * c;
+        loc2w(inst, p[0], p[1], p[2], hdr, w);
       }
       let col;
       if (dec.emit) {
@@ -354,8 +370,10 @@
 
   function drawPart(ctx, inst, part) {
     if (part.hide && part.hide()) return;
+    // hand-drawn bits project their own points: skip them when they come too close to the lens
+    const near = part.wc && part.wc[2] - cam.z < 3;
     if (part.custom) {
-      part.custom(ctx, inst, part);
+      if (!near) part.custom(ctx, inst, part);
       return;
     }
     const wv = part.wv, pc = part.wc;
@@ -376,7 +394,7 @@
           ctx.fill();
         }
       }
-      if (part.inner) part.inner(ctx, inst, part);
+      if (part.inner && !near) part.inner(ctx, inst, part);
     }
     for (let i = 0; i < faces.length; i++) {
       const f = faces[i];
@@ -445,7 +463,7 @@
         ctx.lineWidth = 0.9;
         ctx.stroke();
       }
-      if (f.dec) drawDecals(ctx, inst, f, N);
+      if (f.dec) drawDecals(ctx, inst, f, N, !!part.hdr);
     }
   }
 
