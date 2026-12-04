@@ -99,8 +99,8 @@
     this.Ez = (1 / K) * sinT;
   };
 
-  // mag: {x,y,zb,zt,hx,hy,rr}  棒磁石（直方体）と木の棒
-  Renderer.prototype.render = function (mag) {
+  // mags: [{x,y,zb,zt,hx,hy,rr,ang}]  棒磁石（直方体）と木の棒
+  Renderer.prototype.render = function (mags) {
     const sim = this.sim;
     const N = sim.N;
     const HG = sim.HG,
@@ -131,19 +131,27 @@
     const Ez = this.Ez;
     const F0 = 0.06;
 
-    // 磁石の映り込みの対象範囲
-    const mx = mag.x,
-      my = mag.y,
-      mzb = mag.zb,
-      mzt = mag.zt,
-      mrr = mag.rr;
-    const X0 = mx - mag.hx,
-      X1 = mx + mag.hx,
-      Y0 = my - mag.hy,
-      Y1 = my + mag.hy;
-    const mbx0 = X0 - 0.3,
-      mbx1 = X1 + 0.3;
-    const mrr2 = mrr * mrr;
+    // 磁石の映り込みの対象（何本でも・回転していてもよい）
+    const ML = this.ML || (this.ML = []);
+    let nm = 0;
+    for (let k = 0; k < mags.length; k++) {
+      const m = mags[k];
+      if (!m || m.hidden) continue;
+      const P = ML[nm] || (ML[nm] = {});
+      P.x = m.x;
+      P.y = m.y;
+      P.ca = Math.cos(m.ang || 0);
+      P.sa = Math.sin(m.ang || 0);
+      P.hx = m.hx;
+      P.hy = m.hy;
+      P.zb = m.zb;
+      P.zt = m.zt;
+      P.rr = m.rr;
+      P.rr2 = m.rr * m.rr;
+      P.R = Math.hypot(m.hx, m.hy) + 0.32;
+      P.Rb = Math.hypot(m.hx, m.hy) + 0.02;
+      nm++;
+    }
     // 隣の突起による映り込みの遮り（反射した光線を少しだけたどる）
     const box = sim.box;
     const doOcc = !!(box && box.on);
@@ -244,88 +252,109 @@
           eb = 0;
         let hit = false;
         // 磁石（直方体）と棒の映り込み
-        if (rz > 0 && x > mbx0 && x < mbx1 && y < Y1) {
-          // スラブ法
-          let t0 = 0,
-            t1 = 1e9,
-            face = -1;
-          let ta, tb;
-          if (rx > 1e-6 || rx < -1e-6) {
-            ta = (X0 - x) / rx;
-            tb = (X1 - x) / rx;
-            if (ta > tb) {
-              const tt = ta;
-              ta = tb;
-              tb = tt;
+        if (rz > 0 && nm > 0) {
+          let tBest = 1e9;
+          for (let mi = 0; mi < nm; mi++) {
+            const P = ML[mi];
+            const ox = x - P.x,
+              oy = y - P.y;
+            if (ox > P.R || ox < -P.R || oy > P.Rb) continue;
+            const ca = P.ca,
+              sa = P.sa;
+            const lx = ox * ca + oy * sa,
+              ly = -ox * sa + oy * ca;
+            const lrx = rx * ca + ryy * sa,
+              lry = -rx * sa + ryy * ca;
+            const hx = P.hx,
+              hy = P.hy;
+            // スラブ法
+            let t0 = 0,
+              t1 = 1e9,
+              face = -1;
+            let ta, tb;
+            if (lrx > 1e-6 || lrx < -1e-6) {
+              ta = (-hx - lx) / lrx;
+              tb = (hx - lx) / lrx;
+              if (ta > tb) {
+                const tt = ta;
+                ta = tb;
+                tb = tt;
+              }
+              if (ta > t0) {
+                t0 = ta;
+                face = 0;
+              }
+              if (tb < t1) t1 = tb;
+            } else if (lx < -hx || lx > hx) t1 = -1;
+            if (t1 > t0) {
+              if (lry > 1e-6 || lry < -1e-6) {
+                ta = (-hy - ly) / lry;
+                tb = (hy - ly) / lry;
+                if (ta > tb) {
+                  const tt = ta;
+                  ta = tb;
+                  tb = tt;
+                }
+                if (ta > t0) {
+                  t0 = ta;
+                  face = 1;
+                }
+                if (tb < t1) t1 = tb;
+              } else if (ly < -hy || ly > hy) t1 = -1;
             }
-            if (ta > t0) {
-              t0 = ta;
-              face = 0;
+            if (t1 > t0) {
+              ta = (P.zb - h) / rz;
+              tb = (P.zt - h) / rz;
+              if (ta > t0) {
+                t0 = ta;
+                face = 2;
+              }
+              if (tb < t1) t1 = tb;
             }
-            if (tb < t1) t1 = tb;
-          } else if (x < X0 || x > X1) t1 = -1;
-          if (t1 > t0) {
-            ta = (Y0 - y) / ryy;
-            tb = (Y1 - y) / ryy;
-            if (ta > tb) {
-              const tt = ta;
-              ta = tb;
-              tb = tt;
-            }
-            if (ta > t0) {
-              t0 = ta;
-              face = 1;
-            }
-            if (tb < t1) t1 = tb;
-          }
-          if (t1 > t0) {
-            ta = (mzb - h) / rz;
-            tb = (mzt - h) / rz;
-            if (ta > t0) {
-              t0 = ta;
-              face = 2;
-            }
-            if (tb < t1) t1 = tb;
-          }
-          if (t1 > t0 && face >= 0) {
-            hit = true;
-            if (face === 2) {
-              // 底面は黒い液を映して暗い
-              er = 0.03;
-              eg = 0.03;
-              eb = 0.032;
-            } else {
-              // 側面：ニッケルめっきの鏡面でもう一度反射
-              let r2x = rx,
-                r2y = ryy;
-              if (face === 0) r2x = -rx;
-              else r2y = -ryy;
-              const e2 = envLookup(env, ES, ESh, ESm, r2x, r2y, rz);
-              // 上のふちほど明るい（面取りが光る）
-              const zf = (h + t0 * rz - mzb) / (mzt - mzb);
-              const kk = 0.18 + 0.3 * zf * zf;
-              er = env[e2] * kk;
-              eg = env[e2 + 1] * kk;
-              eb = env[e2 + 2] * kk * 0.97;
-            }
-          } else {
-            // 木の棒
-            const dx = x - mx,
-              dy = y - my;
-            const A = rx * rx + ryy * ryy;
-            const Bq = dx * rx + dy * ryy;
-            const C2 = dx * dx + dy * dy - mrr2;
-            const disc = Bq * Bq - A * C2;
-            if (disc > 0 && Bq < 0) {
-              const tt = (-Bq - Math.sqrt(disc)) / A;
-              const zh = h + tt * rz;
-              if (zh > mzt) {
-                const hx = (dx + tt * rx) / mrr;
-                const lit = 0.5 + 0.5 * Math.max(0, -hx * 0.7 + 0.3);
-                er = 0.36 * lit;
-                eg = 0.23 * lit;
-                eb = 0.12 * lit;
+            if (t1 > t0 && face >= 0) {
+              if (t0 < tBest) {
+                tBest = t0;
                 hit = true;
+                if (face === 2) {
+                  // 底面は黒い液を映して暗い
+                  er = 0.03;
+                  eg = 0.03;
+                  eb = 0.032;
+                } else {
+                  // 側面：ニッケルめっきの鏡面でもう一度反射
+                  let qx = lrx,
+                    qy = lry;
+                  if (face === 0) qx = -lrx;
+                  else qy = -lry;
+                  const r2x = qx * ca - qy * sa,
+                    r2y = qx * sa + qy * ca;
+                  const e2 = envLookup(env, ES, ESh, ESm, r2x, r2y, rz);
+                  // 上のふちほど明るい（面取りが光る）
+                  const zf = (h + t0 * rz - P.zb) / (P.zt - P.zb);
+                  const kk = 0.18 + 0.3 * zf * zf;
+                  er = env[e2] * kk;
+                  eg = env[e2 + 1] * kk;
+                  eb = env[e2 + 2] * kk * 0.97;
+                }
+              }
+            } else {
+              // 木の棒
+              const A = rx * rx + ryy * ryy;
+              const Bq = ox * rx + oy * ryy;
+              const C2 = ox * ox + oy * oy - P.rr2;
+              const disc = Bq * Bq - A * C2;
+              if (disc > 0 && Bq < 0) {
+                const tt = (-Bq - Math.sqrt(disc)) / A;
+                const zh = h + tt * rz;
+                if (zh > P.zt && tt < tBest) {
+                  tBest = tt;
+                  const hxx = (ox + tt * rx) / P.rr;
+                  const lit = 0.5 + 0.5 * Math.max(0, -hxx * 0.7 + 0.3);
+                  er = 0.36 * lit;
+                  eg = 0.23 * lit;
+                  eb = 0.12 * lit;
+                  hit = true;
+                }
               }
             }
           }
