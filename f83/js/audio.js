@@ -79,7 +79,9 @@
       this.cG.gain.setTargetAtTime(0.22 * cut, t, tc);
       this.cF.frequency.setTargetAtTime(1300 + 900 * p.speed, t, 0.2);
       this.c2G.gain.setTargetAtTime(0.18 * Math.max(cut, run * 0.25), t, tc);
-      this.c3G.gain.setTargetAtTime(0.025 * cut, t, tc);
+      this.c3G.gain.setTargetAtTime(0.025 * cut + 0.05 * (p.rough || 0) * cut, t, tc);
+      // straining motor sounds lower ("うーん")
+      if (p.strain > 0.3) this.m1.frequency.setTargetAtTime(f * (1 - 0.25 * Math.min(1, p.strain)), t, 0.2);
     }
 
     _burst(freq, q, dur, gain, type, when) {
@@ -139,6 +141,91 @@
       g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.12, t + 0.08); g.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
       s.connect(fl); fl.connect(g); g.connect(this.master);
       s.start(t, Math.random()); s.stop(t + 0.55);
+    }
+    _ok() { return this.ready && this.ac.state === 'running'; }
+    click(k) { if (!this.ready) return; this._tone(1400, 0.04, 0.06 * (k || 1), 'square'); this._burst(3000, 2, 0.03, 0.05 * (k || 1), 'bandpass'); }
+    lever(k) { // chunky lever / switch
+      if (!this.ready) return;
+      const t = this.ac.currentTime;
+      this._burst(900, 1.5, 0.05, 0.12, 'bandpass', t);
+      this._tone(220 + 80 * (k || 0), 0.08, 0.1, 'triangle', t + 0.03);
+    }
+    beep() { if (!this.ready) return; this._tone(880, 0.12, 0.07, 'sine'); this._tone(1320, 0.1, 0.04, 'sine', this.ac.currentTime + 0.1); }
+    slow() { if (!this.ready) return; this._tone(300, 0.3, 0.07, 'sine', 0, 0.6); }
+    squeak() { if (!this.ready) return; this._tone(1500 + Math.random() * 300, 0.12, 0.035, 'sine', 0, 1.25); }
+    stopHiss() { // air release, soft
+      if (!this.ready) return;
+      this._burst(2600, 0.5, 0.7, 0.09, 'highpass');
+      this._tone(180, 0.4, 0.12, 'sine', 0, 0.6);
+    }
+    rip() { // soft paper tear "ぴりりっ"
+      if (!this.ready) return;
+      const t = this.ac.currentTime;
+      for (let i = 0; i < 7; i++) this._burst(1800 + Math.random() * 1600, 3, 0.03, 0.09, 'bandpass', t + i * 0.022 + Math.random() * 0.01);
+      this._tone(520, 0.2, 0.05, 'triangle', t, 0.6);
+    }
+    swish() { if (!this.ready) return; this.whoosh(); this._tone(660, 0.15, 0.05, 'sine', this.ac.currentTime + 0.05, 1.5); }
+    flap() { if (!this.ready) return; this._burst(600, 1.2, 0.12, 0.07, 'bandpass'); }
+    pop() { // cork-like "ポン!"
+      if (!this.ready) return;
+      const t = this.ac.currentTime;
+      this._tone(520, 0.12, 0.25, 'sine', t, 2.2);
+      this._burst(1200, 1.5, 0.04, 0.12, 'bandpass', t);
+    }
+    wiggle() { if (!this.ready) return; const t = this.ac.currentTime; this._tone(330, 0.07, 0.1, 'sine', t); this._tone(300, 0.07, 0.1, 'sine', t + 0.08); }
+    hone() { // whetstone "しゃーっ"
+      if (!this.ready) return;
+      const ac = this.ac, t = ac.currentTime;
+      const s = ac.createBufferSource(); s.buffer = this.noise;
+      const fl = ac.createBiquadFilter(); fl.type = 'bandpass'; fl.Q.value = 2;
+      fl.frequency.setValueAtTime(3000, t); fl.frequency.linearRampToValueAtTime(5200, t + 0.5);
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.08, t + 0.05); g.gain.linearRampToValueAtTime(0.0, t + 0.52);
+      s.connect(fl); fl.connect(g); g.connect(this.master);
+      s.start(t, Math.random()); s.stop(t + 0.55);
+    }
+    ting() { if (!this.ready) return; const t = this.ac.currentTime; this._tone(2093, 0.5, 0.06, 'sine', t); this._tone(3136, 0.35, 0.03, 'sine', t + 0.02); }
+    stall() { // motor runs down "ぷしゅるる…ぽすん" — soft, not scary
+      if (!this.ready) return;
+      const t = this.ac.currentTime;
+      this._tone(150, 0.9, 0.14, 'triangle', t, 0.4);
+      this._burst(400, 0.7, 0.6, 0.12, 'lowpass', t + 0.1);
+      this._tone(240, 0.25, 0.08, 'sine', t + 0.85, 0.6);
+      this._burst(900, 1.0, 0.3, 0.06, 'bandpass', t + 0.9);
+    }
+    cough() { // "ぷすっ"
+      if (!this.ready) return;
+      const t = this.ac.currentTime;
+      this._burst(320, 1.0, 0.18, 0.18, 'lowpass', t);
+      this._tone(110, 0.2, 0.12, 'sine', t, 0.7);
+    }
+    boing(k) { // a hop back into place
+      if (!this.ready) return;
+      const ac = this.ac, t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain();
+      o.type = 'sine'; o.frequency.setValueAtTime(220, t); o.frequency.exponentialRampToValueAtTime(520, t + 0.18); o.frequency.exponentialRampToValueAtTime(380, t + 0.32);
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.12 * (k || 1), t + 0.02); g.gain.exponentialRampToValueAtTime(0.001, t + 0.4);
+      o.connect(g); g.connect(this.master); o.start(t); o.stop(t + 0.45);
+    }
+    ping(k) { if (!this.ready) return; const t = this.ac.currentTime; this._tone(1568, 0.3, 0.07 * (k || 1), 'sine', t); this._tone(2349, 0.4, 0.05 * (k || 1), 'sine', t + 0.09); }
+    // result jingle: great = rising fanfare, normal = two bright notes, poor = soft "ぽわん"
+    result(grade, kind) {
+      if (!this.ready) return;
+      const t = this.ac.currentTime;
+      const N = (n) => 440 * Math.pow(2, n / 12);
+      let seq;
+      if (kind === 'stripe') seq = [0, 2, 4, 5, 7, 9, 11, 12, 11, 12];
+      else if (kind === 'polka') seq = [7, 7, 12, 12, 7];
+      else if (kind === 'cake') seq = [12, 16, 19, 24];
+      else if (kind === 'daikon') seq = [5, 9, 12, 9, 17];
+      else if (kind === 'patch') seq = [0, 4, 0, 7];
+      else if (kind === 'rewind') seq = [12, 9, 7, 4, 7, 12];
+      else if (grade === 2) seq = [0, 4, 7, 12, 7, 12, 16];
+      else if (grade === 1) seq = [4, 9];
+      else seq = null;
+      if (!seq) { this._tone(330, 0.6, 0.1, 'sine', t, 0.8); this._tone(247, 0.7, 0.07, 'sine', t + 0.3, 0.9); return; }
+      const dtn = kind === 'stripe' ? 0.07 : 0.13;
+      seq.forEach((n, i) => { this._tone(N(n + 3), 0.35, 0.08, 'triangle', t + i * dtn); this._tone(N(n + 15), 0.2, 0.025, 'sine', t + i * dtn); });
+      if (grade === 2) this._tone(N(15), 1.2, 0.05, 'sine', t + seq.length * dtn);
     }
     rollIn() { // log rolling down the deck
       if (!this.ready) return;
