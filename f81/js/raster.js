@@ -64,7 +64,7 @@
     const cone = this.cone;
     const N = cone.N;
     this.resize(P.w, P.h);
-    cone.build(P.open, P.yaw || 0);
+    cone.build(P.open, P.yaw || 0, P.over || 0);
     const W = this.W, H = this.H;
     const cam = P.cam;
     const cpx = cam.pos[0], cpy = cam.pos[1], cpz = cam.pos[2];
@@ -320,6 +320,10 @@
     const mAd = M.adax, mAdB = M.adaxBase, mAdT = M.adaxTip, mEdge = M.edge, mCore = M.core;
     const mWing = M.wing, mSeed = M.seed, mScar = M.scar, mWea = M.weath;
     const smBias = 0.016;
+    // 色水（鱗片ごと：外側 dO / 内側 dI、rgb+量）・霜・からから
+    const dO = P.dyeO || null, dI = P.dyeI || null;
+    const hasDye = !!(dO && dI);
+    const frost = P.frost || 0, parch = P.parch || 0;
 
     for (let yy = by0; yy <= by1; yy++) {
       let idx = yy * W + bx0;
@@ -404,7 +408,8 @@
               // 風雨にさらされた上面は、灰色がかって白っぽい（まだら）
               const wz = samp(mot, xu * 6 + sid * 3.3, v * 9 + sid * 1.7);
               // ぬれると灰色は消えて、こげ茶にもどる
-              const wea = ss(0.42, 0.72, wz) * (dv > 0 ? 0.75 : 0.25) * (1 - umb) * (1 - 0.8 * wet);
+              let wea = (ss(0.42, 0.72, wz) * (dv > 0 ? 0.75 : 0.25) + 0.45 * parch) * (1 - umb) * (1 - 0.8 * wet);
+              if (wea > 1) wea = 1;
               r += (mWea[0] - r) * wea;
               gg += (mWea[1] - gg) * wea;
               bb += (mWea[2] - bb) * wea;
@@ -494,6 +499,39 @@
             gloss = 8;
             specK = 0.04;
             if (wet > 0) ao *= 1 - 0.35 * wet;
+          }
+          // からから：白っぽく色があせる
+          if (parch > 0) {
+            const lm = 0.3 * ar + 0.55 * ag + 0.15 * ab;
+            const pk = 0.45 * parch;
+            ar += (lm * 1.32 - ar) * pk;
+            ag += (lm * 1.22 - ag) * pk;
+            ab += (lm * 1.05 - ab) * pk;
+          }
+          // 色水がしみた鱗片：木の濃淡はそのままに色をのせる
+          if (hasDye) {
+            const dd = surf === 1 ? dI : dO;
+            const o4d = sid * 4;
+            const k = surf === 2 ? dd[o4d + 3] * 0.75 : dd[o4d + 3];
+            if (k > 0.003) {
+              const lm = 0.3 * ar + 0.55 * ag + 0.15 * ab;
+              const br = lm * 4.2 + 0.015;
+              ar += (dd[o4d] * br - ar) * k;
+              ag += (dd[o4d + 1] * br - ag) * k;
+              ab += (dd[o4d + 2] * br - ab) * k;
+            }
+          }
+          // 霜：上を向いた面から白くなる
+          if (frost > 0) {
+            const up = NY > 0 ? NY : 0;
+            const fk = frost * (0.12 + 0.88 * up * up) * (surf === 1 ? 0.35 : 1) * (0.55 + 0.45 * patch);
+            ar += (0.62 - ar) * fk;
+            ag += (0.7 - ag) * fk;
+            ab += (0.82 - ab) * fk;
+            if (fk > 0.15) {
+              gloss = 50;
+              specK = specK > 0.35 * fk ? specK : 0.35 * fk;
+            }
           }
           // 芯に近いほど奥まって暗い
           const rxy = Math.sqrt(PX * PX + PZ * PZ);
