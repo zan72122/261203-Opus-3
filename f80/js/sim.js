@@ -30,7 +30,7 @@
         if (Math.abs(x) <= F.PLATEN_X && Math.abs(y) <= F.PLATEN_Y)
           for (const m of molds) {
             if (Math.abs(x - m.cx) > m.bx + 0.05 || Math.abs(y - m.cy) > m.by + 0.05) continue;
-            const v = F.SDF.moldH(F.SDF.mold(m, x, y), m);
+            const v = F.SDF.moldHAt(m, x, y);
             if (v > h) h = v;
           }
         this.ob[b * NX + a] = h + T0;
@@ -83,6 +83,22 @@
     }
     this.vmax = vm; // fastest point this step (world units / s)
   };
+  // poke: push the membrane down around world point (x,y)
+  Sheet.prototype.impulse = function (x, y, amp, r) {
+    const a0 = Math.max(1, Math.floor((x - 3 * r + SX) / HX)), a1 = Math.min(NX - 2, Math.ceil((x + 3 * r + SX) / HX));
+    const b0 = Math.max(1, Math.floor((y - 3 * r + SY) / HY)), b1 = Math.min(NY - 2, Math.ceil((y + 3 * r + SY) / HY));
+    for (let b = b0; b <= b1; b++)
+      for (let a = a0; a <= a1; a++) {
+        const dx = -SX + a * HX - x, dy = -SY + b * HY - y;
+        this.v[b * NX + a] -= amp * Math.exp(-(dx * dx + dy * dy) / (r * r));
+      }
+  };
+  Sheet.prototype.maxSag = function () {
+    let m = 0;
+    const fz = this.frameZ;
+    for (let k = 0; k < this.z.length; k++) { const d = fz - this.z[k]; if (d > m) m = d; }
+    return m;
+  };
   // centre sag (for shadows etc.)
   Sheet.prototype.centerZ = function () {
     return this.z[((NY / 2) | 0) * NX + ((NX / 2) | 0)];
@@ -90,7 +106,8 @@
 
   // ---- fine grid update modes ----
   // mode: 'flat' | 'sim' | 'vac' | 'formed'
-  Sheet.prototype.fill = function (W, mode, p) {
+  Sheet.prototype.fill = function (W, mode, o) {
+    o = o || {};
     const S = W.S, NT = W.NT;
     const BW = W.BW;
     if (mode === 'flat') {
@@ -130,9 +147,14 @@
       W.Sdr.set(S);
       return;
     }
-    if (mode === 'vac') {
-      // p: 0..1 progress of the vacuum pull
-      const Sdr = W.Sdr, Sfin = W.Sfin, Dm = W.Dm;
+    if (mode === 'form') {
+      /* p: 0..1 progress of the vacuum pull (blend drape → fully formed, the sheet near the
+       * platen goes first, the mold walls last). o.spring: 0..1 elastic spring-back of a sheet
+       * that was never soft (goes flat again once lifted). o.lift: frame lift. o.dents. */
+      const p = o.p || 0, spring = o.spring || 0, lift = o.lift || 0;
+      const T0 = F.T0;
+      const Sdr = W.Sdr, Sfin = W.Sfin, Dm = W.Dm, wx = W.wx, wy = W.wy;
+      const dents = o.dents || [];
       for (let i = 0; i < BW; i++) {
         const jS = W.sjS[i];
         if (jS < 0) continue;
@@ -141,19 +163,18 @@
           let q = (p - 0.42 * Dm[k]) / 0.58;
           q = q < 0 ? 0 : q > 1 ? 1 : q;
           q = q * q * (2.2 - 1.2 * q); // accelerate, then settle
-          const a = Sdr[k], b = Sfin[k];
-          S[k] = a + (b - a) * q;
+          const a = Sdr[k];
+          let v = a + (Sfin[k] - a) * q;
+          if (spring > 0) v += (T0 - v) * spring;
+          for (let n = 0; n < dents.length; n++) {
+            const dn = dents[n];
+            const dx = wx[k] - dn.x, dy = wy[k] - dn.y;
+            const e = (dx * dx + dy * dy) / (dn.r * dn.r);
+            if (e < 6) v -= dn.d * Math.exp(-e) * U.sstep(T0, T0 + 0.06, v);
+          }
+          if (v < T0) v = T0;
+          S[k] = v + lift;
         }
-      }
-      return;
-    }
-    if (mode === 'formed') {
-      const Sfin = W.Sfin, lift = p || 0;
-      for (let i = 0; i < BW; i++) {
-        const jS = W.sjS[i];
-        if (jS < 0) continue;
-        const lo = Math.max(0, jS - 1), hi = Math.min(NT - 1, W.sjE[i] + 1);
-        for (let k = i * NT + lo, ke = i * NT + hi; k <= ke; k++) S[k] = Sfin[k] + lift;
       }
     }
   };
