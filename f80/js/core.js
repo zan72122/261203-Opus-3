@@ -66,16 +66,44 @@
     const bx = px - m, by = py - m;
     return Math.sqrt(Math.min(ax * ax + ay * ay, bx * bx + by * by)) * (px - py > 0 ? 1 : -1);
   };
-  // circle / rounded square could be added later
-  SDF.mold = function (m, x, y) {
-    const lx = x - m.cx, ly = y - m.cy;
-    if (m.type === 'star') return SDF.star5(lx, ly + m.oy, m.r, m.rf) - m.round;
-    // heart
-    const k = m.k;
-    return SDF.heart(lx / k, ly / k + 0.552) * k - m.round;
+  // --- more primitives ---
+  SDF.circle = (x, y, r) => Math.sqrt(x * x + y * y) - r;
+  // ellipse (approximate distance, good enough for height fields)
+  SDF.ellipse = function (x, y, a, b) {
+    const k = Math.sqrt((x * x) / (a * a) + (y * y) / (b * b));
+    return (k - 1) * Math.min(a, b);
+  };
+  SDF.capsule = function (x, y, ax, ay, bx, by, r) {
+    const pax = x - ax, pay = y - ay, bax = bx - ax, bay = by - ay;
+    let h = (pax * bax + pay * bay) / (bax * bax + bay * bay);
+    h = h < 0 ? 0 : h > 1 ? 1 : h;
+    const dx = pax - bax * h, dy = pay - bay * h;
+    return Math.sqrt(dx * dx + dy * dy) - r;
+  };
+  // triangle (after Inigo Quilez)
+  SDF.tri = function (px, py, x0, y0, x1, y1, x2, y2) {
+    const e0x = x1 - x0, e0y = y1 - y0, e1x = x2 - x1, e1y = y2 - y1, e2x = x0 - x2, e2y = y0 - y2;
+    const v0x = px - x0, v0y = py - y0, v1x = px - x1, v1y = py - y1, v2x = px - x2, v2y = py - y2;
+    const cl = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+    const h0 = cl((v0x * e0x + v0y * e0y) / (e0x * e0x + e0y * e0y));
+    const h1 = cl((v1x * e1x + v1y * e1y) / (e1x * e1x + e1y * e1y));
+    const h2 = cl((v2x * e2x + v2y * e2y) / (e2x * e2x + e2y * e2y));
+    const q0x = v0x - e0x * h0, q0y = v0y - e0y * h0;
+    const q1x = v1x - e1x * h1, q1y = v1y - e1y * h1;
+    const q2x = v2x - e2x * h2, q2y = v2y - e2y * h2;
+    const s = e0x * e2y - e0y * e2x > 0 ? 1 : -1;
+    let dd = q0x * q0x + q0y * q0y, sg = s * (v0x * e0y - v0y * e0x);
+    let t = q1x * q1x + q1y * q1y;
+    if (t < dd) dd = t;
+    let u = s * (v1x * e1y - v1y * e1x);
+    if (u < sg) sg = u;
+    t = q2x * q2x + q2y * q2y;
+    if (t < dd) dd = t;
+    u = s * (v2x * e2y - v2y * e2x);
+    if (u < sg) sg = u;
+    return -Math.sqrt(dd) * (sg > 0 ? 1 : -1);
   };
 
-  // mold & formed-sheet profiles as a function of signed distance d to the base outline
   const smin = (a, b, k) => {
     const h = Math.max(k - Math.abs(a - b), 0) / k;
     return Math.min(a, b) - h * h * k * 0.25;
@@ -88,26 +116,149 @@
   SDF.smax = smax;
   F.T0 = 0.008; // sheet thickness (world units, for optics + offsets)
   F.CUT = 0.075; // trim flange width around each container
-  SDF.moldH = function (d, m) {
-    // solid mold height (sharp base corner)
-    if (d >= 0) return 0;
-    return smin(-d * m.slope, m.h, m.kr);
+
+  /* ---------- mold shapes ----------
+   * A shape is a list of parts. Each part: { f(lx,ly) → signed distance (local, +y = away),
+   *   k: 'flat' (extruded block, height H) | 'dome' (rounded object, height H, inner radius R), mat }
+   * 'wood' parts are cut-out wooden molds; the other materials are things put on the platen
+   * instead of a mold (a rubber duck, an apple, ...). */
+  const P = (f, k, H, R, mat) => ({ f, k, H, R: R || 0.1, mat: mat || 'wood' });
+  const SH = (F.SHAPES = {});
+  SH.star = { parts: [P((x, y) => SDF.star5(x, y + 0.035, 0.315, 0.52) - 0.04, 'flat', 0.21)], bx: 0.38, by: 0.37 };
+  SH.heart = { parts: [P((x, y) => SDF.heart(x / 0.54, y / 0.54 + 0.552) * 0.54 - 0.03, 'flat', 0.21)], bx: 0.37, by: 0.35 };
+  SH.cat = {
+    parts: [P((x, y) => {
+      const head = SDF.circle(x, y + 0.05, 0.24);
+      const ax = Math.abs(x);
+      const ear = SDF.tri(ax, y, 0.21, 0.06, 0.04, 0.16, 0.2, 0.33) - 0.02;
+      return smin(head, ear, 0.06) - 0.01;
+    }, 'flat', 0.2)],
+    bx: 0.28, by: 0.37,
+    eyes: [[-0.09, -0.02], [0.09, -0.02]],
   };
-  SDF.formH = function (d, m) {
-    // sheet pulled tight on the mold: rounded base fillet + rounded top edge (excl. thickness)
-    const w = -d * m.slope;
-    return smin(smax(w, 0, m.kf), m.h, m.kr);
+  SH.fish = {
+    parts: [P((x, y) => {
+      const body = SDF.ellipse(x - 0.07, y, 0.25, 0.155);
+      const tail = SDF.tri(x, y, -0.13, 0, -0.36, -0.16, -0.36, 0.16) - 0.015;
+      return smin(body, tail, 0.05);
+    }, 'flat', 0.19)],
+    bx: 0.4, by: 0.19,
+    eyes: [[0.21, 0.03]],
+  };
+  SH.bunny = {
+    parts: [P((x, y) => {
+      const head = SDF.circle(x, y + 0.11, 0.2);
+      const ax = Math.abs(x);
+      const ear = SDF.capsule(ax, y, 0.08, 0.04, 0.12, 0.33, 0.055);
+      return smin(head, ear, 0.05);
+    }, 'flat', 0.2)],
+    bx: 0.23, by: 0.4,
+    eyes: [[-0.07, -0.08], [0.07, -0.08]],
+  };
+  SH.duck = {
+    parts: [
+      P((x, y) => SDF.ellipse(x + 0.04, y + 0.01, 0.27, 0.2), 'dome', 0.14, 0.2, 'duck'),
+      P((x, y) => SDF.circle(x + 0.27, y - 0.03, 0.06), 'dome', 0.15, 0.06, 'duck'),
+      P((x, y) => SDF.circle(x - 0.12, y - 0.01, 0.13), 'dome', 0.27, 0.13, 'duck'),
+      P((x, y) => SDF.ellipse(x - 0.26, y - 0.01, 0.085, 0.05), 'dome', 0.19, 0.05, 'beak'),
+    ],
+    bx: 0.36, by: 0.23,
+  };
+  SH.apple = {
+    parts: [
+      P((x, y) => SDF.circle(x, y + 0.02, 0.26), 'dome', 0.22, 0.26, 'apple'),
+      P((x, y) => SDF.circle(x, y + 0.02, 0.022), 'flat', 0.27, 0.1, 'stem'),
+      P((x, y) => {
+        const c = 0.8, s = 0.6, lx = x - 0.07, ly = y - 0.03;
+        return SDF.ellipse(lx * c + ly * s, -lx * s + ly * c, 0.075, 0.032);
+      }, 'flat', 0.236, 0.1, 'leaf'),
+    ],
+    bx: 0.28, by: 0.3,
+  };
+  // banana: thick curved capsule, thinner towards the tips
+  function bananaD(x, y) {
+    const cx = 0, cy = -0.4, Ra = 0.44;
+    const dx = x - cx, dy = y - cy;
+    const a = Math.atan2(dy, dx);
+    const a0 = (50 * Math.PI) / 180, a1 = (130 * Math.PI) / 180;
+    const w = (u) => 0.088 - 0.045 * Math.pow(Math.abs(u * 2 - 1), 2.2);
+    if (a >= a0 && a <= a1) {
+      const u = (a - a0) / (a1 - a0);
+      return Math.abs(Math.sqrt(dx * dx + dy * dy) - Ra) - w(u);
+    }
+    const p0x = cx + Math.cos(a0) * Ra, p0y = cy + Math.sin(a0) * Ra;
+    const p1x = cx + Math.cos(a1) * Ra, p1y = cy + Math.sin(a1) * Ra;
+    const d0 = Math.hypot(x - p0x, y - p0y), d1 = Math.hypot(x - p1x, y - p1y);
+    return Math.min(d0, d1) - w(0);
+  }
+  SH.banana = {
+    parts: [P((x, y) => bananaD(x, y + 0.03), 'dome', 0.14, 0.088, 'banana')],
+    bx: 0.37, by: 0.2,
+  };
+  SH.donut = {
+    parts: [P((x, y) => Math.abs(Math.sqrt(x * x + y * y) - 0.2) - 0.105, 'dome', 0.12, 0.105, 'donut')],
+    bx: 0.32, by: 0.32,
+  };
+  F.SHAPE_ORDER = ['star', 'heart', 'cat', 'fish', 'duck', 'apple', 'bunny', 'banana', 'donut'];
+  F.NORMAL_SHAPES = ['star', 'heart'];
+  F.OBJECT_SHAPES = ['duck', 'apple', 'banana', 'donut'];
+
+  F.makeMold = function (name, cx, cy) {
+    const sh = SH[name];
+    let H = 0;
+    sh.parts.forEach((p) => { if (p.H > H) H = p.H; });
+    return { type: name, shape: sh, parts: sh.parts, cx, cy, h: H, slope: 6.5, kr: 0.06, kf: 0.16, bx: sh.bx, by: sh.by, round: 0 };
   };
 
-  F.MOLDS = [
-    { type: 'star', cx: -0.5, cy: 0.0, oy: 0.035, r: 0.315, rf: 0.52, round: 0.04, h: 0.21, slope: 6.5, kr: 0.06, kf: 0.16 },
-    { type: 'heart', cx: 0.5, cy: 0.0, k: 0.54, round: 0.03, h: 0.21, slope: 6.5, kr: 0.06, kf: 0.16 },
-  ];
-  // bounding radius (plan) for each mold, used for sprites/cutting
-  F.MOLDS.forEach((m) => {
-    m.bx = m.type === 'star' ? 0.38 : 0.37;
-    m.by = m.type === 'star' ? 0.37 : 0.35;
-  });
+  // silhouette distance (union of parts)
+  SDF.mold = function (m, x, y) {
+    const lx = x - m.cx, ly = y - m.cy;
+    const ps = m.parts;
+    let d = ps[0].f(lx, ly);
+    for (let i = 1; i < ps.length; i++) {
+      const v = ps[i].f(lx, ly);
+      if (v < d) d = v;
+    }
+    return d;
+  };
+  function partH(p, d, m) {
+    if (d >= 0) return 0;
+    if (p.k === 'flat') return smin(-d * m.slope, p.H, m.kr);
+    const u = Math.min(-d / p.R, 1);
+    return p.H * Math.sqrt(1 - (1 - u) * (1 - u));
+  }
+  function partF(p, d, m) {
+    // sheet pulled tight over the part: rounded base fillet (+ rounded top edge for blocks)
+    if (p.k === 'flat') return smin(smax(-d * m.slope, 0, m.kf), p.H, m.kr);
+    const raw = d < 0 ? partH(p, d, m) : -d * m.slope;
+    return smax(raw, 0, m.kf);
+  }
+  /* full evaluation at a world point. out[0]=silhouette distance, out[1]=solid height,
+   * out[2]=formed-sheet height (excl. thickness), out[3]=index of the topmost part */
+  SDF.evalMold = function (m, x, y, out, noForm) {
+    const lx = x - m.cx, ly = y - m.cy;
+    const ps = m.parts;
+    let d = 9, h = 0, f = 0, top = 0;
+    for (let i = 0; i < ps.length; i++) {
+      const p = ps[i];
+      const v = p.f(lx, ly);
+      if (v < d) d = v;
+      const hh = partH(p, v, m);
+      if (hh > h) { h = hh; top = i; }
+      if (!noForm) {
+        const ff = partF(p, v, m);
+        if (ff > f) f = ff;
+      }
+    }
+    out[0] = d; out[1] = h; out[2] = f; out[3] = top;
+  };
+  const EV = new Float64Array(4);
+  SDF.moldHAt = function (m, x, y) {
+    SDF.evalMold(m, x, y, EV, true);
+    return EV[1];
+  };
+
+  F.MOLDS = [F.makeMold('star', -0.5, 0.0), F.makeMold('heart', 0.5, 0.0)];
 
   // ---------- plastic colours ----------
   // "target" = colour seen through one flat sheet (path ≈ 1.5 t0) over white
@@ -124,6 +275,24 @@
     const h = (v) => Math.round(v * 255);
     c.css = 'rgb(' + h(c.target[0]) + ',' + h(c.target[1]) + ',' + h(c.target[2]) + ')';
   });
+
+  // stacked sheets: absorption adds up, so yellow + blue looks green
+  F.mixColors = function (idx) {
+    if (idx.length === 1) return F.COLORS[idx[0]];
+    const sg = [0, 0, 0];
+    idx.forEach((i) => { for (let c = 0; c < 3; c++) sg[c] += F.COLORS[i].sigma[c]; });
+    // a stack is thicker: keep the optical path per sheet, scale the absorption a little down
+    const k = idx.length === 2 ? 0.8 : 0.62;
+    const sigma = sg.map((v) => v * k);
+    const target = sigma.map((v) => Math.exp(-v * 1.5));
+    const h = (v) => Math.round(Math.min(1, v) * 255);
+    const e = (v) => Math.round(Math.min(1, v * 0.6 + 0.4) * 255);
+    return {
+      name: 'mix' + idx.join(''), mix: idx.slice(), sigma, target,
+      css: 'rgb(' + h(target[0]) + ',' + h(target[1]) + ',' + h(target[2]) + ')',
+      edge: 'rgb(' + e(target[0]) + ',' + e(target[1]) + ',' + e(target[2]) + ')',
+    };
+  };
 
   // ---------- camera: orthographic, yaw psi then pitch phi ----------
   function Cam(phi, psi) {
