@@ -127,11 +127,161 @@
     }
   }
 
+  // ---- 出来事の音（どれもやさしく、短く） ----
+  function ok() {
+    return ctx && ctx.state === 'running';
+  }
+  function tone(freq, type, t0, dur, vol, f1) {
+    const t = ctx.currentTime + (t0 || 0);
+    const o = ctx.createOscillator();
+    o.type = type || 'sine';
+    o.frequency.setValueAtTime(freq, t);
+    if (f1) o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g);
+    g.connect(master);
+    o.start(t);
+    o.stop(t + dur + 0.05);
+  }
+  function noise(t0, dur, vol, type, freq, q, f1) {
+    const t = ctx.currentTime + (t0 || 0);
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuf;
+    const f = ctx.createBiquadFilter();
+    f.type = type || 'lowpass';
+    f.frequency.setValueAtTime(freq || 800, t);
+    if (f1) f.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    f.Q.value = q || 0.7;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(f);
+    f.connect(g);
+    g.connect(master);
+    src.start(t, Math.random() * 1.2, dur + 0.1);
+  }
+  const PENTA = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.5];
+  const fx = {
+    // ガラスをコン（液が多い・揺れているほど少し低い）
+    knock: function (p) {
+      if (!ok()) return;
+      const f = 1500 * (p || 1);
+      tone(f, 'sine', 0, 0.35, 0.09);
+      tone(f * 2.76, 'sine', 0, 0.18, 0.025);
+      noise(0, 0.04, 0.04, 'highpass', 3000);
+    },
+    // 机をトン
+    tok: function () {
+      if (!ok()) return;
+      tone(220, 'triangle', 0, 0.12, 0.08, 160);
+      noise(0, 0.05, 0.03, 'lowpass', 900);
+    },
+    // ぽちゃ（しずくが落ちる）
+    drip: function (size) {
+      if (!ok()) return;
+      const f = 700 + Math.random() * 300;
+      tone(f, 'sine', 0, 0.14, 0.05 + 0.05 * (size || 0.5), f * 0.45);
+    },
+    // ぺたっ（液が磁石に飛びつく）
+    stick: function () {
+      if (!ok()) return;
+      noise(0, 0.22, 0.12, 'lowpass', 1600, 1.2, 300);
+      tone(140, 'sine', 0, 0.25, 0.09, 260);
+    },
+    // ずずっ（壁を這い上がる）
+    creep: function (v) {
+      if (!ok()) return;
+      noise(0, 0.5, 0.025 + 0.04 * (v || 0.5), 'bandpass', 500, 2, 900);
+    },
+    // するる（壁からずり落ちる）
+    slide: function () {
+      if (!ok()) return;
+      noise(0, 0.45, 0.05, 'bandpass', 900, 1.5, 300);
+    },
+    // ぷちっ（ちぎれる）
+    tear: function () {
+      if (!ok()) return;
+      tone(900, 'sine', 0, 0.08, 0.08, 400);
+      tone(500, 'sine', 0.05, 0.12, 0.05, 260);
+    },
+    // カチッ（磁石どうしがくっつく）
+    click: function () {
+      if (!ok()) return;
+      tone(2400, 'square', 0, 0.03, 0.04);
+      tone(1200, 'triangle', 0, 0.12, 0.07);
+      noise(0, 0.03, 0.06, 'highpass', 4000);
+    },
+    // ぽん（はなれる）
+    pop: function () {
+      if (!ok()) return;
+      tone(400, 'sine', 0, 0.12, 0.08, 800);
+    },
+    // くるっ（回る）
+    whirl: function (n) {
+      if (!ok()) return;
+      noise(0, 0.3 + 0.1 * (n || 1), 0.05, 'bandpass', 600, 3, 2200);
+    },
+    // リズムの音（たたくたびに音階を上がる）
+    beat: function (i) {
+      if (!ok()) return;
+      const f = PENTA[i % PENTA.length];
+      tone(f, 'triangle', 0, 0.3, 0.08);
+      tone(f * 2, 'sine', 0, 0.15, 0.02);
+    },
+    // ぴょん
+    boing: function () {
+      if (!ok()) return;
+      tone(260, 'sine', 0, 0.35, 0.09, 620);
+    },
+    // 鉄の玉がちりん
+    clink: function () {
+      if (!ok()) return;
+      tone(2900, 'sine', 0, 0.25, 0.05);
+      tone(4100, 'sine', 0.02, 0.18, 0.03);
+    },
+    // ぽちゃん（玉を入れる）
+    plop: function () {
+      if (!ok()) return;
+      tone(420, 'sine', 0, 0.22, 0.1, 160);
+      noise(0, 0.12, 0.04, 'lowpass', 1200);
+    },
+    // 星（1〜3）
+    stars: function (n) {
+      if (!ok()) return;
+      const seq = n >= 3 ? [0, 2, 4, 5] : n === 2 ? [0, 2, 4] : [2, 0];
+      seq.forEach((k, i) => tone(PENTA[k], 'sine', i * 0.11, 0.5, n === 1 ? 0.05 : 0.08));
+    },
+    // 新しいスタンプ
+    found: function () {
+      if (!ok()) return;
+      [4, 5, 7].forEach((k, i) => tone(PENTA[k], 'triangle', 0.05 + i * 0.08, 0.35, 0.05));
+    },
+    // なおった
+    fixed: function () {
+      if (!ok()) return;
+      [0, 2, 4, 7].forEach((k, i) => tone(PENTA[k], 'sine', i * 0.09, 0.45, 0.07));
+    },
+    // ぜんぶ見つけた
+    fanfare: function () {
+      if (!ok()) return;
+      [0, 2, 4, 5, 4, 5, 7].forEach((k, i) => tone(PENTA[k], 'triangle', i * 0.14, 0.5, 0.08));
+    },
+    // あぶない（近すぎ）ときの、小さく上がっていく音
+    strain: function (v) {
+      if (!ok()) return;
+      tone(500 + 500 * v, 'sine', 0, 0.12, 0.02 + 0.02 * v);
+    },
+  };
+
   document.addEventListener('visibilitychange', () => {
     if (!ctx) return;
     if (document.hidden) ctx.suspend();
     else ctx.resume();
   });
 
-  F74.Sound = { unlock: unlock, update: update };
+  F74.Sound = { unlock: unlock, update: update, fx: fx };
 })();
