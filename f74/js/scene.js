@@ -292,83 +292,358 @@
     g.addColorStop(1, '#3a2311');
     return g;
   }
-  function drawMagnet(ctx, v, m) {
-    const x0 = m.x - m.hx,
-      x1 = m.x + m.hx,
-      y0 = m.y - m.hy,
-      y1 = m.y + m.hy;
+  // 棒磁石を、回転も含めて描く。m.stuck>0 なら底に黒い液がぶら下がる。m.ball があれば鉄の玉もくっつく。
+  function magCorners(m) {
+    const ca = Math.cos(m.ang || 0),
+      sa = Math.sin(m.ang || 0);
+    const pts = [];
+    const L = [
+      [-m.hx, -m.hy],
+      [m.hx, -m.hy],
+      [m.hx, m.hy],
+      [-m.hx, m.hy],
+    ];
+    for (let k = 0; k < 4; k++) pts.push([m.x + L[k][0] * ca - L[k][1] * sa, m.y + L[k][0] * sa + L[k][1] * ca]);
+    return { pts: pts, ca: ca, sa: sa };
+  }
+  // 磁石の画面上の範囲（当たり判定・消去用）
+  function magnetBox(v, m) {
+    const c = magCorners(m).pts;
+    let x0 = 1e9,
+      x1 = -1e9,
+      y0 = 1e9,
+      y1 = -1e9;
+    for (let k = 0; k < 4; k++) {
+      for (const z of [m.zb, m.zt]) {
+        const X = v.px(c[k][0], c[k][1], z),
+          Y = v.py(c[k][0], c[k][1], z);
+        if (X < x0) x0 = X;
+        if (X > x1) x1 = X;
+        if (Y < y0) y0 = Y;
+        if (Y > y1) y1 = Y;
+      }
+    }
+    // ぶら下がった液や玉のぶん下へ
+    const s = v.s(m.y);
+    const hang = (m.stuck || 0) * 0.16 + (m.ball ? 0.16 : 0);
+    y1 += hang * v.cosT * s;
+    return [x0, y0, x1, y1];
+  }
+  function blackGloss(ctx, x0, x1, a) {
+    const g = ctx.createLinearGradient(x0, 0, x1, 0);
+    g.addColorStop(0, 'rgba(70,72,76,' + a + ')');
+    g.addColorStop(0.18, 'rgba(14,14,15,' + a + ')');
+    g.addColorStop(0.6, 'rgba(5,5,6,' + a + ')');
+    g.addColorStop(0.9, 'rgba(26,26,28,' + a + ')');
+    g.addColorStop(1, 'rgba(10,10,10,' + a + ')');
+    return g;
+  }
+  // 磁石の底にくっついた液（下向きのとげとげ）
+  function drawBeard(ctx, v, m, C, t) {
+    const st = m.stuck;
+    const ca = C.ca,
+      sa = C.sa;
+    const zb = m.zb;
+    const wob = Math.sin(t * 7.3) * 0.006 * st;
+    const lagx = -(m.vx || 0) * 0.03,
+      lagy = -(m.vy || 0) * 0.03;
+    const W = (lx, ly, z) => {
+      const x = m.x + lx * ca - ly * sa,
+        y = m.y + lx * sa + ly * ca;
+      return [v.px(x, y, z), v.py(x, y, z)];
+    };
+    const n = 7;
+    for (const row of [0.35, -0.8]) {
+      for (let k = 0; k < n; k++) {
+        const u = (k + 0.5) / n;
+        const lx = (u * 2 - 1) * m.hx * 0.9;
+        const ly = row * m.hy;
+        const mid = 1 - Math.abs(u * 2 - 1) * 0.5;
+        const hsh = 0.75 + 0.5 * Math.abs(Math.sin(k * 12.9898 + row * 78.233));
+        const len = st * (0.05 + 0.075 * mid * hsh);
+        const rb = 0.03 + 0.012 * st;
+        const zb0 = zb - 0.025 * st;
+        const a = W(lx - rb, ly, zb0 + 0.004),
+          b = W(lx + rb, ly, zb0 + 0.004);
+        const tip = W(lx + lagx + wob * (1 + k * 0.2), ly + lagy, zb0 - len);
+        const c1 = W(lx - rb * 0.3, ly, zb0 - len * 0.4),
+          c2 = W(lx + rb * 0.3, ly, zb0 - len * 0.4);
+        ctx.beginPath();
+        ctx.moveTo(a[0], a[1]);
+        ctx.quadraticCurveTo(c1[0], c1[1], tip[0], tip[1]);
+        ctx.quadraticCurveTo(c2[0], c2[1], b[0], b[1]);
+        ctx.closePath();
+        ctx.fillStyle = blackGloss(ctx, a[0], b[0], 1);
+        ctx.fill();
+      }
+    }
+  }
+
+  // 手前の壁に張り付いた液（ガラス越しに見える黒い膜）。奥の壁は液面の高さ場で描く。
+  function drawWallFilm(ctx, v, vis, NB, t) {
+    let any = false;
+    for (let k = 0; k < NB; k++) if (vis[k] > 0.03) any = true;
+    if (!any) return null;
+    let x0 = 1e9,
+      x1 = -1e9,
+      y0 = 1e9,
+      y1 = -1e9;
+    let k = 0;
+    const amt = (a) => {
+      let f = (a / (Math.PI * 2)) * NB - 0.5;
+      let b0 = Math.floor(f);
+      const fr = f - b0;
+      b0 = (b0 + NB) % NB;
+      return vis[b0] + (vis[(b0 + 1) % NB] - vis[b0]) * fr;
+    };
+    // 手前半分（角度 π..2π）を細かくたどり、膜のある区間ごとに塗る
+    const A0 = Math.PI + 0.02,
+      A1 = Math.PI * 2 - 0.02;
+    const steps = 160;
+    let run = [];
+    const flush = () => {
+      if (run.length < 2) {
+        run = [];
+        return;
+      }
+      ctx.beginPath();
+      for (let i = 0; i < run.length; i++) {
+        const r = run[i];
+        const X = v.px(r[0], r[1], r[2]),
+          Y = v.py(r[0], r[1], r[2]);
+        if (i === 0) ctx.moveTo(X, Y);
+        else ctx.lineTo(X, Y);
+        if (X < x0) x0 = X;
+        if (X > x1) x1 = X;
+        if (Y < y0) y0 = Y;
+      }
+      for (let i = run.length - 1; i >= 0; i--) {
+        const r = run[i];
+        const X = v.px(r[0], r[1], 0.0),
+          Y = v.py(r[0], r[1], 0.0);
+        ctx.lineTo(X, Y);
+        if (Y > y1) y1 = Y;
+      }
+      ctx.closePath();
+      // 薄い膜は茶色く透けて見える（磁性流体の薄い膜の色）。下ほど厚くて黒い。
+      const Yb = v.py(0, -1, 0),
+        Yt = v.py(0, -1, 0.11);
+      const g = ctx.createLinearGradient(0, Yb, 0, Yt);
+      g.addColorStop(0, 'rgba(14,12,10,0.95)');
+      g.addColorStop(0.45, 'rgba(48,32,20,0.9)');
+      g.addColorStop(0.85, 'rgba(120,82,48,0.7)');
+      g.addColorStop(1, 'rgba(150,108,66,0.55)');
+      ctx.fillStyle = g;
+      ctx.fill();
+      // 上のふちのつや
+      ctx.beginPath();
+      for (let i = 0; i < run.length; i++) {
+        const r = run[i];
+        const X = v.px(r[0], r[1], r[2] - 0.006),
+          Y = v.py(r[0], r[1], r[2] - 0.006);
+        if (i === 0) ctx.moveTo(X, Y);
+        else ctx.lineTo(X, Y);
+      }
+      ctx.lineWidth = Math.max(1, v.S * 0.003);
+      ctx.strokeStyle = 'rgba(230,220,205,0.5)';
+      ctx.stroke();
+      run = [];
+    };
+    for (let i = 0; i <= steps; i++) {
+      const a = A0 + ((A1 - A0) * i) / steps;
+      const w = amt(a);
+      if (w > 0.03) {
+        // ふちは少し波うち、ところどころ垂れている
+        const z = 0.006 + w * (0.1 + 0.012 * Math.sin(a * 41) + 0.008 * Math.sin(a * 17 + 1.3));
+        run.push([Math.cos(a) * 1.005, Math.sin(a) * 1.005, z]);
+      } else flush();
+      void k;
+    }
+    flush();
+    return x1 > x0 ? [x0 - 3, y0 - 3, x1 + 3, y1 + 3] : null;
+  }
+
+  // 鉄の玉（画面座標・半径 r）。coat: 0=銀色, 1=黒い液をまとった
+  function drawBall(ctx, X, Y, r, coat, spikes) {
+    if (spikes > 0) {
+      ctx.fillStyle = '#060606';
+      ctx.beginPath();
+      const n = 14;
+      for (let k = 0; k <= n * 2; k++) {
+        const a = (k / (n * 2)) * Math.PI * 2;
+        const rr = k % 2 === 0 ? r * (1 + 0.55 * spikes) : r * 0.95;
+        const x = X + Math.cos(a) * rr,
+          y = Y + Math.sin(a) * rr;
+        if (k === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.fill();
+    }
+    const g = ctx.createRadialGradient(X - r * 0.35, Y - r * 0.4, r * 0.05, X, Y, r);
+    if (coat > 0.5) {
+      g.addColorStop(0, '#9a9da2');
+      g.addColorStop(0.18, '#2a2b2e');
+      g.addColorStop(0.6, '#08080a');
+      g.addColorStop(1, '#151516');
+    } else {
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(0.15, '#e9ecef');
+      g.addColorStop(0.5, '#8e959c');
+      g.addColorStop(0.8, '#4c5257');
+      g.addColorStop(1, '#a2a7ab');
+    }
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(X, Y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  function drawMagnet(ctx, v, m, t) {
+    const C = magCorners(m);
+    const P = C.pts;
     const zb = m.zb,
       zt = m.zt;
     const lw = Math.max(1, v.S * 0.0025);
+    const ca = C.ca,
+      sa = C.sa;
     ctx.lineJoin = 'round';
-    // 側面（見えるほうだけが前面・上面に隠れずに残る）
-    for (const xs of [x0, x1]) {
-      quad(ctx, v, [
-        [xs, y0, zb],
-        [xs, y1, zb],
-        [xs, y1, zt],
-        [xs, y0, zt],
-      ]);
-      ctx.fillStyle = '#5d6166';
-      ctx.fill();
+    if (m.stuck > 0.01) drawBeard(ctx, v, m, C, t || 0);
+    if (m.ball) {
+      const bx = m.x + m.ball.lx * ca,
+        by = m.y + m.ball.lx * sa;
+      const z = zb - 0.06;
+      const s = v.s(by);
+      drawBall(ctx, v.px(bx, by, z), v.py(bx, by, z), 0.055 * s, 1, 0.8);
     }
-    // 前面：手前の部屋と机を映す（上が明るく、下に机の明るい帯）
-    quad(ctx, v, [
-      [x0, y0, zb],
-      [x1, y0, zb],
-      [x1, y0, zt],
-      [x0, y0, zt],
-    ]);
-    const yTop = v.py(m.x, y0, zt),
-      yBot = v.py(m.x, y0, zb);
-    let g = ctx.createLinearGradient(0, yTop, 0, yBot);
-    g.addColorStop(0, '#eef1f3');
-    g.addColorStop(0.08, '#a9aeb3');
-    g.addColorStop(0.35, '#6b7076');
-    g.addColorStop(0.62, '#8b9096');
-    g.addColorStop(0.8, '#c7c4bd');
-    g.addColorStop(0.93, '#7a7d80');
-    g.addColorStop(1, '#3b3d40');
-    ctx.fillStyle = g;
-    ctx.fill();
-    // 前面の横方向の映り込み（左の窓が明るい）
-    const xl = v.px(x0, y0, zb),
-      xr = v.px(x1, y0, zb);
-    g = ctx.createLinearGradient(xl, 0, xr, 0);
-    g.addColorStop(0, 'rgba(255,255,255,0.32)');
-    g.addColorStop(0.12, 'rgba(255,255,255,0.10)');
-    g.addColorStop(0.3, 'rgba(255,255,255,0.0)');
-    g.addColorStop(0.7, 'rgba(0,0,0,0.0)');
-    g.addColorStop(0.88, 'rgba(255,236,210,0.12)');
-    g.addColorStop(1, 'rgba(0,0,0,0.2)');
-    ctx.fillStyle = g;
-    ctx.fill();
+    // 目の位置（カメラ）
+    const ey = -v.cosT / v.K;
+    // 側面：見える面だけ（凸なので重ならない）
+    const N = [
+      [0, -1, 0, 1], // 前（ローカル -y）: 角 0,1
+      [1, 0, 1, 2], // 右（+x）: 角 1,2
+      [0, 1, 2, 3], // 奥（+y）: 角 2,3
+      [-1, 0, 3, 0], // 左（-x）: 角 3,0
+    ];
+    let bestF = -2,
+      bestFace = null;
+    for (let f = 0; f < 4; f++) {
+      const nlx = N[f][0],
+        nly = N[f][1];
+      const nx = nlx * ca - nly * sa,
+        ny = nlx * sa + nly * ca;
+      const a = P[N[f][2]],
+        b = P[N[f][3]];
+      const cx = (a[0] + b[0]) * 0.5,
+        cy = (a[1] + b[1]) * 0.5;
+      if (nx * (0 - cx) + ny * (ey - cy) <= 0) continue;
+      quad(ctx, v, [
+        [a[0], a[1], zb],
+        [b[0], b[1], zb],
+        [b[0], b[1], zt],
+        [a[0], a[1], zt],
+      ]);
+      // 前面：手前の部屋と机を映す（上が明るく、下に机の明るい帯）
+      const yTop = v.py(cx, cy, zt),
+        yBot = v.py(cx, cy, zb);
+      let g = ctx.createLinearGradient(0, yTop, 0, yBot);
+      g.addColorStop(0, '#eef1f3');
+      g.addColorStop(0.08, '#a9aeb3');
+      g.addColorStop(0.35, '#6b7076');
+      g.addColorStop(0.62, '#8b9096');
+      g.addColorStop(0.8, '#c7c4bd');
+      g.addColorStop(0.93, '#7a7d80');
+      g.addColorStop(1, '#3b3d40');
+      ctx.fillStyle = g;
+      ctx.fill();
+      const xl = v.px(a[0], a[1], zb),
+        xr = v.px(b[0], b[1], zb);
+      // 横方向の映り込み（左の窓が明るい）
+      if (Math.abs(xr - xl) > 2) {
+        g = ctx.createLinearGradient(xl, 0, xr, 0);
+        g.addColorStop(0, 'rgba(255,255,255,0.32)');
+        g.addColorStop(0.12, 'rgba(255,255,255,0.10)');
+        g.addColorStop(0.3, 'rgba(255,255,255,0.0)');
+        g.addColorStop(0.7, 'rgba(0,0,0,0.0)');
+        g.addColorStop(0.88, 'rgba(255,236,210,0.12)');
+        g.addColorStop(1, 'rgba(0,0,0,0.2)');
+        ctx.fillStyle = g;
+        ctx.fill();
+      }
+      // カメラに向いていない面ほど暗い。左を向いた面は窓の光で少し明るい
+      const facing = -ny;
+      const dark = Math.max(0, 0.5 * (1 - Math.max(0, facing)) - 0.14 * Math.max(0, -nx));
+      if (dark > 0.01) {
+        ctx.fillStyle = 'rgba(28,30,34,' + dark.toFixed(3) + ')';
+        ctx.fill();
+      }
+      // 液がくっついていると、面の下のほうまで黒い液が這い上がる
+      if (m.stuck > 0.01) {
+        const st = m.stuck;
+        ctx.beginPath();
+        const nn = 8;
+        for (let k = 0; k <= nn; k++) {
+          const u = k / nn;
+          const x = a[0] + (b[0] - a[0]) * u,
+            y = a[1] + (b[1] - a[1]) * u;
+          const z = zb + 0.03 * st * (0.55 + 0.45 * Math.sin(k * 2.3 + (t || 0) * 2 + f));
+          const X = v.px(x, y, z),
+            Y = v.py(x, y, z);
+          if (k === 0) ctx.moveTo(X, Y);
+          else ctx.lineTo(X, Y);
+        }
+        ctx.lineTo(v.px(b[0], b[1], zb - 0.002), v.py(b[0], b[1], zb - 0.002));
+        ctx.lineTo(v.px(a[0], a[1], zb - 0.002), v.py(a[0], a[1], zb - 0.002));
+        ctx.closePath();
+        ctx.fillStyle = blackGloss(ctx, Math.min(xl, xr), Math.max(xl, xr) + 1, 0.97);
+        ctx.fill();
+      }
+      if (facing > bestF) {
+        bestF = facing;
+        bestFace = [a, b];
+      }
+    }
     // 上面：天井の明かりを映して明るい
     quad(ctx, v, [
-      [x0, y0, zt],
-      [x1, y0, zt],
-      [x1, y1, zt],
-      [x0, y1, zt],
+      [P[0][0], P[0][1], zt],
+      [P[1][0], P[1][1], zt],
+      [P[2][0], P[2][1], zt],
+      [P[3][0], P[3][1], zt],
     ]);
-    g = ctx.createLinearGradient(xl, v.py(m.x, y1, zt), xr, v.py(m.x, y0, zt));
+    let x0 = 1e9,
+      x1 = -1e9,
+      yA = 1e9,
+      yB = -1e9;
+    for (let k = 0; k < 4; k++) {
+      const X = v.px(P[k][0], P[k][1], zt),
+        Y = v.py(P[k][0], P[k][1], zt);
+      x0 = Math.min(x0, X);
+      x1 = Math.max(x1, X);
+      yA = Math.min(yA, Y);
+      yB = Math.max(yB, Y);
+    }
+    let g = ctx.createLinearGradient(x0, yA, x1, yB);
     g.addColorStop(0, '#f6f8f9');
     g.addColorStop(0.5, '#d9dde0');
     g.addColorStop(1, '#a3a8ad');
     ctx.fillStyle = g;
     ctx.fill();
     // 角の面取りのハイライト
-    ctx.beginPath();
-    ctx.moveTo(v.px(x0, y0, zt), v.py(x0, y0, zt));
-    ctx.lineTo(v.px(x1, y0, zt), v.py(x1, y0, zt));
-    ctx.lineWidth = lw * 1.2;
-    ctx.strokeStyle = 'rgba(255,255,255,0.95)';
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(v.px(x0, y0, zb), v.py(x0, y0, zb));
-    ctx.lineTo(v.px(x1, y0, zb), v.py(x1, y0, zb));
-    ctx.lineWidth = lw;
-    ctx.strokeStyle = 'rgba(20,20,22,0.6)';
-    ctx.stroke();
+    if (bestFace) {
+      const a = bestFace[0],
+        b = bestFace[1];
+      ctx.beginPath();
+      ctx.moveTo(v.px(a[0], a[1], zt), v.py(a[0], a[1], zt));
+      ctx.lineTo(v.px(b[0], b[1], zt), v.py(b[0], b[1], zt));
+      ctx.lineWidth = lw * 1.2;
+      ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(v.px(a[0], a[1], zb), v.py(a[0], a[1], zb));
+      ctx.lineTo(v.px(b[0], b[1], zb), v.py(b[0], b[1], zb));
+      ctx.lineWidth = lw;
+      ctx.strokeStyle = 'rgba(20,20,22,0.6)';
+      ctx.stroke();
+    }
 
     // 木の棒（上面の中心から上へ）
     const s = v.s(m.y);
@@ -387,6 +662,11 @@
     ctx.lineTo(X + ra, -10);
     ctx.closePath();
     ctx.fill();
+    // 予備の磁石は持ち手に赤い印
+    if (m.tag) {
+      ctx.fillStyle = m.tag;
+      ctx.fillRect(X - ra, Y - s * 0.16, ra * 2, s * 0.035);
+    }
   }
 
   F74.View = View;
@@ -394,6 +674,10 @@
     drawBackground: drawBackground,
     buildFront: buildFront,
     drawMagnet: drawMagnet,
+    magnetBox: magnetBox,
+    drawWallFilm: drawWallFilm,
+    drawBall: drawBall,
+    blackGloss: blackGloss,
     R_OUT: R_OUT,
   };
 })();
