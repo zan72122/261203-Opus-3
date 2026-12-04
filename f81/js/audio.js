@@ -297,4 +297,150 @@
     o.start(t);
     o.stop(t + 0.22);
   };
+  // ------------------------------------------------------------ 遊びの音（どれも小さく、やさしく）
+  function tone(t, f0, f1, dur, vol, type, p) {
+    const o = ac.createOscillator();
+    o.type = type || 'sine';
+    o.frequency.setValueAtTime(f0, t);
+    if (f1 && f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t + dur * 0.8);
+    const g = ac.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol, t + Math.min(0.02, dur * 0.2));
+    g.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+    o.connect(g);
+    pan(g, p || 0).connect(master);
+    o.start(t);
+    o.stop(t + dur + 0.02);
+  }
+  function hiss(t, dur, freq, q, vol, type) {
+    const s = noise(t, dur);
+    const f = ac.createBiquadFilter();
+    f.type = type || 'bandpass';
+    f.frequency.value = freq;
+    f.Q.value = q;
+    const g = ac.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol, t + Math.min(0.3, dur * 0.3));
+    g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+    s.connect(f);
+    f.connect(g);
+    g.connect(master);
+    return g;
+  }
+  // 水をふるい落とす（ぷるぷる）
+  A.shake = function () {
+    if (!A.ok()) return;
+    const t = ac.currentTime + 0.01;
+    for (let i = 0; i < 4; i++) tone(t + i * 0.045, 700 + Math.random() * 500, 1500 + Math.random() * 600, 0.09, 0.04, 'sine', (Math.random() - 0.5) * 0.8);
+  };
+  // ぎゅーっとしぼる水
+  A.squeeze = function (dur) {
+    if (!A.ok()) return;
+    hiss(ac.currentTime + 0.01, dur || 0.6, 900, 0.6, 0.06);
+  };
+  // 種がいっぺんに飛び散る（パラパラ）
+  A.burst = function () {
+    if (!A.ok()) return;
+    const t = ac.currentTime + 0.01;
+    for (let i = 0; i < 14; i++) setTimeout(() => A.tick(), 30 + Math.random() * 900);
+    for (let i = 0; i < 3; i++) setTimeout(() => A.flutter(), i * 120);
+    tone(t, 520, 880, 0.25, 0.03, 'triangle');
+  };
+  // 氷（ちりん）
+  A.tinkle = function () {
+    if (!A.ok()) return;
+    const t = ac.currentTime + 0.01;
+    const f = 2200 + Math.random() * 900;
+    tone(t, f, f, 0.6, 0.03, 'sine', (Math.random() - 0.5) * 0.6);
+    tone(t + 0.07, f * 1.5, f * 1.5, 0.4, 0.015, 'sine');
+  };
+  // ゆげ（しゅわー）
+  A.steam = function (vol) {
+    if (!A.ok()) return;
+    hiss(ac.currentTime + 0.01, 1.4, 3800, 0.5, 0.035 * (vol || 1));
+  };
+  // ころん（木のやわらかい音）
+  A.thump = function () {
+    if (!A.ok()) return;
+    const t = ac.currentTime + 0.01;
+    tone(t, 190, 120, 0.22, 0.12, 'triangle');
+    tone(t + 0.16, 230, 160, 0.14, 0.05, 'triangle');
+  };
+  // よいしょ（起き上がる）
+  A.boing = function () {
+    if (!A.ok()) return;
+    const t = ac.currentTime + 0.01;
+    tone(t, 330, 520, 0.18, 0.05, 'sine');
+    tone(t + 0.16, 440, 700, 0.22, 0.05, 'sine');
+  };
+  // 色水がじょうろに入る（とぷん）
+  A.bloop = function (k) {
+    if (!A.ok()) return;
+    const t = ac.currentTime + 0.01;
+    const f = [520, 600, 680][k || 0] || 560;
+    tone(t, f, f * 1.9, 0.14, 0.06, 'sine');
+    tone(t + 0.09, f * 0.8, f * 1.4, 0.1, 0.03, 'sine');
+  };
+  // 種を鉢にうえる（ぽすっ）
+  A.plant = function () {
+    if (!A.ok()) return;
+    const t = ac.currentTime + 0.01;
+    tone(t, 260, 150, 0.12, 0.07, 'triangle');
+    hiss(t, 0.15, 600, 0.8, 0.03);
+  };
+  // 芽が出る（ぴょこん）
+  A.sprout = function () {
+    if (!A.ok()) return;
+    const t = ac.currentTime + 0.01;
+    tone(t, 520, 1040, 0.18, 0.05, 'sine');
+    tone(t + 0.15, 780, 1560, 0.2, 0.04, 'sine');
+  };
+  // 見つけた！（きらりん）
+  A.found = function (first) {
+    if (!A.ok()) return;
+    const t0 = ac.currentTime + 0.03;
+    const ns = first ? [1047, 1319, 1568, 2093] : [1319, 1568];
+    ns.forEach((f, i) => tone(t0 + i * 0.08, f, f, 0.5, first ? 0.035 : 0.022, 'sine'));
+  };
+  // 大成功：長いきらきら
+  A.chimeBig = function () {
+    if (!A.ok()) return;
+    const t0 = ac.currentTime + 0.05;
+    [784, 988, 1175, 1568, 1976, 2349].forEach((f, i) => {
+      tone(t0 + i * 0.13, f, f, 1.6, 0.045, 'sine');
+      tone(t0 + i * 0.13, f * 2.76, f * 2.76, 0.6, 0.01, 'sine');
+    });
+  };
+  // いまいち（ぽこん）
+  A.pop = function () {
+    if (!A.ok()) return;
+    const t = ac.currentTime + 0.01;
+    tone(t, 300, 240, 0.25, 0.06, 'sine');
+  };
+  // ぷるぷる（開こうとしてがんばる）
+  A.strain = function () {
+    if (!A.ok()) return;
+    const t = ac.currentTime + 0.01;
+    for (let i = 0; i < 3; i++) tone(t + i * 0.07, 420, 380, 0.06, 0.025, 'triangle');
+  };
+  // 雨（ずっと鳴る）
+  let rainG = null;
+  A.setRain = function (lvl) {
+    if (!A.ok()) return;
+    if (!rainG) {
+      const s = ac.createBufferSource();
+      s.buffer = noiseBuf;
+      s.loop = true;
+      const f = ac.createBiquadFilter();
+      f.type = 'highpass';
+      f.frequency.value = 1800;
+      rainG = ac.createGain();
+      rainG.gain.value = 0;
+      s.connect(f);
+      f.connect(rainG);
+      rainG.connect(master);
+      s.start();
+    }
+    rainG.gain.setTargetAtTime(0.09 * lvl, ac.currentTime, 0.4);
+  };
 })();
