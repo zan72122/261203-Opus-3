@@ -343,6 +343,136 @@
     n.start(t, Math.random(), 0.4);
   };
 
+  // ---------------------------------------------------------------- 分岐の音（どれもやさしく、こわくない音）
+  // 風「ひゅ〜」: 強いほど大きく長く、音程も高く
+  AU.wind = function (s, pan) {
+    if (!ctx) return;
+    const t = ctx.currentTime + 0.01, du = 0.6 + s * 1.3;
+    const n = ctx.createBufferSource(); n.buffer = pink; n.loop = true;
+    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 2.2 + s * 2;
+    f.frequency.setValueAtTime(380 + s * 200, t);
+    f.frequency.linearRampToValueAtTime(900 + s * 1300, t + du * 0.35);
+    f.frequency.linearRampToValueAtTime(500 + s * 300, t + du);
+    const g = ctx.createGain(), v = 0.28 + 0.9 * s;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + du * 0.25);
+    g.gain.setValueAtTime(v * 0.85, t + du * 0.55); g.gain.linearRampToValueAtTime(0, t + du);
+    n.connect(f); f.connect(g); route(g, 1, 0.5, pan || 0);
+    n.start(t, Math.random() * 2); n.stop(t + du + 0.05);
+  };
+  // かぜぐもの「ふーっ」
+  AU.puff = function (s) {
+    if (!ctx) return;
+    const t = ctx.currentTime + 0.01, du = 0.35 + s * 0.5;
+    const n = ctx.createBufferSource(); n.buffer = white;
+    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.setValueAtTime(1800, t); f.frequency.linearRampToValueAtTime(700, t + du);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.06 + 0.1 * s, t + 0.04); g.gain.linearRampToValueAtTime(0, t + du);
+    n.connect(f); f.connect(g); route(g, 1, 0.3, -0.6);
+    n.start(t, Math.random(), du + 0.05);
+  };
+  // かぜぐもがふくらむ「ぷく」（長押し中、だんだん高く）
+  AU.blip = function (lv) {
+    if (!ctx) return;
+    const t = ctx.currentTime + 0.005, fr = 300 + lv * 500;
+    const o = ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(fr, t); o.frequency.exponentialRampToValueAtTime(fr * 1.25, t + 0.08);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.075, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+    o.connect(g); route(g, 1, 0.2, -0.6); o.start(t); o.stop(t + 0.14);
+  };
+  // 観客の声（母音フォルマント）。amHz>0 で「は・は・は」と区切る
+  function voices(n, dur, vol, f1, f2, glide, amHz) {
+    const t0 = ctx.currentTime + 0.02;
+    for (let i = 0; i < n; i++) {
+      const st = t0 + Math.random() * 0.2, du = dur * (0.7 + Math.random() * 0.3);
+      const f0 = Math.random() < 0.45 ? 240 + Math.random() * 160 : 140 + Math.random() * 80;
+      const o = ctx.createOscillator(); o.type = 'sawtooth';
+      o.frequency.setValueAtTime(f0 * (1 + glide * 0.5), st);
+      o.frequency.linearRampToValueAtTime(f0 * (1 - glide * 0.5), st + du);
+      const g = ctx.createGain();
+      const v = vol * (0.6 + Math.random() * 0.4);
+      g.gain.setValueAtTime(0, st); g.gain.linearRampToValueAtTime(v, st + 0.06);
+      g.gain.setValueAtTime(v, st + du * 0.6); g.gain.linearRampToValueAtTime(0, st + du);
+      const a = ctx.createBiquadFilter(); a.type = 'bandpass'; a.frequency.value = f1 * (0.92 + Math.random() * 0.16); a.Q.value = 6;
+      const b = ctx.createBiquadFilter(); b.type = 'bandpass'; b.frequency.value = f2 * (0.92 + Math.random() * 0.16); b.Q.value = 8;
+      const bg = ctx.createGain(); bg.gain.value = 0.6;
+      o.connect(a); o.connect(b); a.connect(g); b.connect(bg); bg.connect(g);
+      let last = g;
+      if (amHz > 0) {
+        const am = ctx.createGain(); am.gain.value = 0.5;
+        const lfo = ctx.createOscillator(); lfo.type = 'square'; lfo.frequency.value = amHz * (0.9 + Math.random() * 0.2);
+        const lg = ctx.createGain(); lg.gain.value = 0.5; lfo.connect(lg); lg.connect(am.gain);
+        g.connect(am); last = am; lfo.start(st); lfo.stop(st + du + 0.05);
+      }
+      route(last, 0.9, 0.7, Math.random() * 1.6 - 0.8);
+      o.start(st); o.stop(st + du + 0.05);
+    }
+  }
+  // 「あはは」
+  AU.laugh = function (v) { if (!ctx) return; voices(10, 1.3, 0.13 * (v || 0.5), 760, 1250, 0.25, 6.5); AU.cheer(0.15 * (v || 0.5)); };
+  // 「おっとっと / おー」（下がっていく声）
+  AU.oops = function (v) { if (!ctx) return; voices(8, 0.8, 0.12 * (v || 0.5), 480, 880, 0.5, 0); };
+  // スライドホイッスル「ひゅるる〜」（倒れていく合図）
+  AU.slide = function () {
+    if (!ctx) return;
+    const t = ctx.currentTime + 0.02;
+    const o = ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(1300, t); o.frequency.exponentialRampToValueAtTime(380, t + 0.9);
+    const vib = ctx.createOscillator(); vib.frequency.value = 6;
+    const vg = ctx.createGain(); vg.gain.value = 25; vib.connect(vg); vg.connect(o.frequency);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.05, t + 0.05);
+    g.gain.setValueAtTime(0.05, t + 0.7); g.gain.linearRampToValueAtTime(0, t + 0.95);
+    o.connect(g); route(g, 1, 0.4, 0);
+    o.start(t); vib.start(t); o.stop(t + 1); vib.stop(t + 1);
+  };
+  // きらきらのチャイム（0=小さく 1=ふつう 2〜3=大きく）
+  AU.chime = function (lvl) {
+    if (!ctx) return;
+    const t0 = ctx.currentTime + 0.01;
+    const seq = lvl >= 2 ? [1046.5, 1318.5, 1568, 2093] : lvl >= 1 ? [1318.5, 1568, 2093] : [1568, 2093];
+    const v = lvl >= 2 ? 0.05 : lvl >= 1 ? 0.04 : 0.028;
+    for (let i = 0; i < seq.length; i++) {
+      const st = t0 + i * 0.075;
+      for (let h = 1; h <= 2; h++) {
+        const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = seq[i] * (h === 1 ? 1 : 2.76);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0, st); g.gain.linearRampToValueAtTime(v / h, st + 0.005); g.gain.exponentialRampToValueAtTime(0.001, st + 0.9);
+        o.connect(g); route(g, 1, 0.6, (i - seq.length / 2) * 0.2);
+        o.start(st); o.stop(st + 0.95);
+      }
+    }
+  };
+  // 足ぶみの「ドドン」（低く短い）
+  AU.thud = function (v) {
+    if (!ctx) return;
+    for (let k = 0; k < 2; k++) {
+      const t = ctx.currentTime + 0.01 + k * 0.09;
+      const o = ctx.createOscillator(); o.type = 'sine';
+      o.frequency.setValueAtTime(90, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.2);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime((v || 0.3) * (k ? 0.5 : 0.7), t + 0.008); g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+      o.connect(g); route(g, 1, 0.3, 0);
+      o.start(t); o.stop(t + 0.32);
+    }
+  };
+  // 「あれれ？」の「ぽよ〜ん」（いまいちの時。こわくない、とぼけた音）
+  AU.boing = function () {
+    if (!ctx) return;
+    const notes = [[660, 0, 0.18], [495, 0.2, 0.45]];
+    for (let i = 0; i < notes.length; i++) {
+      const st = ctx.currentTime + 0.03 + notes[i][1], du = notes[i][2];
+      const o = ctx.createOscillator(); o.type = 'triangle';
+      o.frequency.setValueAtTime(notes[i][0], st); o.frequency.linearRampToValueAtTime(notes[i][0] * 0.94, st + du);
+      const vib = ctx.createOscillator(); vib.frequency.value = 7;
+      const vg = ctx.createGain(); vg.gain.value = i ? 12 : 0; vib.connect(vg); vg.connect(o.frequency);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, st); g.gain.linearRampToValueAtTime(0.08, st + 0.02); g.gain.exponentialRampToValueAtTime(0.001, st + du + 0.1);
+      o.connect(g); route(g, 1, 0.4, 0);
+      o.start(st); vib.start(st); o.stop(st + du + 0.15); vib.stop(st + du + 0.15);
+    }
+  };
+
   window.F82 = window.F82 || {};
   window.F82.audio = AU;
 })();
