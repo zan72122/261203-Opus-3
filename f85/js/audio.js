@@ -47,7 +47,7 @@
     if (!ac) return;
     const t = ac.currentTime;
     const persp = G.mode !== 'top';
-    const river = persp ? 0.05 * (1 - G.descent) + 0.03 : 0.1 + 0.32 * st.W;
+    const river = persp ? 0.05 * (1 - G.descent) + 0.03 : 0.1 + 0.32 * Math.min(1.2, st.W);
     riverG.gain.setTargetAtTime(river, t, 0.4);
     rainG.gain.setTargetAtTime(0.22 * st.dark, t, 0.5);
     // 余韻では小鳥がときどき鳴く
@@ -73,15 +73,84 @@
   A.blip = function (kind) {
     if (!ac) return;
     if (kind === 0) { tone(520, 360, 0.35, 0.12); tone(780, 540, 0.3, 0.04); }
+    else if (kind === 2) { tone(400, 300, 0.4, 0.12); tone(600, 450, 0.35, 0.05); }
     else { tone(700, 1500, 0.12, 0.1); tone(1100, 1900, 0.09, 0.04, 'sine', ac.currentTime + 0.05); }
   };
 
-  A.chime = function () {
+  // 雑音を短く鳴らす（土・水しぶき）
+  function noise(dur, f0, f1, vol, q, when) {
+    const t = (when || ac.currentTime) + 0.01;
+    const s = ac.createBufferSource(); s.buffer = nb;
+    const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = q || 1;
+    bp.frequency.setValueAtTime(f0, t);
+    bp.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    const g = ac.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + Math.min(0.03, dur * 0.2));
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    s.connect(bp); bp.connect(g); g.connect(master);
+    s.start(t, Math.random()); s.stop(t + dur + 0.05);
+  }
+  // 石がぽちゃん（積むほど音が高くなる）
+  A.plop = function (h) {
     if (!ac) return;
-    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+    const f = 300 + Math.min(1.8, h) * 160;
+    tone(f * 1.6, f * 0.7, 0.16, 0.13);
+    noise(0.12, 1800, 700, 0.05, 1.5);
+  };
+  A.roll = function () { if (!ac) return; tone(500, 260, 0.25, 0.05); noise(0.3, 900, 400, 0.03, 2); };
+  A.thunk = function () {
+    if (!ac) return;
+    tone(392, 0, 0.5, 0.09); tone(523.25, 0, 0.6, 0.07, 'sine', ac.currentTime + 0.12);
+  };
+  A.splash = function () {
+    if (!ac) return;
+    noise(1.1, 2400, 300, 0.22, 0.7);
+    [784, 659, 523, 440].forEach((f, i) => tone(f, f * 1.2, 0.18, 0.05, 'sine', ac.currentTime + 0.1 + i * 0.07));
+  };
+  A.dig = function (wet) {
+    if (!ac) return;
+    if (wet) { noise(0.22, 600, 250, 0.12, 2); tone(220, 160, 0.15, 0.05); }
+    else { noise(0.16, 1400, 500, 0.12, 1.2); tone(180, 120, 0.08, 0.04); }
+  };
+  // あふれた：ちゃぷちゃぷ（こわくない音）
+  A.slosh = function () {
+    if (!ac) return;
+    [660, 587, 523, 587, 523, 440].forEach((f, i) => tone(f, f * 0.85, 0.22, 0.06, 'sine', ac.currentTime + i * 0.16));
+    noise(1.2, 700, 400, 0.08, 1);
+  };
+  A.drain = function () {
+    if (!ac) return;
+    tone(300, 900, 0.28, 0.08); tone(450, 1200, 0.22, 0.03, 'sine', ac.currentTime + 0.05);
+  };
+  A.sun = function () {
+    if (!ac) return;
+    [523.25, 659.25, 783.99].forEach((f, i) => tone(f, 0, 1.4, 0.05, 'triangle', ac.currentTime + i * 0.06));
+    noise(0.9, 400, 2400, 0.06, 0.6);
+  };
+  A.fill = function () {
+    if (!ac) return;
+    for (let i = 0; i < 4; i++) tone(500 + i * 140, 800 + i * 160, 0.12, 0.05, 'sine', ac.currentTime + i * 0.1);
+  };
+  A.fish = function () { if (!ac) return; tone(900, 1300, 0.1, 0.05); noise(0.15, 2000, 900, 0.05, 1.5, ac.currentTime + 0.55); };
+  A.badge = function (isNew) {
+    if (!ac) return;
+    const n = isNew ? [1046.5, 1318.5, 1568, 2093] : [1046.5, 1318.5];
+    n.forEach((f, i) => tone(f, 0, 0.5, 0.035, 'sine', ac.currentTime + 0.4 + i * 0.09));
+  };
+
+  // できた合図：出来ばえで和音が変わる
+  A.chime = function (grade) {
+    if (!ac) return;
+    let notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+    let gap = 0.22, vol = 0.07;
+    if (grade === 'great') { notes = [523.25, 659.25, 783.99, 1046.5, 1318.5, 1568, 2093]; gap = 0.16; }
+    else if (grade === 'meh') { notes = [523.25, 587.33, 659.25]; vol = 0.06; }
+    else if (grade === 'muddy') { notes = [392, 493.88, 587.33, 783.99]; vol = 0.06; }
+    else if (grade === 'straight') { notes = [587.33, 739.99, 880, 1174.7]; }
     notes.forEach((f, i) => {
-      tone(f, 0, 2.2, 0.07, 'sine', ac.currentTime + i * 0.22);
-      tone(f * 2, 0, 1.2, 0.015, 'sine', ac.currentTime + i * 0.22);
+      tone(f, 0, 2.2, vol, 'sine', ac.currentTime + i * gap);
+      tone(f * 2, 0, 1.2, vol * 0.2, 'sine', ac.currentTime + i * gap);
     });
   };
 
