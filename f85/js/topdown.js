@@ -37,10 +37,14 @@
     ctx.drawImage(TD.bg, 0, 0);
     const k = S * dpr;
     ctx.setTransform(k, 0, 0, k, -TD.ox * k, -TD.oy * k);
+    const FX = F85.FX, tau = F85.getTau();
+    FX.under(ctx, st, time);
     const lakeRib = Rv.draw(ctx, st);
     const w = Rv.width(st);
     // 湖に空が映る
     if (lakeRib && st.calm > 0.01) drawLakeSky(ctx, lakeRib, st, time);
+    FX.ponds(ctx, st, time, false);
+    FX.lakeDeco(ctx, st, time, tau, false);
     // 水面の流れのすじ
     drawFlow(ctx, sim, st, w);
     // きらめき
@@ -57,10 +61,12 @@
       ctx.lineWidth = 1.2 + r.rad * 0.04;
       ctx.beginPath(); ctx.ellipse(r.x, r.y, r.rad, r.rad, 0, 0, Math.PI * 2); ctx.stroke();
     }
+    FX.top(ctx, st, time, tau);
     // 湖ができた合図：きらめきが三日月をなぞる
     if (sim.trail > 0 && sim.trail < 1.4) drawTrail(ctx, st, sim.trail);
     // 木
     drawTrees(ctx, time);
+    FX.birdsTop(ctx, time);
     // 雨雲の影と暗さ
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (st.dark > 0.005) {
@@ -71,7 +77,7 @@
     for (const c of sim.clouds) {
       const R = 190 * c.s;
       const gr = ctx.createRadialGradient(c.x + 60, c.y + 40, 0, c.x + 60, c.y + 40, R);
-      gr.addColorStop(0, `rgba(20,30,40,${(0.22 * c.a).toFixed(3)})`);
+      gr.addColorStop(0, `rgba(20,30,40,${(0.22 * c.a * Math.min(1.8, c.heavy || 1)).toFixed(3)})`);
       gr.addColorStop(1, 'rgba(20,30,40,0)');
       ctx.fillStyle = gr;
       ctx.fillRect(c.x + 60 - R, c.y + 40 - R, R * 2, R * 2);
@@ -80,9 +86,16 @@
     drawRain(ctx, sim);
     // 雲そのもの（いちばん上）
     for (const c of sim.clouds) {
-      const sz = 420 * c.s;
-      ctx.globalAlpha = 0.82 * c.a;
+      const sz = 420 * c.s * (1 + 0.1 * Math.sin(c.pop * Math.PI));
+      ctx.globalAlpha = Math.min(1, 0.82 * c.a * (1 + 0.12 * ((c.heavy || 1) - 1)));
       ctx.drawImage(P.clouds[c.v], c.x - sz / 2, c.y - sz / 2, sz, sz);
+      if ((c.heavy || 1) > 1.2) {
+        // 重い雨雲は灰色が濃くなる
+        ctx.globalAlpha = c.a * Math.min(0.5, ((c.heavy || 1) - 1) * 0.22);
+        ctx.globalCompositeOperation = 'multiply';
+        ctx.drawImage(P.clouds[c.v], c.x - sz / 2, c.y - sz / 2, sz, sz);
+        ctx.globalCompositeOperation = 'source-over';
+      }
     }
     ctx.globalAlpha = 1;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -102,7 +115,7 @@
     x0 -= 60; y0 -= 60; x1 += 60; y1 += 60;
     const drift = (time * 6) % P.PW;
     const sw = 700, sh = 330;
-    ctx.globalAlpha = 0.45 * st.calm;
+    ctx.globalAlpha = 0.45 * st.calm * (1 - 0.7 * (st.lmud || 0));
     const sx = drift;
     if (sx + sw <= P.PW) ctx.drawImage(P.pano, sx, 0, sw, sh, x0, y0, x1 - x0, y1 - y0);
     else {
@@ -200,14 +213,19 @@
     const cx = TD.CX, cy = TD.CY, h0 = TD.h0;
     const x0 = TD.ox - 40, y0 = TD.oy - 40, x1 = TD.ox + TD.w / TD.S + 40, y1 = TD.oy + TD.h / TD.S + 40;
     for (const t of W.trees) {
-      if (t.x < x0 || t.x > x1 || t.y < y0 || t.y > y1) continue;
+      if (t.gone || t.x < x0 || t.x > x1 || t.y < y0 || t.y > y1) continue;
       const sw = Math.sin(time * 1.3 + t.x * 0.05) * 0.4;
+      // 掘った溝・近道にある木は倒れて流される
+      const fl = t.fall || 0;
+      if (fl > 0) ctx.globalAlpha = 1 - U.smooth(0.4, 1, fl);
+      const fx = fl * 26, fs = 1 - fl * 0.5;
       for (const s of t.sp) {
-        const f = h0 / (h0 - s.z);
-        const x = cx + (t.x + s.dx - cx) * f + sw, y = cy + (t.y + s.dy - cy) * f;
-        const r = s.r * f * 1.08;
+        const f = h0 / (h0 - s.z * fs);
+        const x = cx + (t.x + s.dx * fs + fx * (s.z / 20) - cx) * f + sw, y = cy + (t.y + s.dy * fs - cy) * f;
+        const r = s.r * f * 1.08 * fs;
         ctx.drawImage(P.treeTop[s.v], x - r, y - r, r * 2, r * 2);
       }
+      if (fl > 0) ctx.globalAlpha = 1;
     }
   }
 
