@@ -295,4 +295,191 @@
       o.stop(t + 2.3);
     });
   };
+
+  // ---------------- small sound effects (all soft, short, never harsh) ----------------
+  let nbuf = null;
+  function noise() {
+    if (!nbuf) nbuf = noiseBuffer(1.2);
+    const s = ac.createBufferSource();
+    s.buffer = nbuf;
+    return s;
+  }
+  function tone(type, f0, f1, t0, d, vol, dest) {
+    const o = ac.createOscillator();
+    const e = ac.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(f0, t0);
+    if (f1 && f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t0 + d);
+    e.gain.setValueAtTime(0, t0);
+    e.gain.linearRampToValueAtTime(vol, t0 + Math.min(0.015, d * 0.2));
+    e.gain.exponentialRampToValueAtTime(0.0004, t0 + d);
+    o.connect(e);
+    e.connect(dest || master);
+    o.start(t0);
+    o.stop(t0 + d + 0.03);
+  }
+  function burst(f, q, t0, d, vol, type) {
+    const n = noise();
+    const bp = ac.createBiquadFilter();
+    bp.type = type || 'bandpass';
+    bp.frequency.value = f;
+    bp.Q.value = q;
+    const e = ac.createGain();
+    e.gain.setValueAtTime(0, t0);
+    e.gain.linearRampToValueAtTime(vol, t0 + 0.01);
+    e.gain.exponentialRampToValueAtTime(0.0004, t0 + d);
+    n.connect(bp);
+    bp.connect(e);
+    e.connect(master);
+    n.start(t0, Math.random() * 0.5);
+    n.stop(t0 + d + 0.05);
+  }
+  const T0 = () => ac.currentTime + 0.01;
+  // a stone gets into the header: a dull "gakon"
+  A.clunk = function () {
+    if (!A.ok) return;
+    const t = T0();
+    tone('sine', 150, 70, t, 0.35, 0.22);
+    tone('triangle', 420, 300, t + 0.02, 0.18, 0.06);
+    burst(700, 1.2, t, 0.25, 0.08);
+  };
+  // tapping on the stuck stone: woody "kon" (pitch rises with each tap)
+  A.knock = function (i) {
+    if (!A.ok) return;
+    const t = T0();
+    const f = 520 * Math.pow(1.12, i || 0);
+    tone('sine', f, f * 0.92, t, 0.12, 0.12);
+    tone('triangle', f * 2.01, f * 1.9, t, 0.06, 0.03);
+  };
+  // something pops out / hops away: "pon"
+  A.pop = function (hi) {
+    if (!A.ok) return;
+    const t = T0();
+    tone('sine', hi ? 500 : 330, hi ? 1100 : 760, t, 0.16, 0.12);
+  };
+  // engine refuses: soft "pusun"
+  A.cough = function () {
+    if (!A.ok) return;
+    const t = T0();
+    burst(260, 0.8, t, 0.22, 0.16, 'lowpass');
+    tone('sine', 90, 55, t, 0.3, 0.12);
+    burst(200, 0.8, t + 0.28, 0.15, 0.08, 'lowpass');
+  };
+  // engine starts: "burun!"
+  A.restart = function () {
+    if (!A.ok) return;
+    const t = T0();
+    for (let i = 0; i < 3; i++) tone('sawtooth', 40 + i * 6, 50 + i * 8, t + i * 0.13, 0.12, 0.05);
+    tone('sawtooth', 45, 95, t + 0.4, 0.5, 0.06);
+  };
+  // hydraulics: header up / down
+  A.hydraulic = function (up) {
+    if (!A.ok) return;
+    const t = T0();
+    const lp = ac.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 900;
+    lp.connect(master);
+    tone('sawtooth', up ? 180 : 260, up ? 260 : 170, t, 0.55, 0.035, lp);
+  };
+  // straw rustle
+  A.rustle = function (k) {
+    if (!A.ok) return;
+    const t = T0();
+    burst(3000 + (k || 0) * 300, 0.7, t, 0.18, 0.09, 'highpass');
+    tone('sine', 300 + (k || 0) * 60, 420 + (k || 0) * 60, t, 0.1, 0.04);
+  };
+  // a straw tower slumps over: soft "dosa"
+  A.topple = function () {
+    if (!A.ok) return;
+    const t = T0();
+    burst(1800, 0.6, t, 0.5, 0.12, 'bandpass');
+    tone('sine', 160, 90, t + 0.15, 0.3, 0.1);
+  };
+  // collected (grains, ears): little rising "poko"
+  A.collect = function (i) {
+    if (!A.ok) return;
+    const t = T0();
+    const f = 660 * Math.pow(1.06, Math.min(12, i || 0));
+    tone('sine', f, f * 1.5, t, 0.09, 0.07);
+  };
+  // stars for a finished row: one note per star
+  A.stars = function (n) {
+    if (!A.ok) return;
+    const t = T0();
+    const notes = [659.25, 783.99, 1046.5];
+    for (let i = 0; i < n; i++) {
+      tone('sine', notes[i], notes[i], t + i * 0.16, 0.6, 0.06);
+      tone('sine', notes[i] * 2, notes[i] * 2, t + i * 0.16, 0.25, 0.015);
+    }
+  };
+  // short horn note for every tap on the cab
+  A.hornBlip = function (i) {
+    if (!A.ok) return;
+    const t = T0();
+    const lp = ac.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 1500;
+    lp.connect(master);
+    const f = [330, 370, 415, 494, 554][Math.min(4, i || 0)];
+    tone('square', f, f, t, 0.18, 0.05, lp);
+    tone('square', f * 1.26, f * 1.26, t, 0.18, 0.035, lp);
+  };
+  // the horn plays a little tune
+  A.melody = function () {
+    if (!A.ok) return;
+    const t = T0();
+    const lp = ac.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 1600;
+    lp.connect(master);
+    const seq = [[392, 0.14], [392, 0.14], [440, 0.14], [494, 0.14], [587, 0.4], [494, 0.18], [587, 0.5]];
+    let tt = t + 0.1;
+    for (const [f, d] of seq) {
+      tone('square', f, f, tt, d, 0.045, lp);
+      tone('square', f * 1.5, f * 1.5, tt, d, 0.02, lp);
+      tt += d + 0.04;
+    }
+  };
+  // tractor answers: high "pip-pip"
+  A.tractorHorn = function () {
+    if (!A.ok) return;
+    const t = T0() + 0.25;
+    const lp = ac.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 2200;
+    lp.connect(master);
+    tone('square', 620, 620, t, 0.12, 0.04, lp);
+    tone('square', 620, 620, t + 0.18, 0.16, 0.04, lp);
+  };
+  // spilt grain hiss (one shot)
+  A.spill = function () {
+    if (!A.ok) return;
+    burst(2600, 0.6, T0(), 0.4, 0.05);
+  };
+  // gentle fireworks: low soft thump + glittery tail (quiet)
+  A.firework = function (pan) {
+    if (!A.ok) return;
+    const t = T0();
+    const p = panner();
+    p.pan.value = F.clamp(pan || 0, -0.8, 0.8);
+    p.connect(master);
+    tone('sine', 110, 60, t, 0.4, 0.07, p);
+    for (let i = 0; i < 6; i++) tone('sine', 1800 + Math.random() * 1600, 1500, t + 0.15 + i * 0.07 + Math.random() * 0.05, 0.08, 0.012, p);
+  };
+  // little "hooray" chime for a new discovery
+  A.sparkle = function () {
+    if (!A.ok) return;
+    const t = T0();
+    [1046.5, 1318.5, 1568].forEach((f, i) => tone('sine', f, f, t + i * 0.07, 0.35, 0.03));
+  };
+  // something gets munched by the header (a straw heap): "mogu mogu"
+  A.munch = function () {
+    if (!A.ok) return;
+    const t = T0();
+    for (let i = 0; i < 4; i++) {
+      burst(900 + i * 100, 1.5, t + i * 0.12, 0.1, 0.08);
+      tone('sine', 200 + (i % 2) * 40, 150, t + i * 0.12, 0.1, 0.05);
+    }
+  };
 })();
