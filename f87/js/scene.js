@@ -250,7 +250,7 @@
       ctx.fillRect(c1[0] - 1, c1[1], 1, c2[1] - c1[1]);
 
       // 時計（数字なし）
-      const cc = F.P(40, 330, wz);
+      const cc = F.P(40, 262, wz);
       const cr = 17 * s;
       ctx.fillStyle = 'rgba(0,0,0,0.18)';
       ctx.beginPath();
